@@ -111,7 +111,10 @@ func Run(t *testing.T, a Adapter) {
 			"long delay in body":     {429, "", `{"error":{"details":[{"retryDelay":"7200s"}]}}`, "try again in 2h", 1},
 			"endless rate limit":     {429, "1", "", "HTTP 429", httpapi.MaxAttempts},
 			"overloaded":             {503, "1", "", "HTTP 503", httpapi.MaxAttempts},
-			"server error":           {500, "", "", "HTTP 500", 1},
+			"server error":           {500, "", "", "HTTP 500", 3},
+			"bad gateway":            {502, "", "", "HTTP 502", 3},
+			"gateway timeout":        {504, "", "", "HTTP 504", 3},
+			"bad request":            {400, "", "", "HTTP 400", 1},
 			"redirect":               {307, "", "", "HTTP 307", 1},
 			"not json":               {200, "", "<html>", "unreadable", 1},
 		}
@@ -135,6 +138,51 @@ func Run(t *testing.T, a Adapter) {
 					t.Errorf("calls = %d, want %d", calls, c.calls)
 				}
 			})
+		}
+	})
+
+	t.Run("brief faults are retried", func(t *testing.T) {
+		for name, fault := range map[string]func(http.ResponseWriter){
+			"server error": func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) },
+			"dropped":      func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
+			"cut off midway": func(w http.ResponseWriter) {
+				w.Header().Set("Content-Length", "1000")
+				io.WriteString(w, "{")
+				w.(http.Flusher).Flush()
+				panic(http.ErrAbortHandler)
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				calls := 0
+				p := start(t, func(w http.ResponseWriter, _ *http.Request) {
+					if calls++; calls < 3 {
+						fault(w)
+						return
+					}
+					io.WriteString(w, a.Answer)
+				})
+				got, err := p.Generate(ctx, inference.GenerateRequest{Model: "m", Messages: user})
+				if err != nil || got.Text != "hi" || calls != 3 {
+					t.Fatalf("got %+v, %v after %d calls", got, err, calls)
+				}
+			})
+		}
+	})
+
+	t.Run("cancelled while waiting to retry", func(t *testing.T) {
+		p, api := a.New(func(context.Context) (string, error) { return Key, nil })
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(server.Close)
+		api.BaseURL = server.URL
+		ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		_, err := p.Generate(ctx, inference.GenerateRequest{Model: "m", Messages: user})
+		if !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
+			t.Fatalf("err = %v after %d calls", err, calls)
 		}
 	})
 

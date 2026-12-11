@@ -23,7 +23,14 @@ const (
 	MaxAttempts  = 6
 	maxRetryWait = time.Minute
 	defaultWait  = 10 * time.Second
+	// A dropped connection or a server fault is usually brief. The wait grows
+	// with each of these retries.
+	maxFaultRetries = 2
+	faultWait       = time.Second
 )
+
+// errConnection marks a request that got no complete answer.
+var errConnection = errors.New("connection failed")
 
 type Client struct {
 	// Provider names the provider in errors.
@@ -71,14 +78,34 @@ type apiError struct {
 // Post sends a model request and returns the body of a 200 response. header
 // carries the key, which is removed from any error text.
 //
-// Rate-limited and overloaded requests are retried, which is safe because a
-// model request has no side effects.
+// Rate-limited, overloaded, and briefly failing requests are retried, which is
+// safe because a model request has no side effects. The provider may charge for
+// an attempt whose answer was lost.
 func (c *Client) Post(ctx context.Context, path string, header http.Header, key string, body []byte) ([]byte, error) {
-	retried := false
+	retried, faults := false, 0
+	// retryFault waits before another try after a fault, if any are left.
+	retryFault := func(cause error) error {
+		if faults >= maxFaultRetries || ctx.Err() != nil {
+			return cause
+		}
+		faults++
+		// Three times as long on the second retry.
+		if err := c.Wait(ctx, faultWait*time.Duration(2*faults-1)); err != nil {
+			return fmt.Errorf("%s: waiting to retry: %w", c.Provider, err)
+		}
+		return nil
+	}
 	for attempt := 1; ; attempt++ {
 		status, resHeader, data, err := c.send(ctx, path, header, body)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", c.Provider, err)
+			failure := fmt.Errorf("%s: %w", c.Provider, err)
+			if !errors.Is(err, errConnection) {
+				return nil, failure
+			}
+			if err := retryFault(failure); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if status == http.StatusOK {
 			return data, nil
@@ -105,6 +132,11 @@ func (c *Client) Post(ctx context.Context, path string, header http.Header, key 
 			}
 			if err := c.Wait(ctx, delay); err != nil {
 				return nil, fmt.Errorf("%s: waiting to retry: %w", c.Provider, err)
+			}
+		case status == http.StatusInternalServerError || status == http.StatusBadGateway ||
+			status == http.StatusGatewayTimeout:
+			if err := retryFault(failure); err != nil {
+				return nil, err
 			}
 		case !retried && slices.Contains(c.RetryOnce, code):
 			retried = true
@@ -136,12 +168,12 @@ func (c *Client) send(ctx context.Context, path string, header http.Header, body
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("send request: %w", err)
+		return 0, nil, nil, fmt.Errorf("send request: %w: %w", errConnection, err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("read response: %w", err)
+		return 0, nil, nil, fmt.Errorf("read response: %w: %w", errConnection, err)
 	}
 	if len(data) > maxResponseBytes {
 		return 0, nil, nil, errors.New("response is too large")

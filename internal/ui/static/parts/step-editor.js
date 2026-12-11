@@ -1,8 +1,10 @@
 // The builder's cards for steps, and the blocks of steps inside them.
 
 import { area, button, el, field, filled, textBox } from "../core/dom.js";
+import { api } from "../core/api.js";
+import { act } from "../core/page.js";
 import { modelName } from "./words.js";
-import { COMPARISONS, freeStepId, isUnary, newStep, references, renameReferences, scopes } from "./workflow-model.js";
+import { COMPARISONS, freeStepId, isUnary, newStep, references, renameReferences, scopes, toDefinition } from "./workflow-model.js";
 
 const MAX_CONDITIONS = 10;
 
@@ -11,6 +13,45 @@ function bound(node, target, key) {
   node.value = target[key];
   node.addEventListener("input", () => { target[key] = node.value; });
   return node;
+}
+
+const PLACEHOLDER = /\{\{\s*(input|steps\.([A-Za-z0-9_-]+)\.output|vars\.([a-z][a-z0-9_]*))[^}]*\}\}/g;
+
+// tryPanel lets one agent or tool step be run alone. A step refers to the run's
+// input, earlier answers, and variables, which do not exist yet, so the panel asks
+// for a sample of each one the step uses. The run is an ordinary one, with the
+// agent's permissions and approvals; nothing is saved.
+function tryPanel(ctx, step) {
+  const open = el("button", { class: "quiet", type: "button", "aria-expanded": String(!!step.trying) }, "Try this step");
+  open.addEventListener("click", () => { step.trying = !step.trying; ctx.changed(); });
+  if (!step.trying) return el("div", { class: "try" }, open);
+
+  const sample = (step.sample ||= { input: "", outputs: {}, vars: {} });
+  const used = { input: false, outputs: new Set(), vars: new Set() };
+  for (const [, , output, variable] of String(step.type === "agent" ? step.input : step.arguments).matchAll(PLACEHOLDER)) {
+    if (output) used.outputs.add(output);
+    else if (variable) used.vars.add(variable);
+    else used.input = true;
+  }
+  const box = (target, key, label) => {
+    target[key] ??= "";
+    const node = bound(area(2, ""), target, key);
+    node.setAttribute("aria-label", label);
+    return field(label, node);
+  };
+  const run = act(button("Run this step", { class: "primary" }), async () => {
+    const x = await api("POST", "/v1/workflow-test", { step: toDefinition(step), sample });
+    step.trial = x.id;
+    ctx.changed();
+  });
+  return el("div", { class: "try card" }, open,
+    el("p", { class: "muted" }, "Runs only this step, as an ordinary run with the agent's own permissions. It asks for the same approvals, and nothing is saved. Fill in what it would have got from the rest of the workflow."),
+    used.input && box(sample, "input", "Sample workflow input"),
+    [...used.outputs].map((id) => box(sample.outputs, id, "Sample answer of " + id)),
+    [...used.vars].map((name) => box(sample.vars, name, "Sample value of " + name)),
+    !used.input && !used.outputs.size && !used.vars.size && el("p", { class: "muted" }, "It uses nothing from the rest of the workflow."),
+    el("div", { class: "actions" }, run,
+      step.trial && el("a", { href: "#runs/" + step.trial }, "Started. Open the run to see what happened")));
 }
 
 // A menu that puts a value of the run into a text box, where the cursor is.
@@ -204,6 +245,7 @@ function stepCard(ctx, steps, index, minimum) {
       button("✕", { class: "quiet danger", title: "Remove step", disabled: steps.length <= minimum,
         onclick: () => { steps.splice(index, 1); ctx.changed(); } })),
     fieldsOf(ctx, step),
+    (step.type === "agent" || step.type === "tool") && tryPanel(ctx, step),
     el("label", { class: "inline handler" }, handler, "If this fails, do something else"),
     step.handler && block(ctx, "When it fails (the error is {{vars.error}})", step.on_error));
 }

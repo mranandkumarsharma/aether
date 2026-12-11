@@ -237,6 +237,15 @@ def check(url, work):
         tool.get_by_label("Agent", exact=True).select_option("assistant")
         tool.get_by_label("Tool", exact=True).select_option("read_file")
         tool.locator("textarea").fill('{"path": "work/note.txt"}')
+        # Trying the step alone starts an ordinary run and saves nothing.
+        tool.get_by_role("button", name="Try this step").click()
+        tool.get_by_role("button", name="Run this step").click()
+        expect(tool.get_by_text("Started. Open the run")).to_be_visible()
+        tried = page.evaluate("""async () => (await (await fetch("/v1/executions", { headers: {
+            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).executions
+            .filter((x) => x.input === "Run the tool read_file").length""")
+        assert tried == 1, tried
+        tool.get_by_role("button", name="Try this step").click()
         tool.get_by_label("Tries again", exact=True).fill("2")
         tool.get_by_label("Pause between tries", exact=True).fill("5s")
         add("agent")

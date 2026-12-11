@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"aether/internal/execution"
 	"aether/internal/workflow"
 )
 
@@ -86,6 +87,13 @@ type WorkflowRunList struct {
 	Runs []WorkflowRun `json:"runs"`
 }
 
+// TryStepRequest asks to try one agent or tool step alone, with made-up values
+// for what its text refers to.
+type TryStepRequest struct {
+	Step   workflow.Step   `json:"step"`
+	Sample workflow.Sample `json:"sample"`
+}
+
 // WorkflowTimer is a timer of a workflow with what it has done lately.
 type WorkflowTimer struct {
 	ID      string `json:"id"`
@@ -134,6 +142,7 @@ type workflowStore interface {
 	RemoveWorkflow(ctx context.Context, id string) error
 	CreateRun(ctx context.Context, run workflow.Run) error
 	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
+	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 }
 
 // workflowAPI serves workflow definitions and their runs.
@@ -143,6 +152,7 @@ type workflowAPI struct {
 	scheduler Scheduler
 	// runner is woken when a run can advance.
 	runner interface{ Wake() }
+	engine Engine
 }
 
 func (h *workflowAPI) routes() []route {
@@ -153,6 +163,7 @@ func (h *workflowAPI) routes() []route {
 		{"GET /v1/workflows/{id}/timers", h.timers, true},
 		{"DELETE /v1/workflows/{id}", h.remove, false},
 		{"POST /v1/workflows/{id}/runs", h.startRun, true},
+		{"POST /v1/workflow-test", h.tryStep, true},
 		{"GET /v1/workflow-runs", h.listRuns, true},
 		{"GET /v1/workflow-runs/{id}", h.getRun, true},
 		{"POST /v1/workflow-runs/{id}/cancel", h.cancelRun, true},
@@ -214,6 +225,42 @@ func (h *workflowAPI) list(w http.ResponseWriter, r *http.Request) {
 		out.Workflows = append(out.Workflows, toWorkflow(d))
 	}
 	h.respond(w, http.StatusOK, out)
+}
+
+// tryStep starts an ordinary execution for one step: the agent given the
+// step's input, or one call of its tool. It has the agent's permissions and asks
+// for the same approvals as in a run, and nothing about a workflow is saved.
+func (h *workflowAPI) tryStep(w http.ResponseWriter, r *http.Request) {
+	var req TryStepRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	trial, err := workflow.TrialOf(r.Context(), h.store, req.Step, req.Sample)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	queued, err := h.store.ListExecutions(r.Context(), execution.StateQueued)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	if len(queued) >= maxQueued {
+		h.fail(w, http.StatusTooManyRequests, "queue_full", "too many executions are waiting to run")
+		return
+	}
+	var x execution.Execution
+	if trial.Tool != "" {
+		x, err = h.engine.CreateTool(r.Context(), trial.AgentID, trial.Tool, trial.Text)
+	} else {
+		x, err = h.engine.Create(r.Context(), trial.AgentID, trial.Text)
+	}
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.scheduler.Wake()
+	h.respond(w, http.StatusAccepted, toExecution(x))
 }
 
 func (h *workflowAPI) timers(w http.ResponseWriter, r *http.Request) {

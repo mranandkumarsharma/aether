@@ -83,6 +83,12 @@ tries and `wait` a pause of `1s` to `1h` (10s if absent). A try is repeated only
 if it changed nothing; see `docs/design-workflows.md`. A step waiting to try
 again is `SLEEPING` with `wake_at` and the reason in `error`.
 
+`POST /v1/workflow-test` with `{step, sample: {input?, outputs?, vars?}}` runs one
+agent or tool step alone: it fills in the step's text from the sample, starts an
+execution (the agent given that text, or one call of its tool with no model), and
+returns it, `202`. Permissions and approvals are the agent's. Anything else, an
+unknown agent or tool, or a value the sample lacks, is `400`.
+
 `GET /v1/workflows/{id}/timers` returns `{timers: [{id, every?, cron?, zone?,
 enabled, next_at?, events: [{at, outcome, run_id?, detail?}]}]}`, the newest
 event first, at most 20 of each. `outcome` is `STARTED`, `SKIPPED` (the last run

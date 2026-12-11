@@ -259,7 +259,17 @@ lists the step types for the builder. A run shows its step records, with
 `position`, `block`, `error` and `wake_at`, and its variables (shortened).
 See `contracts/api.md`.
 
-`aether workflow add FILE`, `list`, `nodes`, `run`, `approve`, `deny`.
+`aether workflow add FILE`, `list`, `timers`, `nodes`, `run`, `approve`, `deny`.
+
+**Trying one step.** `POST /v1/workflow-test` takes an agent or tool `step` and a
+`sample` (`input`, `outputs` by step id, `vars` by name), fills the step's text in
+exactly as a run would, and starts an ordinary execution of it: the agent given
+the text, or one call of its tool with no model. It has the agent's permissions,
+asks for the same approvals, counts against the same queue limit, and saves
+nothing about a workflow. A value the sample lacks is a 400 that names it. A
+variable in the sample that is valid JSON is read as JSON, so `{{vars.box.size}}`
+works; any other text is a string. The builder's "Try this step" asks for a sample
+of each value the step uses, and links to the run it starts.
 
 The page's builder shows steps as cards with their blocks indented inside them.
 Its checks are advice; the daemon's check has the last word.

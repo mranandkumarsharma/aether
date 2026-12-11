@@ -114,6 +114,19 @@ func (e *Engine) PrepareTool(ctx context.Context, agentID, tool, arguments strin
 	return s, x, err
 }
 
+// CreateTool persists a new queued execution that makes one call of a tool of
+// the agent, with no model request.
+func (e *Engine) CreateTool(ctx context.Context, agentID, tool, arguments string) (Execution, error) {
+	s, x, err := e.PrepareTool(ctx, agentID, tool, arguments)
+	if err != nil {
+		return Execution{}, err
+	}
+	if err := e.store.CreateExecution(ctx, s, x); err != nil {
+		return Execution{}, fmt.Errorf("create execution: %w", err)
+	}
+	return x, nil
+}
+
 // Create persists a new queued execution of an agent.
 func (e *Engine) Create(ctx context.Context, agentID, input string) (Execution, error) {
 	s, x, err := e.Prepare(ctx, agentID, input)

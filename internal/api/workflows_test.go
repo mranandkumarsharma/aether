@@ -197,6 +197,44 @@ func TestWorkflowStepRunsAnotherWorkflow(t *testing.T) {
 	}
 }
 
+func TestOneStepCanBeTriedAlone(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	work := t.TempDir()
+	call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`)
+	call(h, "POST", "/v1/agents", "secret", `{"name":"reader","model":"fake:echo","tools":["read_file"],"allowed_paths":["`+work+`"]}`)
+
+	x := decodeAs[Execution](t, call(h, "POST", "/v1/workflow-test", "secret",
+		`{"step":{"id":"a","type":"agent","agent":"e","input":"say {{input}} and {{steps.x.output}}"},
+		  "sample":{"input":"hi","outputs":{"x":"ex"}}}`), http.StatusAccepted)
+	if x.Input != "say hi and ex" || x.State != "QUEUED" {
+		t.Fatalf("agent step trial = %+v", x)
+	}
+	// A tool step is one call of the tool with no model, in the agent's own folders.
+	x = decodeAs[Execution](t, call(h, "POST", "/v1/workflow-test", "secret",
+		`{"step":{"id":"r","type":"tool","agent":"reader","tool":"read_file","arguments":{"path":"{{vars.file}}"}},
+		  "sample":{"vars":{"file":"`+work+`/a.txt"}}}`), http.StatusAccepted)
+	if x.State != "QUEUED" || !strings.Contains(x.Input, "read_file") {
+		t.Fatalf("tool step trial = %+v", x)
+	}
+
+	for body, want := range map[string]string{
+		`{"step":{"id":"a","type":"agent","agent":"e","input":"{{vars.nope}}"},"sample":{}}`:          "nope",
+		`{"step":{"id":"a","type":"agent","agent":"ghost","input":"hi"},"sample":{}}`:                 "ghost",
+		`{"step":{"id":"a","type":"sleep_for","duration":"1m"},"sample":{}}`:                          "only an agent or tool",
+		`{"step":{"id":"a","type":"tool","agent":"e","tool":"read_file","arguments":{}},"sample":{}}`: "no tool",
+	} {
+		rec := call(h, "POST", "/v1/workflow-test", "secret", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want it to mention %q", body, rec.Code, rec.Body, want)
+		}
+	}
+	// Nothing about a workflow was saved.
+	if all := decodeAs[WorkflowList](t, call(h, "GET", "/v1/workflows", "secret", ""), http.StatusOK); len(all.Workflows) != 0 {
+		t.Fatalf("workflows = %+v", all)
+	}
+}
+
 func TestTimersShowWhatTheyDid(t *testing.T) {
 	s := newServer(t)
 	h := s.Handler()

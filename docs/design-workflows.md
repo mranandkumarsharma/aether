@@ -332,9 +332,32 @@ trigger, the parent run and its depth),
     uncertain outcomes, rather than a second runner of tools with its own.
 -   **Timers off by default, and only while running.** Unattended work is
     where a mistake costs the most.
+-   **Retry only what changed nothing.** A failed try is repeated only if every
+    tool call it made was read-only or never began, so a retry cannot repeat a side
+    effect or ask a person the same question twice.
+-   **`notify` asks nothing.** It is marked read-only so that an unattended run
+    can tell a person about a failure. The cost is that any agent given the tool
+    can show text without asking. Making it ask would stall unattended runs.
+-   **A sub-workflow is a run of its own.** It has its own approvals, can be opened
+    and cancelled, and shares only what is passed through `with` and `returns`.
+
+## Known limits
+
+-   **Changing a timer's schedule** leaves its old next time in place: the timer
+    fires once at the old time, then follows the new schedule. This is so for
+    `every` and `cron`. The timer's key is the workflow name and trigger id, which
+    is what lets it survive new versions.
+-   **`notify` has been tested only up to the call to `osascript`.** A test checks
+    that text reaches the script as arguments, unchanged. No test shows a real
+    notification, so that nothing pops up during tests.
+-   **A sub-workflow check at saving is advice.** The named workflow, its params, and
+    the variables it sets can change afterwards. The step then fails when it runs, and
+    says why.
+-   **Variables given to a sub-workflow are text.** A `returns` variable keeps its
+    type.
 
 ## 11. Left out
 
-Parallel routes, `go_back`, passing variables to and from a sub-workflow, `cron` expressions and time zones,
-webhook and event triggers, and a step that sends mail or
-messages. Each can be added on this design; none is needed for it to work.
+Parallel routes, `go_back`, webhook and event triggers, file triggers, and a
+step that sends mail or messages. Each can be added on this design; none is
+needed for it to work.

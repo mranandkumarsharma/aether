@@ -92,7 +92,7 @@ func start(t *testing.T, mode string) *Client {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	c, err := Start(ctx, Server{Argv: []string{os.Args[0], "-test.run=^TestHelperServer$", "--", mode}},
-		map[string]string{"TOKEN": "given"})
+		map[string]string{"TOKEN": "given"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +122,31 @@ func TestBothProtocolEras(t *testing.T) {
 				t.Fatalf("env = %q, %v", out, err)
 			}
 		})
+	}
+}
+
+func TestEarlierServerIsProbedOnlyOnce(t *testing.T) {
+	old := probeTimeout
+	probeTimeout = 2 * time.Second
+	defer func() { probeTimeout = old }()
+
+	var known Dialects
+	server := Server{Argv: []string{os.Args[0], "-test.run=^TestHelperServer$", "--", "silent"}}
+	var took []time.Duration
+	for range 2 {
+		begin := time.Now()
+		c, err := Start(context.Background(), server, nil, &known)
+		if err != nil {
+			t.Fatal(err)
+		}
+		took = append(took, time.Since(begin))
+		if tools, err := c.Tools(context.Background()); err != nil || len(tools) != 2 {
+			t.Errorf("tools = %v, %v", tools, err)
+		}
+		c.Close()
+	}
+	if took[0] < probeTimeout || took[1] >= probeTimeout {
+		t.Fatalf("starts took %v with a %v probe", took, probeTimeout)
 	}
 }
 

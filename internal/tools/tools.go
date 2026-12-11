@@ -37,6 +37,8 @@ type Runtime struct {
 	tools []toolkit.Tool
 	guard *fsguard.Guard
 	pool  python.Pool
+	// dialects is what has been learnt about MCP servers.
+	dialects mcp.Dialects
 
 	// Servers and Secret enable MCP tools. They, Web.HTTP, and Trash.Dir may
 	// be changed only before use.
@@ -77,7 +79,7 @@ func (r *Runtime) builtin(name string) bool {
 
 // mcpClient reflects the current settings.
 func (r *Runtime) mcpClient() *mcptool.Client {
-	return &mcptool.Client{Servers: r.Servers, Secret: r.Secret, Slots: r.pool}
+	return &mcptool.Client{Servers: r.Servers, Secret: r.Secret, Slots: r.pool, Dialects: &r.dialects}
 }
 
 // lookup finds a tool among the built-ins and the agent's own.

@@ -42,6 +42,8 @@ type Client struct {
 	Servers Servers
 	Secret  func(ctx context.Context, item string) (string, error)
 	Slots   chan struct{}
+	// Dialects is shared, so that what was learnt about a server is kept.
+	Dialects *mcp.Dialects
 }
 
 // Servers looks up the MCP servers the user has added.
@@ -116,7 +118,7 @@ func (c *Client) startServer(ctx context.Context, s mcp.Server) (*mcp.Client, er
 		}
 		secrets[name] = value
 	}
-	return mcp.Start(ctx, s, secrets)
+	return mcp.Start(ctx, s, secrets, c.Dialects)
 }
 
 // CheckServer refuses a server given a folder that holds Aether's data, such

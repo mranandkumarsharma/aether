@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -39,6 +40,11 @@ var ErrServerNotFound = errors.New("MCP server not found")
 // probeTimeout is how long a server has to answer server/discover before it is
 // treated as an older one. It allows for slow starts.
 var probeTimeout = 10 * time.Second
+
+// Dialects remembers which server programs speak only an earlier revision, so
+// that they are not made to wait through the probe again. The zero value is
+// ready to use, and a nil *Dialects remembers nothing.
+type Dialects struct{ earlier sync.Map }
 
 // Server says how to start one MCP server.
 type Server struct {
@@ -94,7 +100,7 @@ type Client struct {
 
 // Start runs the server and negotiates the protocol. secrets holds the values
 // for Server.Secrets; the daemon's other variables are not passed on.
-func Start(ctx context.Context, s Server, secrets map[string]string) (*Client, error) {
+func Start(ctx context.Context, s Server, secrets map[string]string, known *Dialects) (*Client, error) {
 	if len(s.Argv) == 0 {
 		return nil, errors.New("the server has no command")
 	}
@@ -138,7 +144,7 @@ func Start(ctx context.Context, s Server, secrets map[string]string) (*Client, e
 		}
 	}()
 
-	if err := c.handshake(ctx); err != nil {
+	if err := c.negotiate(ctx, strings.Join(s.Argv, "\x00"), known); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -155,7 +161,19 @@ func (c *Client) Close() {
 
 var clientInfo = map[string]string{"name": "aether", "version": "0.3.0"}
 
-func (c *Client) handshake(ctx context.Context) error {
+// negotiate agrees a protocol with the server, going straight to the earlier
+// handshake for a program that needed it before.
+func (c *Client) negotiate(ctx context.Context, program string, known *Dialects) error {
+	if known != nil {
+		if _, ok := known.earlier.Load(program); ok {
+			err := c.initialize(ctx)
+			if err != nil {
+				// The program may have changed; probe it again next time.
+				known.earlier.Delete(program)
+			}
+			return err
+		}
+	}
 	c.modern = true
 	probe, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -167,8 +185,19 @@ func (c *Client) handshake(ctx context.Context) error {
 		return ctx.Err()
 	}
 
+	if err := c.initialize(ctx); err != nil {
+		return err
+	}
+	if known != nil {
+		known.earlier.Store(program, true)
+	}
+	return nil
+}
+
+// initialize is the handshake of earlier revisions.
+func (c *Client) initialize(ctx context.Context) error {
 	c.modern = false
-	_, err = c.request(ctx, "initialize", map[string]any{
+	_, err := c.request(ctx, "initialize", map[string]any{
 		"protocolVersion": legacyVersion, "capabilities": map[string]any{}, "clientInfo": clientInfo,
 	})
 	if err != nil {

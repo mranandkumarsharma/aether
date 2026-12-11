@@ -320,7 +320,7 @@ function builder(title, fields, button, work) {
 
 function agentForm() {
   const name = text("my-agent");
-  const model = el("select", {}, ["groq:openai/gpt-oss-120b", "gemini:gemini-3.5-flash-lite", "fake:echo"]
+  const model = el("select", {}, ["groq:openai/gpt-oss-120b", "gemini:gemini-3.5-flash-lite"]
     .map((m) => el("option", { value: m }, m)));
   const instructions = area(2, "How the agent should behave (optional)");
   const boxes = TOOLS.map((tool) => el("input", { type: "checkbox", value: tool }));

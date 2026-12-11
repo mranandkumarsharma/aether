@@ -18,7 +18,7 @@ export const finished = (state) => ["COMPLETED", "FAILED", "CANCELLED"].includes
 const TOOL_WORDS = {
   list_files: "Listed files", read_file: "Read a file", search_files: "Searched files", write_file: "Write a file",
   edit_file: "Edit a file", git_log: "Read git history", git_show: "Read a commit", recall: "Searched memory",
-  recall_runs: "Searched earlier runs", remember: "Save to memory", web_fetch: "Read a web page",
+  recall_runs: "Searched earlier runs", remember: "Save to memory", web_fetch: "Read a web page", http_request: "Send a web request",
   run_command: "Run a command", load_skill: "Loaded a skill", find_files: "Found files", make_folder: "Create a folder",
   move_file: "Move a file", trash_file: "Move a file to the Trash", current_time: "Checked the date",
 };

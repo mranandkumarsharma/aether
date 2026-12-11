@@ -1,4 +1,5 @@
-// Package web implements web_fetch, limited to listed public sites.
+// Package web implements web_fetch and http_request, limited to listed public
+// sites.
 package web
 
 import (
@@ -126,9 +127,9 @@ func Prepare(a *agent.Agent) error {
 	return nil
 }
 
-// Tools returns web_fetch.
+// Tools returns web_fetch, which reads, and http_request, which sends.
 func Tools(client *Client) []toolkit.Tool {
-	return []toolkit.Tool{client.tool()}
+	return []toolkit.Tool{client.tool(), client.requestTool()}
 }
 
 func (c *Client) tool() toolkit.Tool {

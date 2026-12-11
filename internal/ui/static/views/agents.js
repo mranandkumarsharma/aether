@@ -19,6 +19,7 @@ const ABILITIES = [
   { key: "organize", label: "Organize files", hint: "Move or Trash, asks first", tools: [...READING, ...ORGANIZING], own: ORGANIZING },
   { key: "memory", label: "Remember things", hint: "Between runs", tools: ["recall", "recall_runs", "remember"], on: true },
   { key: "web", label: "Read web pages", hint: "Asks you first", tools: ["web_fetch"] },
+  { key: "post", label: "Send data to web sites", hint: "Asks you first", tools: ["http_request"] },
   { key: "git", label: "See git history", hint: "Commits and changes", tools: ["git_log", "git_show"] },
   { key: "command", label: "Run a command", hint: "Asks you first", tools: ["run_command"] },
   { key: "skills", label: "Use skills", hint: "Your instructions", tools: ["load_skill"] },
@@ -60,7 +61,7 @@ function agentForm(existing) {
   // A setting shows only when something ticked needs it.
   const settings = [
     [field("Folder it works in", folder), ["read", "write", "organize", "git"]],
-    [field("Web sites it may read, one per line", hosts), ["web"]],
+    [field("Web sites it may use, one per line", hosts), ["web", "post"]],
     [field("Commands, as name = program arguments", commands), ["command"]],
     [field("Folder the commands run in", commandDir), ["command"]],
     [field("Skills folder", skills), ["skills"]],
@@ -93,7 +94,7 @@ function agentForm(existing) {
         // Editing a file requires being able to read it.
         allowed_paths: reading ? [...new Set([...folders, ...(changing ? changes : [])])] : [],
         write_paths: changing ? changes : [],
-        allowed_hosts: on("web") ? (existing && old.allowed_hosts ? lines(hosts.value) : withWww(lines(hosts.value))) : [],
+        allowed_hosts: on("web") || on("post") ? (existing && old.allowed_hosts ? lines(hosts.value) : withWww(lines(hosts.value))) : [],
         commands: !on("command") ? [] : lines(commands.value).map((line) => {
           const at = line.indexOf("=");
           return { name: line.slice(0, at).trim(), argv: line.slice(at + 1).trim().split(/\s+/) };

@@ -32,6 +32,7 @@ BUILTIN_TOOLS = (
     "recall_runs",
     "remember",
     "web_fetch",
+    "http_request",
     "run_command",
     "load_skill",
     "make_folder",

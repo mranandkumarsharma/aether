@@ -130,3 +130,26 @@ func TestExecutionLifecycle(t *testing.T) {
 		t.Fatalf("events = %+v", events)
 	}
 }
+
+func TestListSummaries(t *testing.T) {
+	h := newHandler(t)
+	rec := call(h, "POST", "/v1/agents", "secret", `{"name":"s","model":"fake:echo","instructions":"x"}`)
+	var a Agent
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil || a.ID == "" {
+		t.Fatalf("agent = %s", rec.Body)
+	}
+	// Characters of two bytes, so a cut by bytes would split one.
+	input := strings.Repeat("é", 500)
+	if rec := call(h, "POST", "/v1/agents/"+a.ID+"/executions", "secret", `{"input":"`+input+`"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("run = %d %s", rec.Code, rec.Body)
+	}
+	for path, want := range map[string]int{"/v1/executions": 500, "/v1/executions?summary=true": 200} {
+		var list ExecutionList
+		if err := json.Unmarshal(call(h, "GET", path, "secret", "").Body.Bytes(), &list); err != nil || len(list.Executions) != 1 {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if got := list.Executions[0].Input; got != strings.Repeat("é", want) {
+			t.Errorf("%s: input has %d bytes, want %d characters", path, len(got), want)
+		}
+	}
+}

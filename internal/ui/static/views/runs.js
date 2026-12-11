@@ -42,7 +42,7 @@ function newRun(all) {
 
 export async function showRuns(id) {
   const all = await agents();
-  const executions = await realRuns((await api("GET", "/v1/executions")).executions);
+  const executions = await realRuns((await api("GET", "/v1/executions?summary=true")).executions);
   draw(list, executions.map((x) => [x.id, x.state, ago(x.created_at)]), () => [
     el("a", { class: "button primary wideb", href: "#runs" }, "+ New run"),
     executions.length ? el("div", { class: "listhead" }, "History") : null,
@@ -70,14 +70,43 @@ function toolRow(call) {
     el("pre", {}, "Request: " + call.arguments + (body ? "\n\n" + body.slice(0, 4000) : "")));
 }
 
-async function showRun(id) {
+// What has been read of recent runs. A finished run cannot change, so it is
+// read once; for the others only new events are asked for.
+const read = new Map();
+
+async function readRun(id) {
+  const known = read.get(id);
+  if (known && finished(known.run.state)) return known;
   const path = "/v1/executions/" + enc(id);
-  const [run, calls, approvals, events] = await Promise.all([
-    api("GET", path),
+  // The state is read first: if it says finished, what follows is complete.
+  const run = await api("GET", path);
+  const events = known ? known.events : [];
+  const [calls, approvals, more] = await Promise.all([
     api("GET", path + "/tool-invocations").then((r) => r.tool_invocations),
     api("GET", path + "/approvals").then((r) => r.approvals),
-    allEvents(path),
+    allEvents(path, events.length ? events[events.length - 1].sequence : 0),
   ]);
+  const latest = { run, calls, approvals, events: events.concat(more) };
+  if (read.size >= 20) read.clear();
+  read.set(id, latest);
+  return latest;
+}
+
+// tokensUsed adds up what the model reported for each of its answers.
+function tokensUsed(events) {
+  let input = 0, output = 0;
+  for (const e of events) {
+    if (e.type === "model.responded" && e.payload.usage) {
+      input += e.payload.usage.input_tokens;
+      output += e.payload.usage.output_tokens;
+    }
+  }
+  return input || output ? input.toLocaleString() + " tokens in, " + output.toLocaleString() + " out" : "";
+}
+
+async function showRun(id) {
+  const path = "/v1/executions/" + enc(id);
+  const { run, calls, approvals, events } = await readRun(id);
   draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page" },
     el("div", { class: "pagehead" },
       el("h1", {}, agentNames.get(run.agent_id) || "Run"), pill(run.state), el("span", { class: "grow" }),
@@ -98,6 +127,7 @@ async function showRun(id) {
     }),
     run.output && el("div", { class: "card" }, markdown(run.output)),
     run.error && el("div", { class: "card" }, el("h2", {}, "It did not finish"), el("pre", {}, run.error)),
+    tokensUsed(events) && el("div", { class: "muted" }, tokensUsed(events)),
     folding(run.id + "-events", { class: "more" }, "Technical details",
       el("div", { class: "muted" }, run.id + " · " + new Date(run.created_at).toLocaleString()),
       el("table", { class: "events" }, events.map((e) => el("tr", {},

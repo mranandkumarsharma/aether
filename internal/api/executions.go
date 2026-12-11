@@ -62,7 +62,11 @@ func (h *runAPI) list(w http.ResponseWriter, r *http.Request) {
 	}
 	out := ExecutionList{Executions: make([]Execution, 0, len(all))}
 	for _, x := range all {
-		out.Executions = append(out.Executions, toExecution(x))
+		item := toExecution(x)
+		if wantsSummary(r) {
+			item.Input, item.Output, item.Error = brief(item.Input), "", brief(item.Error)
+		}
+		out.Executions = append(out.Executions, item)
 	}
 	h.respond(w, http.StatusOK, out)
 }

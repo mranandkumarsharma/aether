@@ -87,6 +87,8 @@ export function start(show) {
     detail.scrollTop = 0;
     refresh();
   });
+  // Nothing is asked for while the tab cannot be seen.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   refresh();
-  setInterval(refresh, 1500);
+  setInterval(() => { if (!document.hidden) refresh(); }, 1500);
 }

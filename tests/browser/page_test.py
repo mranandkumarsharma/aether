@@ -128,6 +128,21 @@ def check(url, work):
         expect(page.locator("details.tool pre")).to_contain_text("Request:")
         step("approval, file written, tool details")
 
+        # A finished run is read once, and a tab that cannot be seen asks for nothing.
+        asked = []
+        note = lambda request: asked.append(request.url)
+        page.on("request", note)
+        page.wait_for_timeout(3500)
+        assert asked and not [u for u in asked if "/v1/executions/exec_" in u], asked
+        page.evaluate('Object.defineProperty(document, "hidden", { configurable: true, get: () => true })')
+        page.wait_for_timeout(500)
+        asked.clear()
+        page.wait_for_timeout(3500)
+        assert not asked, asked
+        page.evaluate("delete document.hidden")
+        page.remove_listener("request", note)
+        step("quiet when finished or hidden")
+
         # Workflows: build one with an approval step, run it, approve.
         page.goto(base + "#workflows")
         page.get_by_role("link", name="Build a workflow").click()

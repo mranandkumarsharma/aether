@@ -121,6 +121,9 @@ func inspect(ctx context.Context, executionID string) error {
 	if x.Error != "" {
 		fmt.Printf("error     %s\n", printable(x.Error))
 	}
+	if in, out := tokensUsed(events); in+out > 0 {
+		fmt.Printf("tokens    %d in, %d out\n", in, out)
+	}
 	var invocations api.ToolInvocationList
 	if err := c.do(ctx, http.MethodGet, path+"/tool-invocations", nil, &invocations); err != nil {
 		return err
@@ -145,6 +148,22 @@ func inspect(ctx context.Context, executionID string) error {
 			e.CreatedAt.Local().Format("15:04:05.000"), e.Type, printable(string(e.Payload)))
 	}
 	return nil
+}
+
+// tokensUsed adds up what the model reported for each of its answers.
+func tokensUsed(events []api.Event) (input, output int) {
+	for _, e := range events {
+		var answer struct {
+			Usage struct {
+				Input  int `json:"input_tokens"`
+				Output int `json:"output_tokens"`
+			} `json:"usage"`
+		}
+		if e.Type == "model.responded" && json.Unmarshal(e.Payload, &answer) == nil {
+			input, output = input+answer.Usage.Input, output+answer.Usage.Output
+		}
+	}
+	return input, output
 }
 
 // watch prints events as they happen, until the execution stops advancing.

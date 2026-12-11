@@ -149,9 +149,13 @@ function editor(agentList) {
       !isAdmin() && el("span", { class: "muted" }, "To save, open the page with ./scripts/start.sh")));
 }
 
+// Finished workflow runs, which cannot change, by ID.
+const done = new Map();
+
 async function showWorkflowRun(id) {
   const path = "/v1/workflow-runs/" + enc(id);
-  const run = await api("GET", path);
+  const run = done.get(id) || (await api("GET", path));
+  if (finished(run.state)) done.set(id, run);
   // Changes an agent step is waiting on are answered here, in place.
   const pending = {};
   for (const step of run.steps) {
@@ -185,7 +189,7 @@ async function showWorkflowRun(id) {
 
 export async function showWorkflows(id) {
   const [{ workflows }, { runs }, agentList] = await Promise.all(
-    [api("GET", "/v1/workflows"), api("GET", "/v1/workflow-runs"), agents()]);
+    [api("GET", "/v1/workflows"), api("GET", "/v1/workflow-runs?summary=true"), agents()]);
   draw(list, [workflows.map((w) => w.id), runs.map((r) => [r.id, r.state, ago(r.created_at)])], () => [
     el("a", { class: "button primary wideb", href: "#workflows/new" }, "+ New workflow"),
     workflows.length ? el("div", { class: "listhead" }, "Saved") : null,

@@ -33,9 +33,10 @@ export const isSignedIn = () => !!sessionStorage.getItem(KEY);
 export const isAdmin = () => !!sessionStorage.getItem(KEY + "-admin");
 export const enc = encodeURIComponent;
 
-export async function allEvents(path) {
+// allEvents returns the events after the given sequence number.
+export async function allEvents(path, after = 0) {
   const events = [];
-  for (let after = 0; ; ) {
+  for (;;) {
     const page = (await api("GET", path + "/events?after=" + after)).events;
     if (!page.length) return events;
     events.push(...page);

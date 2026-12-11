@@ -192,7 +192,11 @@ func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
 			}
 			names[run.WorkflowID] = d.Name
 		}
-		out.Runs = append(out.Runs, toRun(run, names[run.WorkflowID]))
+		item := toRun(run, names[run.WorkflowID])
+		if wantsSummary(r) {
+			item.Input, item.Error = brief(item.Input), brief(item.Error)
+		}
+		out.Runs = append(out.Runs, item)
 	}
 	h.respond(w, http.StatusOK, out)
 }

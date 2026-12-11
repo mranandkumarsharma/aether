@@ -49,7 +49,7 @@ Creating such an agent starts the server.
 | `PUT /v1/workflows` (token only) | `{name, steps}` | `200` Workflow |
 | `GET /v1/workflows` | | `200` `{workflows}` |
 | `POST /v1/workflows/{id}/runs` | `{input}` | `202` Run |
-| `GET /v1/workflow-runs` | | `200` `{runs}`, newest 50 |
+| `GET /v1/workflow-runs` | query `summary=true` (optional) | `200` `{runs}`, newest 50 |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` | `200` Run |
@@ -67,7 +67,7 @@ unfinished.
 | `GET /v1/health`                     |                                   | `200` `{"status"}`  |
 | `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?, python_tools?}` | `201` Agent |
 | `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
-| `GET /v1/executions`                 |                                   | `200` `{executions}`, newest 50 |
+| `GET /v1/executions`                 | query `summary=true` (optional)   | `200` `{executions}`, newest 50 |
 | `GET /v1/agents/{id}/memories`       |                                   | `200` `{memories}`  |
 | `DELETE /v1/memories/{id}`           |                                   | `200`               |
 | `GET /v1/agents`                     |                                   | `200` `{agents}`    |
@@ -102,6 +102,9 @@ unfinished.
     path. A setting no tool uses is rejected.
 -   `PUT` replaces nothing: a changed definition is a new agent with a new
     `id` and the next `version`. Earlier executions keep theirs.
+-   With `summary=true`, a list keeps only the first 200 characters of each
+    `input` and `error`, and executions leave out `output`. Fetch one record for
+    the rest.
 -   At most 100 executions may be queued; further ones get `429 queue_full`.
 -   Request bodies are limited to 1 MiB. Unknown fields are rejected.
 -   An events page holds at most 500 events. Repeat with `after` set to the last

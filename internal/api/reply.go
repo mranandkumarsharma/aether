@@ -68,3 +68,22 @@ func (h replier) respond(w http.ResponseWriter, status int, v any) {
 		h.log.Debug("write response", "error", err)
 	}
 }
+
+// summaryLength is how much of a long text a summarized list keeps.
+const summaryLength = 200
+
+// wantsSummary reports whether a list was asked to leave out long texts, for a
+// client that only shows titles.
+func wantsSummary(r *http.Request) bool { return r.URL.Query().Get("summary") == "true" }
+
+// brief is the start of s, cut between characters.
+func brief(s string) string {
+	count := 0
+	for i := range s {
+		if count == summaryLength {
+			return s[:i]
+		}
+		count++
+	}
+	return s
+}

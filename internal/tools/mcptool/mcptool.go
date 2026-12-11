@@ -111,6 +111,9 @@ func definitionHash(t mcp.Tool) (string, error) {
 
 func (c *Client) startServer(ctx context.Context, s mcp.Server) (*mcp.Client, error) {
 	secrets := make(map[string]string, len(s.Secrets))
+	if len(s.Secrets) > 0 && c.Secret == nil {
+		return nil, errors.New("secrets are not available")
+	}
 	for name, item := range s.Secrets {
 		value, err := c.Secret(ctx, item)
 		if err != nil {

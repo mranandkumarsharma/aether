@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -116,5 +118,31 @@ func TestEveryKindIsDescribed(t *testing.T) {
 		if !seen[stepType] {
 			t.Errorf("%s is not described", stepType)
 		}
+	}
+}
+
+// The example in the design document must be a workflow that is accepted.
+func TestDocumentedExampleIsValid(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/design-workflows.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, found := strings.Cut(string(doc), "``` json\n")
+	example, _, closed := strings.Cut(after, "\n```")
+	if !found || !closed {
+		t.Fatal("the design document has no example")
+	}
+	var d struct {
+		Name     string    `json:"name"`
+		Steps    []Step    `json:"steps"`
+		Triggers []Trigger `json:"triggers"`
+	}
+	dec := json.NewDecoder(strings.NewReader(example))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil {
+		t.Fatalf("the example does not read: %v", err)
+	}
+	if _, err := New(d.Name, d.Steps, d.Triggers...); err != nil {
+		t.Fatalf("the example is not valid: %v", err)
 	}
 }

@@ -509,7 +509,9 @@ work. Security hardening continues beyond the MVP.
 
 ### After the MVP: v0.3
 
-A local web dashboard, sequential workflows, and an MCP client are built.
+A local web dashboard, workflows, and an MCP client are built. Workflows have
+since grown branches, loops, variables, waiting, error handlers, tool steps, and
+timers; see `design-workflows.md`.
 Their design is in `design-v0.3.md`. New packages: `internal/ui`,
 `internal/workflow`, `internal/mcp`.
 

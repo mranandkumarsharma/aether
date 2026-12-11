@@ -1,0 +1,248 @@
+# Workflow engine design
+
+**Status:** implemented.\
+**Date:** 2026-12-12\
+**Replaces:** section 3 of `design-v0.3.md`, which described a fixed list of
+`agent` and `approval` steps.
+
+## 1. Scope
+
+A workflow is a definition of steps that Aether carries out for you, on this
+Mac, while the daemon runs. It can branch, repeat, keep variables, wait, call a
+tool, and recover from a failed step.
+
+It is a **bounded** engine, not a general one. It has no code in definitions,
+no parallel branches, no graph with arbitrary jumps, no distributed workers,
+and no triggers from outside the machine. Those are left out on purpose; see
+section 11.
+
+Rules that do not change:
+
+-   A model proposes; Aether authorizes and executes.
+-   Anything that changes something needs approval.
+-   State is saved before it is relied on, and an uncertain outcome is
+    `UNKNOWN`, never repeated.
+-   Text from a model or a tool is data. It is never part of a definition.
+
+## 2. Definition
+
+A workflow is a name, a list of steps, and optional triggers. Steps may hold
+other steps, so a definition is a tree.
+
+``` json
+{
+  "name": "triage",
+  "triggers": [{"id": "morning", "type": "timer", "every": "24h", "enabled": true}],
+  "steps": [
+    {"id": "list", "type": "tool", "agent": "files", "tool": "list_files",
+     "arguments": {"path": "inbox"}},
+    {"id": "each", "type": "for_each", "items": "{{steps.list.output}}", "format": "lines",
+     "body": [
+       {"id": "judge", "type": "agent", "agent": "reader", "input": "Is this urgent? {{vars.item}}"},
+       {"id": "route", "type": "if_else",
+        "condition": {"all": [{"left": "{{steps.judge.output}}", "op": "contains", "right": "yes", "ignore_case": true}]},
+        "then": [{"id": "ask", "type": "approval", "message": "Escalate {{vars.item}}?"}]}
+     ],
+     "on_error": [{"id": "note", "type": "fail", "message": "stopped at {{vars.item}}: {{vars.error}}"}]}
+  ]
+}
+```
+
+### Step types
+
+| Category | Type | What it does |
+|---|---|---|
+| Trigger | `manual` | Start by hand, from the page, command line, or API. Every workflow has it. |
+| Trigger | `timer` | Start every so often. Off until switched on. |
+| Action | `agent` | Run an agent. Its answer is `{{steps.ID.output}}`. |
+| Action | `tool` | Run one tool of an agent, with no model. The result is `{{steps.ID.output}}`. |
+| Control | `set_variable` | Keep a value as `{{vars.NAME}}`. Text, number, boolean, or JSON. |
+| Control | `if_else` | Run the `then` or the `else` steps. |
+| Control | `for_each` | Run `body` for each item of a list. |
+| Control | `while` | Run `body` while a condition holds, up to `max_iterations` (at most 100). |
+| Control | `fail` | Stop with a message. |
+| Control | `stop` | End the run successfully. |
+| Blocking | `approval` | Wait for a person. |
+| Blocking | `sleep_for`, `sleep_until` | Wait for a time, up to 7 days. |
+
+Any step may have `on_error`, a list of steps that run if it fails, or if
+anything inside it fails and has no handler nearer. The variables `error` and
+`error_step` describe the failure, and the run carries on after the step. A
+handler that fails catches nothing more, so failures cannot go round in a
+circle. A denied approval is a failure, caught the same way; with no handler,
+it cancels the run as before.
+
+### Templates, variables, conditions
+
+Text fields may hold `{{input}}`, `{{steps.ID.output}}` (an agent or tool step),
+and `{{vars.NAME}}`. A variable holds JSON, and `{{vars.person.name}}` or
+`{{vars.list.0}}` reads into it. `for_each` sets `item` and `item_index`, or
+the name given by `as` and that name plus `_index`.
+
+Text that is substituted is never expanded again, so a model that writes
+`{{vars.secret}}` gets that text, not the variable.
+
+There is **no expression language.** A condition is a list of comparisons, all
+or any of which must hold: `equals`, `not_equals`, `contains`, `not_contains`,
+`starts_with`, `ends_with`, `greater_than`, `less_than` (numbers), `is_empty`,
+`is_not_empty`, each optionally ignoring case. Text from a model can be
+compared but cannot add logic.
+
+A tool's `arguments` are a JSON object whose **string values** are templates.
+The engine fills them in and then builds the JSON, so substituted text can
+change a value but never add, remove, or rename an argument.
+
+A definition is checked when it is saved: types and fields, unique ids, that
+every placeholder names something set earlier, that agents exist and have the
+tool, and every limit below. Something set inside an earlier branch counts as
+set; whether it was set on this run is only known while running, and reading an
+unset variable fails the step with a message that names it.
+
+## 3. How a run is carried out
+
+A run keeps, in the database:
+
+-   **State** (JSON on the run): the variables, which block it is in and at
+    which step (a stack of blocks), loop positions, and a counter.
+-   **Step records**, one per pass of a step that waits or has an effect. A step
+    in a loop has a record for each pass, labelled such as `each[2] › route then`.
+-   A **version** that rises with every change.
+
+Control steps (`set_variable`, `if_else`, the loops, `fail`, `stop`) run inside
+the engine and touch nothing outside it. The runner works through them in
+memory until it reaches a step that needs the world (an agent, a tool, an
+approval, a sleep), and then writes, in **one transaction**: the new state, the
+step record, and the execution if one starts. The write applies only if the run
+still has the version it was worked out from.
+
+That gives the properties the rest of Aether relies on:
+
+-   A crash before the write leaves the old state, which gives the same result
+    again, so nothing is lost or repeated. A test restarts a run from saved state
+    at every wait and checks that it does exactly what it would have done.
+-   Two runners, or a runner and a cancel or an approval, cannot both move a
+    run. One loses and does nothing.
+-   A step cannot start twice.
+
+A step that waits is settled on a later look: an execution that finished, a
+sleep whose time has come, or a person's answer, which is recorded by the API
+and picked up by the runner.
+
+### Failure and recovery
+
+| Stopped while | Result |
+|---|---|
+| Between steps | The next look carries on. |
+| An agent or tool step is running | Its execution recovers as it always does, and the run follows it. |
+| Sleeping | It wakes when the time has come, even after a restart. |
+| Waiting for a person | Still waiting. |
+
+An agent step that fails is never retried: it may already have changed something.
+It goes to `on_error`, or fails the run.
+
+Runs begun before this engine existed have no state. The runner works it out
+from their step records and carries on.
+
+## 4. Running a tool
+
+A `tool` step names an agent, one of its tools, and arguments. Aether creates an
+execution for that agent whose single action is that call, with **no model
+request**. The call is saved as a model response would be, then goes through the
+usual path: the agent's permissions, schema validation, approval for anything
+that changes something, limits, and `UNKNOWN` when the outcome is unclear.
+
+So a workflow gets no power an agent lacks. Writing a file, running a command,
+calling an MCP server, or fetching a page needs an agent that was given that
+tool and folder, and asks the person the same way. The tool must be one of the
+agent's tools when the workflow is saved, and again when it runs.
+
+`http_request` is a built-in tool for sending data (`POST`, `PUT`, `PATCH`,
+`DELETE`) to a site on the agent's allowed hosts. It follows `web_fetch`'s
+rules, and adds these: every request is approved, with the body shown; headers
+cannot be set, so there are no credentials to leak; redirects are not followed;
+and a request that may have been received but was not answered is `UNKNOWN`.
+
+## 5. Triggers
+
+Starting by hand needs no setup. A **timer** starts a run every `every` (from a
+minute to a week) with the trigger's `input`.
+
+-   It does nothing until `enabled` is true. Saving a schedule that is off
+    starts nothing.
+-   It runs only while the daemon runs. Times missed while Aether was off are
+    not made up.
+-   It starts nothing while its last run is still going, so runs cannot pile up.
+-   Each firing is claimed in the database before the run is made, so a crash can
+    lose a firing but never repeat one, and two runners cannot both fire.
+-   A timer belongs to a workflow name and trigger id, so it keeps its schedule
+    through new versions, and starts runs of the newest.
+
+Webhooks, file watchers, and triggers from other services are not built. A
+listener that accepts events from outside would widen what can start work on
+this Mac, and Aether listens only on loopback.
+
+## 6. Limits
+
+| Limit | Value |
+|---|---|
+| Steps in a definition, counting those inside others | 100 |
+| Depth of blocks | 5 |
+| Step records in one run | 500 |
+| Control steps in one run | 20,000 |
+| `while` passes | 100 |
+| `for_each` items | 100 (50 unless set) |
+| Variables | 64, each 64 KiB, 256 KiB in all |
+| Text of a step | 16 KiB; a prompt, 256 KiB |
+| Tool arguments | 32 KiB |
+| Sleep | 7 days |
+| Timers on a workflow | 5, each 1 minute to 7 days |
+
+## 7. API and page
+
+`PUT /v1/workflows` takes `{name, steps, triggers?}`. `GET /v1/workflow-nodes`
+lists the step types for the builder. A run shows its step records, with
+`position`, `block`, `error` and `wake_at`, and its variables (shortened).
+See `contracts/api.md`.
+
+`aether workflow add FILE`, `list`, `nodes`, `run`, `approve`, `deny`.
+
+The page's builder shows steps as cards with their blocks indented inside them.
+Its checks are advice; the daemon's check has the last word.
+
+## 8. Tables
+
+`workflows` (with `triggers`), `workflow_runs` (with `engine` and `version`),
+`workflow_steps` (one row per step record), `workflow_timers`; and
+`executions` has `script_tool` and `script_arguments` for tool steps.
+
+## 9. Testing
+
+-   The interpreter runs without a database or clock, with every branch, loop,
+    handler, limit, and restart at each wait.
+-   The runner runs against a real database and the real tools, with a clock
+    that tests move: loops, sleeping, restarts mid-loop, two runners, approvals,
+    cancels, old runs, timers.
+-   The page test builds a workflow with a branch, a loop, an approval, a tool
+    step and a timer in Chrome, and runs it.
+
+## 10. Decisions
+
+-   **Blocks, not a graph.** A tree can be checked for the things that matter
+    (every variable set before use, no loops that are not loops) and drawn as a
+    list. A graph allows parallel branches and jumps back, at a large cost in
+    checking and in showing it.
+-   **Comparisons, not expressions.** An expression language is a way for text
+    from a model to run logic. The comparisons are enough for choices and keep
+    the definition something a person can read.
+-   **State in the database, steps pure.** It is what makes crash recovery a
+    property of the design, not a feature added to each step.
+-   **A tool step is an execution.** One path for permissions, approvals, and
+    uncertain outcomes, rather than a second runner of tools with its own.
+-   **Timers off by default, and only while running.** Unattended work is
+    where a mistake costs the most.
+
+## 11. Left out
+
+Parallel routes, `go_back`, sub-workflows, `cron` expressions and time zones,
+webhook and event triggers, retry policies, and a step that sends mail or
+messages. Each can be added on this design; none is needed for it to work.

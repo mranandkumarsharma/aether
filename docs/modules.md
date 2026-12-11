@@ -29,7 +29,7 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | `registry` | Every rule an agent passes before it is stored |
 | `execution` | Agent loop, state transitions, approvals, recovery |
 | `scheduler` | Running queued executions with bounded concurrency |
-| `workflow` | Fixed sequential steps above executions |
+| `workflow` | The workflow engine: definitions, the interpreter, the runner, timers |
 | `inference` | The provider-neutral model contract |
 | `inference/groq`, `inference/gemini` | Provider adapters |
 | `inference/httpapi` | HTTP rules shared by the adapters |
@@ -39,7 +39,7 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | `tools/fsguard` | The filesystem boundary every tool goes through |
 | `tools/files`, `edit`, `git` | Reading, changing, and history of allowed folders |
 | `tools/organize` | Creating folders, moving files, and the Trash |
-| `tools/web`, `command`, `skills`, `recall`, `clock` | The other built-in tools |
+| `tools/web`, `command`, `skills`, `recall`, `clock` | The other built-in tools (`web` has `web_fetch` and `http_request`) |
 | `tools/python`, `mcptool` | The user's Python functions and MCP servers |
 | `mcp` | MCP client protocol |
 | `worker` | One supervised Python process |
@@ -75,6 +75,20 @@ says whether an ordinary dashboard session may call it.
 must happen together use one transaction through the package's helpers, such
 as `createExecution` and `transition`.
 
+## Inside the workflow engine
+
+| File (`internal/workflow/`) | Holds |
+|---|---|
+| `workflow.go`, `kinds.go`, `trigger.go` | Definitions, step types, triggers |
+| `check.go`, `template.go`, `condition.go` | Everything checked when a definition is saved, and the templates and conditions |
+| `program.go` | The interpreter: pure, no database or clock; where a run is and what it needs next |
+| `runner.go` | Reads state, settles what a run waited for, writes one atomic move, fires timers |
+
+Adding a step type means: a constant and a field list (`workflow.go`,
+`check.go`), its checks, a case in `program.go`'s `enter`, and, if it needs the
+outside world, an action the runner knows how to start. Control steps need
+nothing outside the interpreter.
+
 ## The web page
 
 `internal/ui/static` is plain browser modules, with no build step.
@@ -82,7 +96,7 @@ as `createExecution` and `transition`.
 | Folder | Holds | May import |
 |---|---|---|
 | `core/` | Building elements, calling the daemon, redrawing | `core` |
-| `parts/` | Pieces shared between screens | `core`, `parts` |
+| `parts/` | Pieces shared between screens, including the workflow builder (`workflow-model.js`, `step-editor.js`) | `core`, `parts` |
 | `views/` | One file per screen | `core`, `parts` |
 | `app.js` | Signs in and picks the screen | `core`, `views` |
 

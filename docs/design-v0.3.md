@@ -94,6 +94,10 @@ of the three features.
 
 ## 3. Workflows
 
+> **Superseded.** Workflows can now branch, repeat, wait, call tools, and run on
+> a timer. See `design-workflows.md`. What follows describes the first version,
+> which was a fixed list of steps.
+
 A workflow is a fixed list of steps run in order. It is not a general-purpose
 workflow engine.
 

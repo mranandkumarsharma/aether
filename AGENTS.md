@@ -168,8 +168,11 @@ The initial release does not include:
 -   Kubernetes orchestration.
 -   A mandatory local model.
 -   A desktop UI. A local web dashboard is in scope from v0.3.
--   A general-purpose workflow engine. Fixed sequential workflows are in
-    scope from v0.3; see `docs/design-v0.3.md`.
+-   A distributed or general-purpose workflow engine. A bounded local one is in
+    scope: steps in blocks, variables, conditions, loops, waiting, error
+    handlers, tool steps, and timers; see `docs/design-workflows.md`. Parallel
+    branches, code in definitions, and triggers from outside the machine are
+    not.
 -   Arbitrary unrestricted shell execution.
 -   Advanced multi-agent collaboration.
 -   A plugin marketplace.

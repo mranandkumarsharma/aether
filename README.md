@@ -171,7 +171,7 @@ A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 
 -   **Runs:** give an agent a task, follow what it does, approve or deny
     changes, and resolve unknown outcomes. Answers appear as they are written.
--   **Workflows:** build steps, run them, and approve along the way.
+-   **Workflows:** build steps with branches, loops, and waits, set a timer, run them, and approve along the way.
 -   **Agents:** see what each may do. Create, edit, and remove them.
 -   **Connections:** add and remove MCP servers.
 
@@ -212,26 +212,49 @@ give its path instead to pin a version.
 
 ## Workflows
 
-A workflow is a fixed list of steps. `agent` steps run an agent; `approval`
-steps wait for you. A step may use `{{input}}` and the output of an earlier
-agent step, as `{{steps.ID.output}}`. Build one on the **Workflows** tab of the
-web page, or from a JSON file with `aether workflow add`.
+A workflow is a list of steps that Aether carries out for you. Steps can hold
+other steps, so a workflow can branch, repeat, wait, and recover from a failed
+step. Build one on the **Workflows** tab of the web page, or write it as a JSON
+file and add it with `aether workflow add`. `aether workflow nodes` lists the
+kinds of step.
+
+| Kind | Steps |
+| ---- | ----- |
+| Trigger | by hand (always), `timer` |
+| Action | `agent`, `tool` (one tool of an agent, no model) |
+| Control | `set_variable`, `if_else`, `for_each`, `while`, `fail`, `stop` |
+| Blocking | `approval`, `sleep_for`, `sleep_until` |
+
+Any step may have an `on_error` list of steps, which runs if the step fails. A
+step may use `{{input}}`, `{{steps.ID.output}}` (the answer of an agent or tool
+step), and `{{vars.NAME}}`.
 
 ```bash
 ./bin/aether agent create -name searcher -model groq:openai/gpt-oss-120b \
     -tools list_files,read_file,search_files -allow ~/Documents/notes
-./bin/aether agent create -name writer -model groq:openai/gpt-oss-120b \
-    -tools write_file -allow-write ~/Documents/drafts
 ./bin/aether workflow add my-workflow.json
 ./bin/aether workflow run summary "the launch"
+./bin/aether workflow list
 ```
 
--   Each agent step is an ordinary run, with its own approvals and history.
--   A run uses the agent and workflow versions current when it started.
--   A failed step fails the run. Steps are never retried automatically.
--   An earlier step's output is untrusted text. Put an approval step before a
-    step that writes.
--   No branching, loops, parallel steps, or schedules.
+-   Each agent step is an ordinary run, with its own approvals and history. A
+    `tool` step makes one call of one of an agent's tools, with that agent's
+    permissions and the same approvals, and no model.
+-   A condition is a list of comparisons, such as "contains" or "is greater
+    than". There is no expression language.
+-   A step's output is untrusted text. It can be used in a condition or a
+    tool's arguments, but never adds to them: a tool's argument names are fixed
+    by the workflow.
+-   A run uses the agent and workflow versions current when it started, and
+    carries on after a restart without repeating a step.
+-   A failed step fails the run, or goes to its `on_error` steps. Steps are
+    never retried automatically.
+-   A **timer** starts a run every so often, but only while Aether is running,
+    and only once it is switched on. It does not catch up on times missed, and
+    waits while its last run is going.
+-   Loops stop at 100 passes, a run at 500 steps, and a sleep at 7 days.
+
+See [docs/design-workflows.md](docs/design-workflows.md) for how it works.
 
 ## Skills
 
@@ -251,6 +274,7 @@ and `skills_dir=`.
 | `recall`, `recall_runs` | nothing | no |
 | `remember` | nothing | every call |
 | `web_fetch` | `-allow-host HOST` | every call |
+| `http_request` | `-allow-host HOST` | every call |
 | `run_command` | `-command NAME="..." -command-dir DIR` | every call |
 | `load_skill` | `-skills DIR` | no |
 
@@ -275,6 +299,11 @@ and `skills_dir=`.
     nobody has reviewed.
 -   **web_fetch** reads only the listed hosts over https, never addresses on
     your machine or network. The site sees the address requested.
+-   **http_request** sends with POST, PUT, PATCH, or DELETE to the same hosts,
+    under the same rules. You see the body before each request. It sets no
+    headers, so it sends no credentials, and it never follows a redirect. If a
+    request may have arrived but nothing came back, it is marked unknown, not
+    repeated.
 -   **run_command** runs your command exactly as written, with no shell; the
     model only picks which. It is not sandboxed. No agent may have write access
     to the command folder, so one cannot write code and then run it. This

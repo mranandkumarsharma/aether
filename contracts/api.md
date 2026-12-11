@@ -46,7 +46,8 @@ Creating such an agent starts the server.
 
 | Method and path | Body | Success |
 | --------------- | ---- | ------- |
-| `PUT /v1/workflows` (token only) | `{name, steps}` | `200` Workflow |
+| `GET /v1/workflow-nodes` | | `200` `{nodes}`: `type`, `category`, `name`, `description` |
+| `PUT /v1/workflows` (token only) | `{name, steps, triggers?}` | `200` Workflow |
 | `GET /v1/workflows` | | `200` `{workflows}` |
 | `POST /v1/workflows/{id}/runs` | `{input}` | `202` Run |
 | `GET /v1/workflow-runs` | query `summary=true` (optional) | `200` `{runs}`, newest 50 |
@@ -54,11 +55,40 @@ Creating such an agent starts the server.
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` | `200` Run |
 
-A step is `{id, type, agent?, input?, message?}` with type `agent` or
-`approval`. A changed definition is stored as a new version with a new `id`.
-Run states: `RUNNING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`,
-`CANCELLED`. A run's step shows `execution_state` while its execution is
-unfinished.
+A step is `{id, type, ...}`. Its fields depend on its type, and a field its type
+does not use is refused. Any step may have `on_error`, a list of steps.
+
+| `type` | Fields |
+| ------ | ------ |
+| `agent` | `agent`, `input` |
+| `tool` | `agent`, `tool`, `arguments` (an object; text values may hold placeholders) |
+| `approval` | `message` |
+| `set_variable` | `name`, `value`, `value_type` (`text`, `number`, `boolean`, `json`) |
+| `if_else` | `condition`, `then`, `else` |
+| `for_each` | `items`, `format` (`lines` or `json`), `as`, `max_items`, `body` |
+| `while` | `condition`, `max_iterations` (1 to 100), `body` |
+| `fail` | `message` |
+| `stop` | |
+| `sleep_for` | `duration`, such as `30m` |
+| `sleep_until` | `until`, a time in RFC 3339 |
+
+A `condition` is `{all: [...]}` or `{any: [...]}` of `{left, op, right?,
+ignore_case?}`. `op` is `equals`, `not_equals`, `contains`, `not_contains`,
+`starts_with`, `ends_with`, `greater_than`, `less_than`, `is_empty`, or
+`is_not_empty`. Text fields may use `{{input}}`, `{{steps.ID.output}}`, and
+`{{vars.NAME}}`; the whole design is in `docs/design-workflows.md`.
+
+A trigger is `{id, type: "timer", every, input?, enabled?}`; `every` is from
+`1m` to `168h`, and nothing fires until `enabled` is true.
+
+A changed definition, triggers included, is stored as a new version with a new
+`id`. Run states: `RUNNING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`,
+`CANCELLED`. A run lists its steps as records, one for each pass of a step, in
+order, each with `position`, `id`, `type`, `state`, `block` (where in the
+definition, such as `each[2] › route then`), `error`, `wake_at` for a sleeping
+step, and `execution_state` while its execution is unfinished. Its `variables`
+are shown as JSON text, shortened. A step's state is `RUNNING`,
+`WAITING_FOR_APPROVAL`, `SLEEPING`, `DONE`, or `FAILED`.
 
 ## Endpoints
 

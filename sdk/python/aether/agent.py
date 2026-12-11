@@ -145,6 +145,7 @@ class Agent:
         commands=None,
         command_dir=None,
         skills_dir=None,
+        mcp=(),
         client=None,
     ):
         """commands maps a name to a list such as ["go", "test", "./..."]."""
@@ -169,6 +170,9 @@ class Agent:
             self._options["command_dir"] = os.path.abspath(command_dir)
         if skills_dir:
             self._options["skills_dir"] = os.path.abspath(skills_dir)
+        if mcp:
+            # "server/tool" names; add servers with `aether mcp add`.
+            self._options["mcp_tools"] = list(mcp)
         self._builtins = []
         self._functions = []
         for item in tools:

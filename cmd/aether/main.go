@@ -23,6 +23,7 @@ import (
 	"aether/internal/agent"
 	"aether/internal/api"
 	"aether/internal/config"
+	"aether/internal/mcp"
 	"aether/internal/security"
 )
 
@@ -31,9 +32,14 @@ const usage = `usage:
                       [-tools list_files,read_file,search_files,write_file]
                       [-allow DIR ...] [-allow-write DIR ...] [-allow-host HOST ...]
                       [-command NAME="PROG ARGS" -command-dir DIR] [-skills DIR]
+                      [-mcp SERVER/TOOL ...]
   aether agent list
   aether run AGENT_NAME INPUT
   aether ui [-print]
+  aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
+  aether mcp list
+  aether mcp tools NAME
+  aether mcp remove NAME
   aether workflow add FILE.json
   aether workflow run WORKFLOW_NAME INPUT
   aether workflow approve|deny RUN_ID STEP_ID
@@ -133,6 +139,14 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 func run(ctx context.Context, args []string) error {
 	command := strings.Join(args[:min(len(args), 2)], " ")
 	switch {
+	case command == "mcp add" && len(args) > 3:
+		return addServer(ctx, args[2], args[3:])
+	case command == "mcp list" && len(args) == 2:
+		return listServers(ctx)
+	case command == "mcp tools" && len(args) == 3:
+		return listServerTools(ctx, args[2])
+	case command == "mcp remove" && len(args) == 3:
+		return removeServer(ctx, args[2])
 	case command == "workflow add" && len(args) == 3:
 		return addWorkflow(ctx, args[2])
 	case command == "workflow run" && len(args) == 4:
@@ -190,6 +204,10 @@ func createAgent(ctx context.Context, args []string) error {
 		req.WritePaths = append(req.WritePaths, dir)
 		return err
 	})
+	flags.Func("mcp", "SERVER/TOOL the agent may use (repeatable)", func(v string) error {
+		req.MCPTools = append(req.MCPTools, v)
+		return nil
+	})
 	flags.Func("allow-host", "site web_fetch may read (repeatable)", func(v string) error {
 		req.Hosts = append(req.Hosts, v)
 		return nil
@@ -228,6 +246,9 @@ func createAgent(ctx context.Context, args []string) error {
 	c, err := newClient()
 	if err != nil {
 		return err
+	}
+	if len(req.MCPTools) > 0 {
+		c.http.Timeout = 2 * time.Minute // Servers are started to read their tools.
 	}
 	var a api.Agent
 	if err := c.do(ctx, http.MethodPost, "/v1/agents", req, &a); err != nil {
@@ -307,6 +328,95 @@ func runAgent(ctx context.Context, name, input string) error {
 			return fmt.Errorf("check execution %s: %w", x.ID, err)
 		}
 	}
+}
+
+func addServer(ctx context.Context, name string, args []string) error {
+	server := mcp.Server{Name: name}
+	flags := flag.NewFlagSet("mcp add", flag.ContinueOnError)
+	flags.Func("read-only", "tool that changes nothing and needs no approval (repeatable)", func(v string) error {
+		server.ReadOnly = append(server.ReadOnly, v)
+		return nil
+	})
+	flags.Func("secret", "VAR=KEYCHAIN_ITEM to give the server (repeatable)", func(v string) error {
+		variable, item, ok := strings.Cut(v, "=")
+		if !ok {
+			return errors.New("use VAR=KEYCHAIN_ITEM")
+		}
+		if server.Secrets == nil {
+			server.Secrets = map[string]string{}
+		}
+		server.Secrets[variable] = item
+		return nil
+	})
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	argv := flags.Args()
+	if len(argv) == 0 {
+		return errors.New("give the server's program after --")
+	}
+	// Resolved with this shell's PATH, which the daemon may not share.
+	program, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	if argv[0], err = filepath.Abs(program); err != nil {
+		return err
+	}
+	server.Argv = argv
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPut, "/v1/mcp/servers", server, &server)
+}
+
+func listServers(ctx context.Context) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.MCPServerList
+	if err := c.do(ctx, http.MethodGet, "/v1/mcp/servers", nil, &list); err != nil {
+		return err
+	}
+	for _, s := range list.Servers {
+		fmt.Printf("%s\t%s\n", printable(s.Name), printable(strings.Join(s.Argv, " ")))
+	}
+	return nil
+}
+
+func listServerTools(ctx context.Context, name string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	c.http.Timeout = 2 * time.Minute // The server has to start first.
+	var list api.MCPToolList
+	if err := c.do(ctx, http.MethodGet, "/v1/mcp/servers/"+url.PathEscape(name)+"/tools", nil, &list); err != nil {
+		return err
+	}
+	for _, t := range list.Tools {
+		approval := "needs approval"
+		if t.ReadOnly {
+			approval = "read-only"
+		}
+		description, _, _ := strings.Cut(t.Description, "\n")
+		if r := []rune(description); len(r) > 80 {
+			description = string(r[:80]) + "..."
+		}
+		fmt.Printf("%s/%-28s %-15s %s\n", printable(name), printable(t.Name), approval, printable(description))
+	}
+	return nil
+}
+
+func removeServer(ctx context.Context, name string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var out map[string]string
+	return c.do(ctx, http.MethodDelete, "/v1/mcp/servers/"+url.PathEscape(name), nil, &out)
 }
 
 func addWorkflow(ctx context.Context, file string) error {

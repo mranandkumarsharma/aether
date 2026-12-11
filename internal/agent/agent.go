@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -52,6 +53,20 @@ type Command struct {
 	Argv []string `json:"argv"`
 }
 
+// MCPTool is one tool of an MCP server, as it was when the user granted it.
+type MCPTool struct {
+	// Name is what the model sees.
+	Name        string          `json:"name"`
+	Server      string          `json:"server"`
+	Tool        string          `json:"tool"`
+	Description string          `json:"description,omitempty"`
+	Schema      json.RawMessage `json:"schema"`
+	Hash        string          `json:"hash"`
+	ReadOnly    bool            `json:"read_only,omitempty"`
+	// CodeDirs hold the server's program, which agents must not write.
+	CodeDirs []string `json:"code_dirs,omitempty"`
+}
+
 // Options configures tools that need more than folders. Every field is a
 // grant made by the user.
 type Options struct {
@@ -60,6 +75,8 @@ type Options struct {
 	Commands   []Command `json:"commands,omitempty"`
 	CommandDir string    `json:"command_dir,omitempty"`
 	SkillsDir  string    `json:"skills_dir,omitempty"`
+	// MCP is filled in by the daemon from "server/tool" references.
+	MCP []MCPTool `json:"mcp,omitempty"`
 }
 
 // Agent is an immutable agent definition.

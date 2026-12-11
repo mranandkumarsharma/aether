@@ -42,6 +42,9 @@ type tool struct {
 	needs int
 	// ask requires approval for a read-only tool in some configurations.
 	ask func(a agent.Agent) bool
+	// schema and validate replace params for tools with their own JSON Schema.
+	schema   json.RawMessage
+	validate func(raw string) (arguments, error)
 	// preview is required for tools that need approval.
 	preview func(a agent.Agent, args arguments) (summary, precondition string, err error)
 }
@@ -57,6 +60,10 @@ type Runtime struct {
 	workers chan struct{}
 	memory  Memory
 	web     *http.Client
+
+	// Servers and Secret enable MCP tools. They are set once, before use.
+	Servers Servers
+	Secret  func(ctx context.Context, item string) (string, error)
 }
 
 // needsApproval reports whether each call must be approved by a person.
@@ -96,6 +103,11 @@ func (r *Runtime) lookup(a agent.Agent, name string) (tool, bool) {
 	for _, c := range a.Custom {
 		if c.Name == name {
 			return r.pythonTool(c), true
+		}
+	}
+	for _, g := range a.Options.MCP {
+		if g.Name == name {
+			return r.mcpTool(g), true
 		}
 	}
 	return tool{}, false
@@ -166,6 +178,9 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 		if err != nil {
 			continue // Unreachable: the schema holds only strings and slices.
 		}
+		if t.schema != nil {
+			schema = t.schema
+		}
 		description := t.description
 		switch t.needs {
 		// Only folder names are sent, not their location on this machine.
@@ -210,6 +225,9 @@ func (r *Runtime) Validate(a agent.Agent, name, raw string) error {
 
 // parse checks model-supplied arguments against the tool's parameters.
 func (t tool) parse(raw string) (arguments, error) {
+	if t.validate != nil {
+		return t.validate(raw)
+	}
 	if strings.TrimSpace(raw) == "" {
 		raw = "{}"
 	}

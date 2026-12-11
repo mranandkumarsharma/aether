@@ -107,6 +107,9 @@ func (r *Runtime) prepareCustom(a *agent.Agent) error {
 // have write access to them: it could rewrite the code that runs.
 func CodeDirs(a agent.Agent) []string {
 	out := protectedDirs(a)
+	for _, g := range a.Options.MCP {
+		out = append(out, g.CodeDirs...)
+	}
 	for _, c := range a.Custom {
 		out = append(out,
 			filepath.Dir(c.Module),
@@ -130,13 +133,13 @@ func Overlaps(writePaths, codeDirs []string) error {
 }
 
 // summarize shows a call exactly, escaping characters that could disguise it.
-func summarize(c agent.CustomTool, args arguments) (string, error) {
+func summarize(heading string, args arguments) (string, error) {
 	data, err := json.MarshalIndent(map[string]any(args), "", "  ")
 	if err != nil {
 		return "", errors.New("arguments cannot be shown")
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "Run Python tool %s from %s\n", c.Name, c.Module)
+	out.WriteString(heading + "\n")
 	for _, r := range string(data) {
 		if hidden(r) {
 			fmt.Fprintf(&out, "\\u%04x", r)
@@ -162,7 +165,7 @@ func (r *Runtime) pythonTool(c agent.CustomTool) tool {
 			if err != nil || current != c.ModuleHash {
 				return "", "", errors.New("the tool file changed since the agent was registered")
 			}
-			summary, err := summarize(c, args)
+			summary, err := summarize("Run Python tool "+c.Name+" from "+c.Module, args)
 			return summary, c.ModuleHash, err
 		}
 	}

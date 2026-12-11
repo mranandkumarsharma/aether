@@ -1,7 +1,6 @@
 # Aether v0.3 design: dashboard, workflows, and MCP
 
-**Status:** approved. Sections 2 (dashboard) and 3 (workflows) are
-implemented.\
+**Status:** implemented.\
 **Date:** 2026-12-11\
 **Builds on:** `architecture.md`
 
@@ -215,6 +214,6 @@ Documentation, contracts, and tests are updated with each step.
 
 ## 7. Open questions
 
--   Which MCP server to test against first.
+-   Resolved: tested against the official filesystem server 2.4.2.
 -   Whether workflow files should also be creatable from the Python SDK
     (proposed: after the first version).

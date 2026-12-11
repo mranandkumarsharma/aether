@@ -20,6 +20,8 @@ type CreateAgentRequest struct {
 	// PythonTools are functions the daemon runs in worker processes. Their
 	// module_hash is ignored and computed by the daemon.
 	PythonTools []agent.CustomTool `json:"python_tools,omitempty"`
+	// MCPTools are "server/tool" references to servers already added.
+	MCPTools []string `json:"mcp_tools,omitempty"`
 	agent.Options
 }
 

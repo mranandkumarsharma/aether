@@ -18,6 +18,7 @@ import (
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/inference"
+	"aether/internal/mcp"
 	"aether/internal/security"
 	"aether/internal/storage/sqlite"
 	"aether/internal/tools"
@@ -44,6 +45,10 @@ type Store interface {
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 	Memories(ctx context.Context, agentName, query string, limit int) ([]sqlite.Memory, error)
 	DeleteMemory(ctx context.Context, id string) error
+	PutMCPServer(ctx context.Context, server mcp.Server) error
+	MCPServer(ctx context.Context, name string) (mcp.Server, error)
+	MCPServers(ctx context.Context) ([]mcp.Server, error)
+	DeleteMCPServer(ctx context.Context, name string) error
 	workflow.Store
 	PutWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error)
 	ListWorkflows(ctx context.Context) ([]workflow.Definition, error)
@@ -56,6 +61,9 @@ type Store interface {
 type ToolRuntime interface {
 	Prepare(a *agent.Agent) error
 	Observe(a agent.Agent, name, arguments string) string
+	CheckServer(server mcp.Server) error
+	PrepareMCP(ctx context.Context, a *agent.Agent, refs []string) error
+	ServerTools(ctx context.Context, server mcp.Server) ([]mcp.Tool, error)
 }
 
 type Engine interface {
@@ -116,6 +124,10 @@ func (s *Server) routes() []route {
 		{"POST /v1/approvals/{id}/decision", s.decide, true},
 		{"POST /v1/tool-invocations/{id}/reconcile", s.reconcile, true},
 		{"POST /v1/ui/codes", s.newCode, false},
+		{"PUT /v1/mcp/servers", s.putServer, false},
+		{"GET /v1/mcp/servers", s.listServers, false},
+		{"DELETE /v1/mcp/servers/{name}", s.deleteServer, false},
+		{"GET /v1/mcp/servers/{name}/tools", s.serverTools, false},
 		{"PUT /v1/workflows", s.putWorkflow, false},
 		{"GET /v1/workflows", s.listWorkflows, true},
 		{"POST /v1/workflows/{id}/runs", s.startRun, true},
@@ -216,6 +228,14 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	a.WritePaths = append(a.WritePaths, req.WritePaths...)
 	a.Custom = append(a.Custom, req.PythonTools...)
 	a.Options = req.Options
+	if len(req.MCPTools) > 0 {
+		_ = http.NewResponseController(w).SetWriteDeadline(slowDeadline())
+	}
+	// PrepareMCP replaces any grants the client sent with its own.
+	if err := s.Tools.PrepareMCP(r.Context(), &a, req.MCPTools); err != nil {
+		s.error(w, err)
+		return
+	}
 	if err := s.Tools.Prepare(&a); err != nil {
 		s.error(w, err)
 		return
@@ -514,7 +534,8 @@ func (s *Server) error(w http.ResponseWriter, err error) {
 		s.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, agent.ErrNotFound), errors.Is(err, execution.ErrNotFound),
 		errors.Is(err, execution.ErrApprovalNotFound), errors.Is(err, execution.ErrToolNotFound),
-		errors.Is(err, sqlite.ErrMemoryNotFound), errors.Is(err, workflow.ErrNotFound):
+		errors.Is(err, sqlite.ErrMemoryNotFound), errors.Is(err, workflow.ErrNotFound),
+		errors.Is(err, sqlite.ErrServerNotFound):
 		s.fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, agent.ErrExists), errors.Is(err, execution.ErrConflict),
 		errors.Is(err, workflow.ErrConflict):

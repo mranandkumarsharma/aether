@@ -510,8 +510,20 @@ work. Security hardening continues beyond the MVP.
 
 ### After the MVP: v0.3
 
-A local web dashboard, sequential workflows, and an MCP client are now in
-scope. Their design is in `design-v0.3.md`.
+A local web dashboard, sequential workflows, and an MCP client are built.
+Their design is in `design-v0.3.md`. New packages: `internal/ui`,
+`internal/workflow`, `internal/mcp`.
+
+Further built-in tools were added, with these rules:
+
+-   Settings for a tool (folders, sites, commands, skills) are grants stored
+    on the agent. A setting no tool uses is rejected.
+-   `web_fetch` refuses non-public addresses at connect time, and needs
+    approval when the agent can reach anything that could leak.
+-   `run_command` runs fixed commands only; no agent may write to its folder.
+-   `git_log` and `git_show` read committed history, with repository settings
+    that run programs switched off.
+-   `remember` needs approval, because it steers later runs.
 
 ## 13. MVP acceptance criteria
 

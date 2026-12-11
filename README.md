@@ -6,7 +6,7 @@ A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
 and [docs/architecture.md](docs/architecture.md).
 
 **Status:** the MVP steps are built. Agents can use Groq or Gemini models,
-read files, write files with your approval, and call your own Python
+read files, write files with your approval, use MCP tools, run workflows, and call your own Python
 functions. It is not yet production ready; see the limitations below.
 
 ## Requirements
@@ -169,6 +169,35 @@ changes, resolve unknown outcomes, and see what each agent may do. It cannot
 create agents or grant access; use the command line for that. The browser stays
 signed in until the tab closes, for at most 12 hours, or until the daemon
 restarts.
+
+## MCP servers
+
+Agents can use tools from [MCP](https://modelcontextprotocol.io) servers that
+run on your Mac. For example, the official filesystem server (needs Node.js):
+
+```bash
+./bin/aether mcp add files -read-only read_text_file -- \
+    npx -y @modelcontextprotocol/server-filesystem "$PWD/examples/notes"
+./bin/aether mcp tools files
+./bin/aether agent create -name helper -model groq:openai/gpt-oss-120b \
+    -mcp files/read_text_file -mcp files/write_file
+```
+
+`npx -y` downloads and runs the package each time it is needed; install it and
+give its path instead to pin a version.
+
+-   Agents are granted tools one at a time.
+-   **Every call needs approval** unless you mark the tool `-read-only` when
+    adding the server. The server's own claims are ignored.
+-   A tool's description and schema are pinned when granted. If the server
+    changes them, calls are refused until the agent is created again.
+-   A server's secrets are read from the Keychain:
+    `-secret GITHUB_TOKEN=aether-github`.
+-   **A server is not sandboxed and ignores Aether's folder rules.** It can do
+    whatever your account can. Add only servers you trust.
+-   What a server returns, including local paths, is sent to the model
+    provider.
+-   stdio servers only: no remote servers, OAuth, resources, or prompts.
 
 ## Workflows
 

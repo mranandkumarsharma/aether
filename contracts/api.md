@@ -17,6 +17,21 @@ Every endpoint except `GET /v1/health` requires
 `Host` and same `Origin`, and only for reading, starting and cancelling
 executions, decisions, and reconciliation. Other endpoints return `403`.
 
+## MCP servers
+
+All token only.
+
+| Method and path | Body | Success |
+| --------------- | ---- | ------- |
+| `PUT /v1/mcp/servers` | `{name, argv, secrets?, read_only?}` | `200` |
+| `GET /v1/mcp/servers` | | `200` `{servers}` |
+| `DELETE /v1/mcp/servers/{name}` | | `200` |
+| `GET /v1/mcp/servers/{name}/tools` | | `200` `{tools}`; starts the server |
+
+`argv[0]` is an absolute path; `secrets` maps environment variables to Keychain
+items. Agents take `mcp_tools: ["server/tool"]`; the model sees `server__tool`.
+Creating such an agent starts the server.
+
 ## Workflows
 
 | Method and path | Body | Success |

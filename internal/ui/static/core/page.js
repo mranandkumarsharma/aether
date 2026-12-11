@@ -34,7 +34,6 @@ export function folding(key, attrs, summary, ...children) {
 
 // forget makes the next draw of a pane happen even with unchanged data.
 export const forget = (pane) => shown.delete(pane);
-export const isDrawn = (pane) => shown.has(pane);
 
 const ARM_MS = 800;
 

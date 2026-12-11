@@ -2,7 +2,7 @@
 
 import { area, button, el, empty, field, heading, lines, textBox } from "../core/dom.js";
 import { api, enc, isAdmin } from "../core/api.js";
-import { act, detail, draw, isDrawn } from "../core/page.js";
+import { act, detail, draw, forget } from "../core/page.js";
 
 function serverForm() {
   const name = textBox("files");
@@ -38,7 +38,10 @@ export async function showConnections() {
   }
   const { servers } = await api("GET", "/v1/mcp/servers");
   // The form is kept, so that typing is never lost when the list changes.
-  if (!isDrawn(detail)) {
+  // Look for this screen's own list: one left while it was still loading may
+  // have drawn here late.
+  if (!document.getElementById("servers")) {
+    forget(detail);
     draw(detail, "page", () => el("div", { class: "page" }, heading("Connections"),
       el("div", { id: "servers" }), serverForm()));
   }

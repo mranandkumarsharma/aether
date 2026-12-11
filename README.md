@@ -9,6 +9,17 @@ and [docs/architecture.md](docs/architecture.md).
 read files, write files with your approval, use MCP tools, run workflows, and call your own Python
 functions. It is not yet production ready; see the limitations below.
 
+## Try everything in the browser
+
+```bash
+./scripts/demo.sh
+```
+
+This builds Aether, starts it, creates a demo agent for each feature, and opens
+the dashboard with example requests to click. It needs a Groq key (see below).
+Agents only touch made-up files in `~/aether-demo`. For MCP it downloads the
+official filesystem server there; `--no-mcp` skips that.
+
 ## Requirements
 
 macOS only, with Go 1.27 or later. The Python SDK needs Python
@@ -169,6 +180,10 @@ changes, resolve unknown outcomes, and see what each agent may do. It cannot
 create agents or grant access; use the command line for that. The browser stays
 signed in until the tab closes, for at most 12 hours, or until the daemon
 restarts.
+
+`./bin/aether ui -admin` also shows a **Create** tab for agents, workflows, and
+MCP servers. Anyone holding that session can run programs as you, so use it
+only on your own machine. `scripts/demo.sh` opens the page this way.
 
 ## MCP servers
 

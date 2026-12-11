@@ -157,9 +157,13 @@ func (s *Server) NetworkHandler() http.Handler {
 
 // Handler serves every endpoint.
 func (s *Server) Handler() http.Handler {
-	token, browser := http.NewServeMux(), http.NewServeMux()
+	token, browser, admin := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()
 	for _, r := range s.routes() {
 		token.HandleFunc(r.pattern, r.handler)
+		// An admin session cannot create more sessions.
+		if r.pattern != "POST /v1/ui/codes" {
+			admin.HandleFunc(r.pattern, r.handler)
+		}
 		if r.browser {
 			browser.HandleFunc(r.pattern, r.handler)
 		}
@@ -173,11 +177,11 @@ func (s *Server) Handler() http.Handler {
 		root.Handle("GET /ui/", ui.Handler())
 		root.HandleFunc("POST /v1/ui/sessions", s.newSession)
 	}
-	root.Handle("/", s.authenticate(token, browser))
+	root.Handle("/", s.authenticate(token, browser, admin))
 	return root
 }
 
-func (s *Server) authenticate(token, browser *http.ServeMux) http.Handler {
+func (s *Server) authenticate(token, browser, admin *http.ServeMux) http.Handler {
 	want := []byte("Bearer " + s.Token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
@@ -186,15 +190,23 @@ func (s *Server) authenticate(token, browser *http.ServeMux) http.Handler {
 			return
 		}
 		session, ok := strings.CutPrefix(header, "Aether-Session ")
-		if !ok || s.Sessions == nil || !s.Sessions.Valid(session) || !fromDashboard(r) {
+		var privileged, valid bool
+		if ok && s.Sessions != nil {
+			privileged, valid = s.Sessions.Check(session)
+		}
+		if !valid || !fromDashboard(r) {
 			s.fail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
 			return
 		}
-		if _, pattern := browser.Handler(r); pattern == "" {
-			s.fail(w, http.StatusForbidden, "forbidden", "the dashboard may not do that; use the command line")
+		allowed := browser
+		if privileged {
+			allowed = admin
+		}
+		if _, pattern := allowed.Handler(r); pattern == "" {
+			s.fail(w, http.StatusForbidden, "forbidden", "this dashboard session may not do that; run: aether ui -admin")
 			return
 		}
-		browser.ServeHTTP(w, r)
+		allowed.ServeHTTP(w, r)
 	})
 }
 
@@ -205,12 +217,16 @@ func fromDashboard(r *http.Request) bool {
 	return security.CheckLoopback(r.Host) == nil && (origin == "" || origin == "http://"+r.Host)
 }
 
-func (s *Server) newCode(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) newCode(w http.ResponseWriter, r *http.Request) {
 	if s.Sessions == nil {
 		s.fail(w, http.StatusNotFound, "not_found", "the dashboard is not available")
 		return
 	}
-	code := s.Sessions.NewCode()
+	var req UICodeRequest
+	if r.ContentLength != 0 && !s.decode(w, r, &req) {
+		return
+	}
+	code := s.Sessions.NewCode(req.Admin)
 	s.respond(w, http.StatusCreated, UICode{Code: code, URL: "http://" + s.Address + "/ui/#code=" + code})
 }
 
@@ -229,7 +245,8 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusUnauthorized, "unauthorized", "that code is no longer valid; run: aether ui")
 		return
 	}
-	s.respond(w, http.StatusCreated, UISession{Session: session})
+	admin, _ := s.Sessions.Check(session)
+	s.respond(w, http.StatusCreated, UISession{Session: session, Admin: admin})
 }
 
 func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +254,12 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &req) {
 		return
 	}
+	// Python tools are code files; registering them stays with the SDK.
+	if len(req.PythonTools) > 0 && strings.HasPrefix(r.Header.Get("Authorization"), "Aether-Session ") {
+		s.fail(w, http.StatusForbidden, "forbidden", "register Python tools with the SDK")
+		return
+	}
+	expandAgentPaths(&req)
 	a, err := agent.New(req.Name, req.Instructions, req.Model)
 	if err != nil {
 		s.error(w, err)

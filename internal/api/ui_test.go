@@ -110,6 +110,35 @@ func TestReplacedVersionsCannotBeStarted(t *testing.T) {
 	}
 }
 
+func TestAdminSessionMayGrantAccess(t *testing.T) {
+	h := newHandler(t)
+	var code UICode
+	rec := call(h, "POST", "/v1/ui/codes", "secret", `{"admin":true}`)
+	if err := json.Unmarshal(rec.Body.Bytes(), &code); err != nil {
+		t.Fatal(err)
+	}
+	var session UISession
+	rec = browse(h, "POST", "/v1/ui/sessions", "", `{"code":"`+code.Code+`"}`, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil || !session.Admin {
+		t.Fatalf("session = %s", rec.Body)
+	}
+	if rec := browse(h, "PUT", "/v1/agents", session.Session, `{"name":"x","model":"fake:echo"}`, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	// It still cannot make more sessions, register code, or be used elsewhere.
+	if rec := browse(h, "POST", "/v1/ui/codes", session.Session, `{"admin":true}`, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("new code = %d", rec.Code)
+	}
+	python := `{"name":"p","model":"fake:echo","python_tools":[{"name":"t"}]}`
+	if rec := browse(h, "PUT", "/v1/agents", session.Session, python, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("python tools = %d", rec.Code)
+	}
+	rebound := func(r *http.Request) { r.Host = "attacker.example:7878" }
+	if rec := browse(h, "PUT", "/v1/agents", session.Session, `{}`, rebound); rec.Code != http.StatusUnauthorized {
+		t.Errorf("rebound = %d", rec.Code)
+	}
+}
+
 func TestDashboardPages(t *testing.T) {
 	h := newHandler(t)
 	rec := browse(h, "GET", "/ui/", "", "", nil)

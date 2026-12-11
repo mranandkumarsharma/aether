@@ -26,6 +26,12 @@ Also found and fixed while reviewing: `edit_file` errors revealed the contents
 of write-only folders (it now needs read access), git could fetch from a
 partial clone's remote, and MCP errors could echo secrets.
 
+## Added after the review
+
+`aether ui -admin` lets a browser session create agents, workflows, and MCP
+servers, which can run programs. It is off by default and was **not** part of
+the review above.
+
 ## Not fixed: limits to know
 
 -   Python tools, MCP servers, and commands are **not sandboxed**. Anything

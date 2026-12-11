@@ -44,7 +44,11 @@ async function signIn() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: match[1] }),
   });
-  if (res.ok) sessionStorage.setItem(KEY, (await res.json()).session);
+  if (res.ok) {
+    const { session, admin } = await res.json();
+    sessionStorage.setItem(KEY, session);
+    sessionStorage.setItem(KEY + "-admin", admin ? "1" : "");
+  }
 }
 
 function route() {
@@ -101,6 +105,37 @@ async function agents() {
   return agents;
 }
 
+// Suggestions for the agents that scripts/demo.sh creates. Choosing one only
+// fills in the box.
+const examples = {
+  "demo-reader": ["What is the launch code word?", "Where is the meeting point?"],
+  "demo-writer": [
+    "Read notes/project.md and write a one-line summary to drafts/summary.txt",
+    "In drafts/summary.txt, change Tuesday to Friday",
+  ],
+  "demo-memory": ["Remember that I like short answers", "What do you remember about me?"],
+  "demo-web": ["Fetch https://example.com and summarise it in one line"],
+  "demo-dev": [
+    "What changed in the last commit of repo?",
+    "Run the checks and tell me the result",
+    "Load the summarise skill and summarise the history of repo",
+  ],
+  "demo-python": ["How many words are in 'to be or not to be'? Save the number as a reminder."],
+  "demo-mcp": ["Find your allowed folder, then read project.md and tell me the code word"],
+  "demo-summary": ["the launch"],
+};
+
+function suggestions(select, input) {
+  const box = el("div", { class: "examples" });
+  const fill = () => {
+    const name = select.selectedOptions[0] ? select.selectedOptions[0].dataset.name : "";
+    box.replaceChildren(...(examples[name] || []).map((text) =>
+      el("button", { type: "button", class: "example", onclick: () => { input.value = text; input.focus(); } }, text)));
+  };
+  select.addEventListener("change", fill);
+  return { box, fill };
+}
+
 // The new-run form is built once, so typing is never interrupted.
 let form;
 function runForm(all) {
@@ -115,13 +150,16 @@ function runForm(all) {
       start.disabled = false;
       location.hash = "runs/" + run.id;
     });
-    form = { node: el("form", {}, select, input, start), select, signature: "" };
+    const suggested = suggestions(select, input);
+    form = { node: el("form", {}, select, input, start, suggested.box), select, suggested, signature: "" };
     form.node.addEventListener("submit", (event) => event.preventDefault());
   }
   const signature = all.map((a) => a.id).join();
   if (form.signature !== signature) {
     form.signature = signature;
-    form.select.replaceChildren(...all.map((a) => el("option", { value: a.id }, a.name + "  (" + a.model + ")")));
+    form.select.replaceChildren(...all.map((a) =>
+      el("option", { value: a.id, "data-name": a.name }, a.name + "  (" + a.model + ")")));
+    form.suggested.fill();
   }
   return form.node;
 }
@@ -235,13 +273,16 @@ function workflowForm(all) {
       start.disabled = false;
       location.hash = "workflows/" + run.id;
     });
-    flowForm = { node: el("form", {}, select, input, start), select, signature: "" };
+    const suggested = suggestions(select, input);
+    flowForm = { node: el("form", {}, select, input, start, suggested.box), select, suggested, signature: "" };
     flowForm.node.addEventListener("submit", (event) => event.preventDefault());
   }
   const signature = all.map((w) => w.id).join();
   if (flowForm.signature !== signature) {
     flowForm.signature = signature;
-    flowForm.select.replaceChildren(...all.map((w) => el("option", { value: w.id }, w.name + "  (" + w.steps.length + " steps)")));
+    flowForm.select.replaceChildren(...all.map((w) =>
+      el("option", { value: w.id, "data-name": w.name }, w.name + "  (" + w.steps.length + " steps)")));
+    flowForm.suggested.fill();
   }
   return flowForm.node;
 }
@@ -287,7 +328,116 @@ async function showWorkflows(id) {
   });
 }
 
-const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows };
+// Create: only an admin session sees this, and the daemon enforces it.
+const TOOLS = ["list_files", "read_file", "search_files", "write_file", "edit_file", "git_log", "git_show",
+  "recall", "recall_runs", "remember", "web_fetch", "run_command", "load_skill"];
+const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+
+function field(title, node) {
+  return el("div", {}, el("label", {}, title), node);
+}
+const text = (placeholder) => el("input", { type: "text", placeholder });
+const area = (rows, placeholder) => el("textarea", { rows, placeholder });
+
+function builder(title, fields, button, work) {
+  const notice = el("p", { class: "notice" });
+  const submit = el("button", { class: "primary", type: "button" }, button);
+  act(submit, async () => {
+    notice.textContent = "";
+    notice.textContent = await work();
+    submit.disabled = false;
+  });
+  const form = el("form", {}, el("h2", {}, title), ...fields, submit, notice);
+  form.addEventListener("submit", (event) => event.preventDefault());
+  return form;
+}
+
+function agentForm() {
+  const name = text("my-agent");
+  const model = el("select", {}, ["groq:openai/gpt-oss-120b", "gemini:gemini-3.5-flash-lite", "fake:echo"]
+    .map((m) => el("option", { value: m }, m)));
+  const instructions = area(2, "How the agent should behave (optional)");
+  const boxes = TOOLS.map((tool) => el("input", { type: "checkbox", value: tool }));
+  const read = area(2, "~/aether-demo/notes");
+  const write = area(2, "~/aether-demo/drafts");
+  const hosts = area(1, "example.com");
+  const commands = area(2, "checks = /bin/sh check.sh");
+  const commandDir = text("~/aether-demo/checks");
+  const skills = text("~/aether-demo/skills");
+  const mcp = area(2, "demofiles/read_text_file");
+  return builder("New agent", [
+    field("Name", name), field("Model", model), field("Instructions", instructions),
+    el("label", {}, "Tools"),
+    el("div", {}, TOOLS.map((tool, i) => el("label", { class: "check" }, boxes[i], tool))),
+    field("Folders it may read, one per line", read),
+    field("Folders it may change, with your approval", write),
+    field("Web sites for web_fetch", hosts),
+    field("Commands for run_command, as name = program arguments", commands),
+    field("Folder the commands run in", commandDir),
+    field("Skills folder for load_skill", skills),
+    field("MCP tools, as server/tool", mcp),
+  ], "Save agent", async () => {
+    const agent = await api("PUT", "/v1/agents", {
+      name: name.value.trim(), model: model.value, instructions: instructions.value,
+      tools: boxes.filter((b) => b.checked).map((b) => b.value),
+      allowed_paths: lines(read.value), write_paths: lines(write.value),
+      allowed_hosts: lines(hosts.value),
+      commands: lines(commands.value).map((line) => {
+        const at = line.indexOf("=");
+        return { name: line.slice(0, at).trim(), argv: line.slice(at + 1).trim().split(/\s+/) };
+      }),
+      command_dir: commandDir.value.trim(), skills_dir: skills.value.trim(),
+      mcp_tools: lines(mcp.value),
+    });
+    return "Saved " + agent.name + " (version " + agent.version + "). Start it from the Runs tab.";
+  });
+}
+
+function workflowBuilder() {
+  const definition = area(12, "");
+  definition.value = JSON.stringify({
+    name: "my-workflow",
+    steps: [
+      { id: "find", type: "agent", agent: "demo-reader", input: "Find notes about {{input}}" },
+      { id: "check", type: "approval", message: "Continue with this?\n{{steps.find.output}}" },
+      { id: "save", type: "agent", agent: "demo-writer", input: "Write this to drafts/result.txt:\n{{steps.find.output}}" },
+    ],
+  }, null, 2);
+  return builder("New workflow", [field("Definition (JSON)", definition)], "Save workflow", async () => {
+    const saved = await api("PUT", "/v1/workflows", JSON.parse(definition.value));
+    return "Saved " + saved.name + " (version " + saved.version + "). Start it from the Workflows tab.";
+  });
+}
+
+function serverForm() {
+  const name = text("files");
+  const command = area(4, "node\n~/aether-demo/mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js\n~/aether-demo/notes");
+  const readOnly = text("read_text_file, list_directory");
+  return builder("Add an MCP server (this runs a program on your Mac)", [
+    field("Name", name), field("Program and arguments, one per line", command),
+    field("Tools that change nothing and need no approval, separated by commas", readOnly),
+  ], "Add server", async () => {
+    const server = { name: name.value.trim(), argv: lines(command.value),
+      read_only: readOnly.value.split(",").map((t) => t.trim()).filter(Boolean) };
+    await api("PUT", "/v1/mcp/servers", server);
+    const { tools } = await api("GET", "/v1/mcp/servers/" + encodeURIComponent(server.name) + "/tools");
+    return "Added. Tools: " + tools.map((t) => server.name + "/" + t.name).join(", ");
+  });
+}
+
+async function showCreate() {
+  const { servers } = await api("GET", "/v1/mcp/servers");
+  draw(list, servers, () => [
+    el("p", { class: "item muted" }, "MCP servers"),
+    ...servers.map((s) => el("div", { class: "item" }, el("strong", {}, s.name),
+      el("div", { class: "muted" }, s.argv.join(" ")),
+      act(el("button", {}, "Remove"), () => api("DELETE", "/v1/mcp/servers/" + encodeURIComponent(s.name))))),
+  ]);
+  // Built once per visit, so typing is never lost.
+  draw(detail, "forms", () => [agentForm(), workflowBuilder(), serverForm()]);
+}
+
+const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows, create: showCreate };
 
 let busy = false, again = false;
 async function refresh() {
@@ -297,6 +447,7 @@ async function refresh() {
     const { view, id } = route();
     for (const link of document.querySelectorAll("nav a")) link.classList.toggle("on", link.hash === "#" + view);
     if (!sessionStorage.getItem(KEY)) throw new Error("Not signed in. Run `aether ui` in a terminal.");
+    document.getElementById("create-link").hidden = !sessionStorage.getItem(KEY + "-admin");
     await (views[view] || showRuns)(id);
     if (statusLine.dataset.offline) { statusLine.textContent = ""; delete statusLine.dataset.offline; }
   } catch (error) {

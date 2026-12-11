@@ -51,6 +51,12 @@ type UICode struct {
 
 type UISession struct {
 	Session string `json:"session"`
+	Admin   bool   `json:"admin"`
+}
+
+// UICodeRequest asks for a sign-in code. Admin lets the session grant access.
+type UICodeRequest struct {
+	Admin bool `json:"admin,omitempty"`
 }
 
 type Memory struct {

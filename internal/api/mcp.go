@@ -37,6 +37,7 @@ func (s *Server) putServer(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &req) {
 		return
 	}
+	expandProgram(req.Argv)
 	valid := serverName.MatchString(req.Name) && len(req.Argv) > 0 && len(req.Argv) <= 40 && filepath.IsAbs(req.Argv[0])
 	for variable, item := range req.Secrets {
 		valid = valid && envName.MatchString(variable) && !reservedEnv.MatchString(variable) && item != ""

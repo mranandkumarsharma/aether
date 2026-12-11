@@ -18,8 +18,10 @@ Every endpoint except `GET /v1/health` requires
 
 ### Dashboard sessions
 
-`POST /v1/ui/codes` (token only) returns `{code, url}`, valid once for 60
-seconds.
+`POST /v1/ui/codes` (token only), optionally `{admin: true}`, returns
+`{code, url}`, valid once for 60 seconds. An admin session may use every
+endpoint except this one, and may not register Python tools. `~/` in paths and
+program names without a folder are resolved by the daemon.
 `POST /v1/ui/sessions` with `{code}` returns `{session}`, used as
 `Authorization: Aether-Session <session>`. A session works only for loopback
 `Host` and same `Origin`, and only for reading, starting and cancelling

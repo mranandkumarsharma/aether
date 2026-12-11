@@ -39,7 +39,7 @@ const usage = `usage:
                       [-mcp SERVER/TOOL ...]
   aether agent list
   aether run AGENT_NAME INPUT
-  aether ui [-print]
+  aether ui [-print] [-admin]
   aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
   aether mcp list
   aether mcp tools NAME
@@ -577,6 +577,7 @@ func ask(ctx context.Context, input *bufio.Reader, question string) string {
 func openDashboard(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("ui", flag.ContinueOnError)
 	printOnly := flags.Bool("print", false, "print the address instead of opening a browser")
+	admin := flags.Bool("admin", false, "allow the page to create agents, workflows, and MCP servers")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -585,7 +586,7 @@ func openDashboard(ctx context.Context, args []string) error {
 		return err
 	}
 	var code api.UICode
-	if err := c.do(ctx, http.MethodPost, "/v1/ui/codes", nil, &code); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/v1/ui/codes", api.UICodeRequest{Admin: *admin}, &code); err != nil {
 		return err
 	}
 	if !dashboardURL.MatchString(code.URL) {

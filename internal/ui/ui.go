@@ -47,11 +47,16 @@ type Sessions struct {
 	mu       sync.Mutex
 	codes    map[string]time.Time
 	sessions map[string]time.Time
-	now      func() time.Time
+	// admin marks the codes and sessions that may also grant access.
+	admin map[string]bool
+	now   func() time.Time
 }
 
 func NewSessions() *Sessions {
-	return &Sessions{codes: map[string]time.Time{}, sessions: map[string]time.Time{}, now: time.Now}
+	return &Sessions{
+		codes: map[string]time.Time{}, sessions: map[string]time.Time{},
+		admin: map[string]bool{}, now: time.Now,
+	}
 }
 
 func secret() string {
@@ -79,11 +84,14 @@ func (s *Sessions) add(entries map[string]time.Time, lifetime time.Duration) str
 	return value
 }
 
-// NewCode returns a code that can be redeemed once, shortly.
-func (s *Sessions) NewCode() string {
+// NewCode returns a code that can be redeemed once, shortly. The session it
+// yields may grant access only if admin is true.
+func (s *Sessions) NewCode(admin bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.add(s.codes, codeLifetime)
+	code := s.add(s.codes, codeLifetime)
+	s.admin[code] = admin
+	return code
 }
 
 // Redeem consumes a code and returns a session.
@@ -91,17 +99,25 @@ func (s *Sessions) Redeem(code string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	expires, ok := s.codes[code]
+	admin := s.admin[code]
 	delete(s.codes, code)
+	delete(s.admin, code)
 	if !ok || !s.now().Before(expires) {
 		return "", false
 	}
-	return s.add(s.sessions, sessionLifetime), true
+	session := s.add(s.sessions, sessionLifetime)
+	s.admin[session] = admin
+	return session, true
 }
 
-// Valid reports whether a session exists and has not expired.
-func (s *Sessions) Valid(session string) bool {
+// Check reports whether a session exists and has not expired, and whether it
+// may grant access.
+func (s *Sessions) Check(session string) (admin, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	expires, ok := s.sessions[session]
-	return ok && s.now().Before(expires)
+	expires, found := s.sessions[session]
+	if !found || !s.now().Before(expires) {
+		return false, false
+	}
+	return s.admin[session], true
 }

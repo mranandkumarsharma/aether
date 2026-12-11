@@ -200,6 +200,11 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 		case needsSkills:
 			description += " Skills: " + skillList(a.Options.SkillsDir) + "."
 		}
+		if t.needsApproval(a) {
+			// Otherwise models ask in their reply and never call the tool.
+			description += " Call it directly: the user is asked to approve before anything happens, " +
+				"so do not ask for confirmation yourself."
+		}
 		out = append(out, inference.ToolDefinition{Name: t.name, Description: description, Parameters: schema})
 	}
 	return out

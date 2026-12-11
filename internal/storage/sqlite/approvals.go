@@ -48,11 +48,11 @@ func getApproval(r row) (execution.Approval, error) {
 	return a, nil
 }
 
-func (s *Store) GetApproval(ctx context.Context, id string) (execution.Approval, error) {
+func (s *Executions) GetApproval(ctx context.Context, id string) (execution.Approval, error) {
 	return getApproval(s.db.QueryRowContext(ctx, `SELECT `+approvalColumns+` FROM approvals WHERE id = ?`, id))
 }
 
-func (s *Store) ApprovalFor(ctx context.Context, invocationID string) (execution.Approval, bool, error) {
+func (s *Executions) ApprovalFor(ctx context.Context, invocationID string) (execution.Approval, bool, error) {
 	a, err := getApproval(s.db.QueryRowContext(ctx,
 		`SELECT `+approvalColumns+` FROM approvals WHERE invocation_id = ?`, invocationID))
 	if errors.Is(err, execution.ErrApprovalNotFound) {
@@ -61,7 +61,7 @@ func (s *Store) ApprovalFor(ctx context.Context, invocationID string) (execution
 	return a, err == nil, err
 }
 
-func (s *Store) ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error) {
+func (s *Executions) ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+approvalColumns+` FROM approvals WHERE execution_id = ? ORDER BY created_at, id`, executionID)
 	if err != nil {
@@ -79,7 +79,7 @@ func (s *Store) ListApprovals(ctx context.Context, executionID string) ([]execut
 	return out, rows.Err()
 }
 
-func (s *Store) Decide(ctx context.Context, approvalID string, approve bool) (execution.Approval, error) {
+func (s *Executions) Decide(ctx context.Context, approvalID string, approve bool) (execution.Approval, error) {
 	var a execution.Approval
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -131,7 +131,7 @@ func (s *Store) Decide(ctx context.Context, approvalID string, approve bool) (ex
 	return a, nil
 }
 
-func (s *Store) Reconcile(ctx context.Context, invocationID string, succeeded bool) (execution.ToolInvocation, error) {
+func (s *Executions) Reconcile(ctx context.Context, invocationID string, succeeded bool) (execution.ToolInvocation, error) {
 	var i execution.ToolInvocation
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var err error

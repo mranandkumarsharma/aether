@@ -45,7 +45,7 @@ func listInvocations(ctx context.Context, q querier, executionID string) ([]exec
 	return out, rows.Err()
 }
 
-func (s *Store) ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error) {
+func (s *Executions) ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error) {
 	return listInvocations(ctx, s.db, executionID)
 }
 
@@ -95,7 +95,7 @@ var invocationEvents = map[execution.InvocationState]execution.EventType{
 	execution.InvocationDenied:     "tool.denied",
 }
 
-func (s *Store) UpdateInvocation(ctx context.Context, u execution.InvocationUpdate) error {
+func (s *Executions) UpdateInvocation(ctx context.Context, u execution.InvocationUpdate) error {
 	if !execution.CanTransitionInvocation(u.From, u.To) {
 		return fmt.Errorf("%w: tool invocation %s to %s", execution.ErrInvalidTransition, u.From, u.To)
 	}

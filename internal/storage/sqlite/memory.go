@@ -17,7 +17,7 @@ func contains(s string) string {
 }
 
 // AddMemory stores a fact. Repeating a call with the same id has no effect.
-func (s *Store) AddMemory(ctx context.Context, agentName, id, text string) error {
+func (s *Memory) AddMemory(ctx context.Context, agentName, id, text string) error {
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memories WHERE agent_name = ?`, agentName).Scan(&count)
 	if err != nil {
@@ -37,7 +37,7 @@ func (s *Store) AddMemory(ctx context.Context, agentName, id, text string) error
 
 // Memories returns facts containing query, newest first. An empty query
 // matches all.
-func (s *Store) Memories(ctx context.Context, agentName, query string, limit int) ([]memory.Memory, error) {
+func (s *Memory) Memories(ctx context.Context, agentName, query string, limit int) ([]memory.Memory, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, text, created_at FROM memories
 		 WHERE agent_name = ? AND text LIKE ? ESCAPE '\' ORDER BY created_at DESC LIMIT ?`,
@@ -59,7 +59,7 @@ func (s *Store) Memories(ctx context.Context, agentName, query string, limit int
 	return out, rows.Err()
 }
 
-func (s *Store) DeleteMemory(ctx context.Context, id string) error {
+func (s *Memory) DeleteMemory(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM memories WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete memory: %w", err)
@@ -71,7 +71,7 @@ func (s *Store) DeleteMemory(ctx context.Context, id string) error {
 }
 
 // Recall returns saved facts that mention query. Every one was approved.
-func (s *Store) Recall(ctx context.Context, agentName, query string, limit int) ([]string, error) {
+func (s *Memory) Recall(ctx context.Context, agentName, query string, limit int) ([]string, error) {
 	memories, err := s.Memories(ctx, agentName, query, limit)
 	if err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func (s *Store) Recall(ctx context.Context, agentName, query string, limit int) 
 
 // RecallRuns returns earlier completed runs that mention query. Nobody has
 // reviewed that text.
-func (s *Store) RecallRuns(ctx context.Context, agentName, query string, limit int) ([]string, error) {
+func (s *Memory) RecallRuns(ctx context.Context, agentName, query string, limit int) ([]string, error) {
 	var out []string
 	pattern := contains(query)
 	rows, err := s.db.QueryContext(ctx,

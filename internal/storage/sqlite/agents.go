@@ -59,7 +59,7 @@ func insertAgent(ctx context.Context, db executor, a agent.Agent) error {
 	return nil
 }
 
-func (s *Store) CreateAgent(ctx context.Context, a agent.Agent) error {
+func (s *Agents) CreateAgent(ctx context.Context, a agent.Agent) error {
 	return insertAgent(ctx, s.db, a)
 }
 
@@ -79,7 +79,7 @@ func sameDefinition(a, b agent.Agent) bool {
 // PutAgent returns the current agent of this name if its definition is the
 // same, and otherwise stores a as the next version. Earlier versions are kept
 // for the executions that use them.
-func (s *Store) PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error) {
+func (s *Agents) PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error) {
 	out := a
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		current, err := scanAgent(tx.QueryRowContext(ctx,
@@ -107,11 +107,11 @@ func (s *Store) PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error
 }
 
 // ListAllAgents includes replaced versions.
-func (s *Store) ListAllAgents(ctx context.Context) ([]agent.Agent, error) {
+func (s *Agents) ListAllAgents(ctx context.Context) ([]agent.Agent, error) {
 	return s.listAgents(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY name`)
 }
 
-func (s *Store) GetAgent(ctx context.Context, id string) (agent.Agent, error) {
+func (s *Agents) GetAgent(ctx context.Context, id string) (agent.Agent, error) {
 	a, err := scanAgent(s.db.QueryRowContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return agent.Agent{}, agent.ErrNotFound
@@ -122,27 +122,13 @@ func (s *Store) GetAgent(ctx context.Context, id string) (agent.Agent, error) {
 	return a, nil
 }
 
-// current reports whether a row exists and has not been replaced. A replaced
-// version is stored under name~version.
-func (s *Store) current(ctx context.Context, table, id string, missing error) (bool, error) {
-	var name string
-	err := s.db.QueryRowContext(ctx, `SELECT name FROM `+table+` WHERE id = ?`, id).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, missing
-	}
-	if err != nil {
-		return false, fmt.Errorf("read version: %w", err)
-	}
-	return !strings.Contains(name, "~"), nil
-}
-
-func (s *Store) IsCurrentAgent(ctx context.Context, id string) (bool, error) {
+func (s *Agents) IsCurrentAgent(ctx context.Context, id string) (bool, error) {
 	return s.current(ctx, "agents", id, agent.ErrNotFound)
 }
 
 // RemoveAgent retires the current version of an agent and forgets its memory.
 // Its history is kept, and the name can be used again.
-func (s *Store) RemoveAgent(ctx context.Context, id string) error {
+func (s *Agents) RemoveAgent(ctx context.Context, id string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var name string
 		err := tx.QueryRowContext(ctx,
@@ -164,11 +150,11 @@ func (s *Store) RemoveAgent(ctx context.Context, id string) error {
 }
 
 // ListAgents returns the current version of each agent.
-func (s *Store) ListAgents(ctx context.Context) ([]agent.Agent, error) {
+func (s *Agents) ListAgents(ctx context.Context) ([]agent.Agent, error) {
 	return s.listAgents(ctx, `SELECT `+agentColumns+` FROM agents WHERE name NOT LIKE '%~%' ORDER BY name`)
 }
 
-func (s *Store) listAgents(ctx context.Context, query string) ([]agent.Agent, error) {
+func (s *Agents) listAgents(ctx context.Context, query string) ([]agent.Agent, error) {
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)

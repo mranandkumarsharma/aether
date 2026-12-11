@@ -14,7 +14,7 @@ import (
 )
 
 // ListRecentExecutions returns executions, newest first.
-func (s *Store) ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error) {
+func (s *Executions) ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+executionColumns+` FROM executions ORDER BY created_at DESC, id LIMIT ?`, limit)
 	if err != nil {
@@ -47,7 +47,7 @@ func scanExecution(r row) (execution.Execution, error) {
 	return x, err
 }
 
-func (s *Store) CreateExecution(ctx context.Context, sess execution.Session, x execution.Execution) error {
+func (s *Executions) CreateExecution(ctx context.Context, sess execution.Session, x execution.Execution) error {
 	return s.tx(ctx, func(tx *sql.Tx) error { return createExecution(ctx, tx, sess, x) })
 }
 
@@ -73,7 +73,7 @@ func createExecution(ctx context.Context, tx *sql.Tx, sess execution.Session, x 
 	return nil
 }
 
-func (s *Store) GetExecution(ctx context.Context, id string) (execution.Execution, error) {
+func (s *Executions) GetExecution(ctx context.Context, id string) (execution.Execution, error) {
 	x, err := scanExecution(s.db.QueryRowContext(ctx,
 		`SELECT `+executionColumns+` FROM executions WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -85,7 +85,7 @@ func (s *Store) GetExecution(ctx context.Context, id string) (execution.Executio
 	return x, nil
 }
 
-func (s *Store) ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error) {
+func (s *Executions) ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error) {
 	if len(states) == 0 {
 		return nil, nil
 	}
@@ -112,7 +112,7 @@ func (s *Store) ListExecutions(ctx context.Context, states ...execution.State) (
 	return out, rows.Err()
 }
 
-func (s *Store) Transition(ctx context.Context, t execution.Transition) (execution.Execution, error) {
+func (s *Executions) Transition(ctx context.Context, t execution.Transition) (execution.Execution, error) {
 	var out execution.Execution
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var err error

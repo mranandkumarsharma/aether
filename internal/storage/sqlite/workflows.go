@@ -13,8 +13,6 @@ import (
 	"aether/internal/workflow"
 )
 
-var _ workflow.Store = (*Store)(nil)
-
 const workflowColumns = `id, name, version, steps, created_at`
 
 func scanWorkflow(r row) (workflow.Definition, error) {
@@ -34,7 +32,7 @@ func scanWorkflow(r row) (workflow.Definition, error) {
 
 // PutWorkflow returns the current version if the steps are unchanged, and
 // otherwise stores the next version. Runs keep the version they started with.
-func (s *Store) PutWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error) {
+func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error) {
 	steps, err := json.Marshal(d.Steps)
 	if err != nil {
 		return d, fmt.Errorf("encode workflow: %w", err)
@@ -71,7 +69,7 @@ func (s *Store) PutWorkflow(ctx context.Context, d workflow.Definition) (workflo
 	return d, err
 }
 
-func (s *Store) GetWorkflow(ctx context.Context, id string) (workflow.Definition, error) {
+func (s *Workflows) GetWorkflow(ctx context.Context, id string) (workflow.Definition, error) {
 	d, err := scanWorkflow(s.db.QueryRowContext(ctx, `SELECT `+workflowColumns+` FROM workflows WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, workflow.ErrNotFound
@@ -80,7 +78,7 @@ func (s *Store) GetWorkflow(ctx context.Context, id string) (workflow.Definition
 }
 
 // ListWorkflows returns the current version of each workflow.
-func (s *Store) ListWorkflows(ctx context.Context) ([]workflow.Definition, error) {
+func (s *Workflows) ListWorkflows(ctx context.Context) ([]workflow.Definition, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+workflowColumns+` FROM workflows WHERE name NOT LIKE '%~%' ORDER BY name`)
 	if err != nil {
@@ -98,13 +96,13 @@ func (s *Store) ListWorkflows(ctx context.Context) ([]workflow.Definition, error
 	return out, rows.Err()
 }
 
-func (s *Store) IsCurrentWorkflow(ctx context.Context, id string) (bool, error) {
+func (s *Workflows) IsCurrentWorkflow(ctx context.Context, id string) (bool, error) {
 	return s.current(ctx, "workflows", id, workflow.ErrNotFound)
 }
 
 // CancelRun cancels a run and the execution of its running step in one
 // transaction, so no step can slip in between. It returns that execution's ID.
-func (s *Store) CancelRun(ctx context.Context, runID string) (string, error) {
+func (s *Workflows) CancelRun(ctx context.Context, runID string) (string, error) {
 	var executionID string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM workflow_runs WHERE id = ?`, runID))
@@ -147,7 +145,7 @@ func (s *Store) CancelRun(ctx context.Context, runID string) (string, error) {
 }
 
 // RemoveWorkflow retires a workflow. Its runs are kept.
-func (s *Store) RemoveWorkflow(ctx context.Context, id string) error {
+func (s *Workflows) RemoveWorkflow(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE workflows SET name = name || '~' || id WHERE id = ? AND name NOT LIKE '%~%'`, id)
 	if err != nil {
@@ -169,7 +167,7 @@ func scanRun(r row) (workflow.Run, error) {
 	return run, err
 }
 
-func (s *Store) CreateRun(ctx context.Context, run workflow.Run, steps []workflow.RunStep) error {
+func (s *Workflows) CreateRun(ctx context.Context, run workflow.Run, steps []workflow.RunStep) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO workflow_runs (`+runColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano())
@@ -188,7 +186,7 @@ func (s *Store) CreateRun(ctx context.Context, run workflow.Run, steps []workflo
 	})
 }
 
-func (s *Store) GetRun(ctx context.Context, id string) (workflow.Run, []workflow.RunStep, error) {
+func (s *Workflows) GetRun(ctx context.Context, id string) (workflow.Run, []workflow.RunStep, error) {
 	var run workflow.Run
 	var steps []workflow.RunStep
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -219,7 +217,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (workflow.Run, []workflow
 	return run, steps, err
 }
 
-func (s *Store) listRuns(ctx context.Context, query string, args ...any) ([]workflow.Run, error) {
+func (s *Workflows) listRuns(ctx context.Context, query string, args ...any) ([]workflow.Run, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+runColumns+` FROM workflow_runs `+query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
@@ -236,11 +234,11 @@ func (s *Store) listRuns(ctx context.Context, query string, args ...any) ([]work
 	return out, rows.Err()
 }
 
-func (s *Store) ActiveRuns(ctx context.Context) ([]workflow.Run, error) {
+func (s *Workflows) ActiveRuns(ctx context.Context) ([]workflow.Run, error) {
 	return s.listRuns(ctx, `WHERE state = ? ORDER BY created_at, id`, workflow.RunRunning)
 }
 
-func (s *Store) ListRuns(ctx context.Context, limit int) ([]workflow.Run, error) {
+func (s *Workflows) ListRuns(ctx context.Context, limit int) ([]workflow.Run, error) {
 	return s.listRuns(ctx, `ORDER BY created_at DESC, id LIMIT ?`, limit)
 }
 
@@ -255,7 +253,7 @@ func changeOne(res sql.Result, err error) error {
 	return nil
 }
 
-func (s *Store) StartStep(ctx context.Context, runID string, position int, prompt string, sess execution.Session, x execution.Execution) error {
+func (s *Workflows) StartStep(ctx context.Context, runID string, position int, prompt string, sess execution.Session, x execution.Execution) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		err := changeOne(tx.ExecContext(ctx,
 			`UPDATE workflow_steps SET state = ?, execution_id = ?, prompt = ?
@@ -269,7 +267,7 @@ func (s *Store) StartStep(ctx context.Context, runID string, position int, promp
 	})
 }
 
-func (s *Store) Apply(ctx context.Context, c workflow.Change) error {
+func (s *Workflows) Apply(ctx context.Context, c workflow.Change) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		err := changeOne(tx.ExecContext(ctx,
 			`UPDATE workflow_runs SET state = ?, error = ?, updated_at = ? WHERE id = ? AND state = ?`,

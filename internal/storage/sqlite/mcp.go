@@ -12,7 +12,7 @@ import (
 )
 
 // PutMCPServer adds a server or replaces the one of the same name.
-func (s *Store) PutMCPServer(ctx context.Context, server mcp.Server) error {
+func (s *Servers) PutMCPServer(ctx context.Context, server mcp.Server) error {
 	data, err := json.Marshal(server)
 	if err != nil {
 		return fmt.Errorf("encode server: %w", err)
@@ -39,7 +39,7 @@ func scanServer(r row) (mcp.Server, error) {
 	return server, nil
 }
 
-func (s *Store) MCPServer(ctx context.Context, name string) (mcp.Server, error) {
+func (s *Servers) MCPServer(ctx context.Context, name string) (mcp.Server, error) {
 	server, err := scanServer(s.db.QueryRowContext(ctx, `SELECT config FROM mcp_servers WHERE name = ?`, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return server, mcp.ErrServerNotFound
@@ -47,7 +47,7 @@ func (s *Store) MCPServer(ctx context.Context, name string) (mcp.Server, error) 
 	return server, err
 }
 
-func (s *Store) MCPServers(ctx context.Context) ([]mcp.Server, error) {
+func (s *Servers) MCPServers(ctx context.Context) ([]mcp.Server, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT config FROM mcp_servers ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("list servers: %w", err)
@@ -64,7 +64,7 @@ func (s *Store) MCPServers(ctx context.Context) ([]mcp.Server, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) DeleteMCPServer(ctx context.Context, name string) error {
+func (s *Servers) DeleteMCPServer(ctx context.Context, name string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM mcp_servers WHERE name = ?`, name)
 	if err != nil {
 		return fmt.Errorf("delete server: %w", err)

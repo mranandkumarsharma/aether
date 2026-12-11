@@ -39,7 +39,7 @@ func scanEvent(r row) (execution.Event, error) {
 	return e, err
 }
 
-func (s *Store) ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]execution.Event, error) {
+func (s *Executions) ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]execution.Event, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+eventColumns+` FROM execution_events
 		 WHERE execution_id = ? AND sequence > ? ORDER BY sequence LIMIT ?`,
@@ -59,7 +59,7 @@ func (s *Store) ListEvents(ctx context.Context, executionID string, after int64,
 	return out, rows.Err()
 }
 
-func (s *Store) ListEventsByType(ctx context.Context, executionID string, t execution.EventType) ([]execution.Event, error) {
+func (s *Executions) ListEventsByType(ctx context.Context, executionID string, t execution.EventType) ([]execution.Event, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+eventColumns+` FROM execution_events
 		 WHERE execution_id = ? AND type = ? ORDER BY sequence`,

@@ -30,6 +30,19 @@ type Adapter struct {
 	Answer string
 	// Truncated is cut off while proposing a tool call.
 	Truncated string
+	// The same replies as server-sent events. StreamAnswer sends "h" then "i".
+	StreamToolCall, StreamAnswer, StreamTruncated string
+	// StreamError reports a failure with the message "went wrong" partway.
+	StreamError string
+}
+
+// Events formats data as server-sent events.
+func Events(data ...string) string {
+	var out strings.Builder
+	for _, d := range data {
+		out.WriteString("data: " + d + "\n\n")
+	}
+	return out.String()
 }
 
 // Run checks one adapter against the shared contract.
@@ -138,6 +151,90 @@ func Run(t *testing.T, a Adapter) {
 					t.Errorf("calls = %d, want %d", calls, c.calls)
 				}
 			})
+		}
+	})
+
+	stream := func(into *[]string) inference.GenerateRequest {
+		return inference.GenerateRequest{Model: "m", Messages: user, Tools: tools,
+			OnText: func(soFar string) { *into = append(*into, soFar) }}
+	}
+
+	t.Run("streamed tool round trip", func(t *testing.T) {
+		var bodies []string
+		p := start(t, func(w http.ResponseWriter, r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(data))
+			if len(bodies) == 1 {
+				io.WriteString(w, a.StreamToolCall)
+				return
+			}
+			io.WriteString(w, a.StreamAnswer)
+		})
+		var seen []string
+		req := stream(&seen)
+		first, err := p.Generate(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := inference.ToolCall{ID: "call_1", Name: "read_file", Arguments: `{"path":"a"}`}
+		if first.FinishReason != inference.FinishToolCalls || len(first.ToolCalls) != 1 || first.ToolCalls[0] != want {
+			t.Fatalf("first = %+v", first)
+		}
+		req.Messages = append(req.Messages,
+			inference.Message{Role: inference.RoleAssistant, ToolCalls: first.ToolCalls, ProviderData: first.ProviderData},
+			inference.Message{Role: inference.RoleTool, ToolCallID: "call_1", Text: "result-marker"})
+		second, err := p.Generate(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second.Text != "hi" || second.FinishReason != inference.FinishStop ||
+			second.Usage != (inference.Usage{InputTokens: 5, OutputTokens: 2}) {
+			t.Fatalf("second = %+v", second)
+		}
+		if strings.Join(seen, "|") != "h|hi" {
+			t.Errorf("progress = %q", seen)
+		}
+		for _, body := range bodies {
+			if !strings.Contains(body, `"stream":true`) {
+				t.Errorf("did not ask for a stream: %s", body)
+			}
+		}
+	})
+
+	t.Run("streamed truncated tool call is not run", func(t *testing.T) {
+		p := start(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, a.StreamTruncated) })
+		var seen []string
+		got, err := p.Generate(ctx, stream(&seen))
+		if err != nil || got.FinishReason != inference.FinishLength || len(got.ToolCalls) != 0 {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+
+	t.Run("a cut off stream starts again", func(t *testing.T) {
+		calls := 0
+		p := start(t, func(w http.ResponseWriter, _ *http.Request) {
+			if calls++; calls == 1 {
+				// Everything but the event that ends the answer.
+				events := strings.Split(a.StreamAnswer, "\n\n")
+				io.WriteString(w, strings.Join(events[:len(events)-3], "\n\n")+"\n\n")
+				return
+			}
+			io.WriteString(w, a.StreamAnswer)
+		})
+		var seen []string
+		got, err := p.Generate(ctx, stream(&seen))
+		// The second attempt's text does not follow on from the first's.
+		if err != nil || got.Text != "hi" || calls != 2 || seen[len(seen)-1] != "hi" {
+			t.Fatalf("got %+v, %v after %d calls; progress %q", got, err, calls, seen)
+		}
+	})
+
+	t.Run("failure partway through a stream", func(t *testing.T) {
+		p := start(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, a.StreamError) })
+		var seen []string
+		if _, err := p.Generate(ctx, stream(&seen)); err == nil || !strings.Contains(err.Error(), "went wrong") ||
+			strings.Contains(err.Error(), Key) {
+			t.Fatalf("err = %v", err)
 		}
 	})
 

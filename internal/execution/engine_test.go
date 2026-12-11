@@ -301,3 +301,28 @@ func TestCancelFinished(t *testing.T) {
 		t.Fatalf("err = %v, want ErrConflict", err)
 	}
 }
+
+func TestPartialAnswerWhileTheModelWrites(t *testing.T) {
+	wrote, release := make(chan struct{}), make(chan struct{})
+	p := providerFunc(func(_ context.Context, req inference.GenerateRequest) (inference.GenerateResponse, error) {
+		req.OnText("half an")
+		close(wrote)
+		<-release
+		return inference.GenerateResponse{Text: "half an answer", FinishReason: inference.FinishStop}, nil
+	})
+	store, engine, x := setup(t, p, time.Minute)
+	done := make(chan error, 1)
+	go func() { done <- engine.Run(context.Background(), x.ID) }()
+	<-wrote
+	if got := engine.Partial(x.ID); got != "half an" {
+		t.Errorf("partial = %q", got)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// Only the saved answer remains.
+	if got, saved := engine.Partial(x.ID), get(t, store, x.ID).Output; got != "" || saved != "half an answer" {
+		t.Errorf("partial = %q, saved = %q", got, saved)
+	}
+}

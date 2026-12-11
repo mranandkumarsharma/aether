@@ -99,6 +99,7 @@ def check(url, work):
                 .then(async (r) => { if (!r.ok) throw new Error(await r.text()); });
             await put({ name: "writer", model: "fake:call-write_file", instructions: "x", tools: ["write_file"], write_paths: [work] });
             await put({ name: "echoer", model: "fake:echo", instructions: "x", tools: [] });
+            await put({ name: "typist", model: "fake:stream-4s", instructions: "x", tools: [] });
         }""", work)
 
         def run(agent, text):
@@ -116,6 +117,17 @@ def check(url, work):
         page.get_by_text("Technical details").click()
         expect(page.locator("table.events tr").first).to_be_visible()
         step("a run, formatted answer, events; HTML stays text")
+
+        # An answer appears while it is still being written.
+        run("typist", "one two three four five six seven eight")
+        answer = page.locator("#partial .md")
+        expect(answer).to_contain_text("one")
+        assert "eight" not in answer.inner_text()
+        expect(page.locator(".pagehead .pill")).to_have_text("Thinking")
+        expect(page.locator(".pagehead .pill")).to_have_text("Done", timeout=15000)
+        expect(page.locator(".md")).to_have_text("echo: one two three four five six seven eight")
+        expect(page.locator("#partial")).to_have_count(0)
+        step("the answer appears as it is written")
 
         run("writer", json.dumps({"path": "work/note.txt", "content": "from the page"}))
         expect(page.get_by_text("Allow this? Write a file")).to_be_visible()

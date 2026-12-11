@@ -167,7 +167,14 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 		return false, err
 	}
 
+	// Dropped once the answer is saved, or the request has failed.
+	defer e.partial.Delete(x.ID)
 	resp, err := provider.Generate(callCtx, inference.GenerateRequest{
+		OnText: func(soFar string) {
+			if len(soFar) <= maxOutputBytes {
+				e.partial.Store(x.ID, soFar)
+			}
+		},
 		Model:        model,
 		Instructions: a.Instructions,
 		Messages:     h.messages(x.Input, e.limits.toolContext(providerName)),

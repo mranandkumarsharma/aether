@@ -76,6 +76,7 @@ unfinished.
 | `GET /v1/agents/{id}`                |                                   | `200` Agent         |
 | `POST /v1/agents/{id}/executions`    | `{input}`                         | `202` Execution     |
 | `GET /v1/executions/{id}`            |                                   | `200` Execution     |
+| `GET /v1/executions/{id}/partial`    |                                   | `200` `{state, text}`, the answer so far |
 | `POST /v1/executions/{id}/cancel`    |                                   | `200` Execution     |
 | `GET /v1/executions/{id}/events`     | query `after=<sequence>`          | `200` `{events}`    |
 | `GET /v1/executions/{id}/tool-invocations` |                             | `200` `{tool_invocations}` |
@@ -107,6 +108,9 @@ unfinished.
 -   With `summary=true`, a list keeps only the first 200 characters of each
     `input` and `error`, and executions leave out `output`. Fetch one record for
     the rest.
+-   `partial` gives the text of an answer while the model is still writing it.
+    It is for showing progress only: it is not saved, may start again if the
+    request is retried, and is empty at all other times.
 -   At most 100 executions may be queued; further ones get `429 queue_full`.
 -   Request bodies are limited to 1 MiB. Unknown fields are rejected.
 -   An events page holds at most 500 events. Repeat with `after` set to the last

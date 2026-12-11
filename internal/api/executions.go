@@ -45,6 +45,7 @@ func (h *runAPI) routes() []route {
 		{"POST /v1/agents/{id}/executions", h.create, true},
 		{"GET /v1/executions", h.list, true},
 		{"GET /v1/executions/{id}", h.get, true},
+		{"GET /v1/executions/{id}/partial", h.partial, true},
 		{"POST /v1/executions/{id}/cancel", h.cancel, true},
 		{"GET /v1/executions/{id}/events", h.listEvents, true},
 		{"GET /v1/executions/{id}/tool-invocations", h.listInvocations, true},
@@ -112,6 +113,27 @@ func (h *runAPI) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.respond(w, http.StatusOK, toExecution(x))
+}
+
+// PartialAnswer is the part of an answer received so far. It is not saved, and
+// is empty unless the execution is waiting for its model.
+type PartialAnswer struct {
+	State string `json:"state"`
+	Text  string `json:"text"`
+}
+
+// partial is small, so that it can be asked for often while an answer arrives.
+func (h *runAPI) partial(w http.ResponseWriter, r *http.Request) {
+	x, err := h.store.GetExecution(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	out := PartialAnswer{State: string(x.State)}
+	if x.State == execution.StateWaitingForModel {
+		out.Text = h.engine.Partial(x.ID)
+	}
+	h.respond(w, http.StatusOK, out)
 }
 
 func (h *runAPI) cancel(w http.ResponseWriter, r *http.Request) {

@@ -62,6 +62,7 @@ type request struct {
 	SystemInstruction string            `json:"system_instruction,omitempty"`
 	Input             []json.RawMessage `json:"input"`
 	Tools             []tool            `json:"tools,omitempty"`
+	Stream            bool              `json:"stream,omitempty"`
 	GenerationConfig  struct {
 		MaxOutputTokens int `json:"max_output_tokens"`
 	} `json:"generation_config"`
@@ -142,12 +143,17 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 	if err != nil {
 		return none, fmt.Errorf("gemini: build request: %w", err)
 	}
+	wire.Stream = req.OnText != nil
 	body, err := json.Marshal(wire)
 	if err != nil {
 		return none, fmt.Errorf("gemini: encode request: %w", err)
 	}
 	// The key goes in a header, never the URL, which could be logged.
-	data, err := p.API.Post(ctx, "/interactions", http.Header{"X-Goog-Api-Key": {key}}, key, body)
+	header := http.Header{"X-Goog-Api-Key": {key}}
+	if wire.Stream {
+		return p.stream(ctx, header, key, body, req.OnText)
+	}
+	data, err := p.API.Post(ctx, "/interactions", header, key, body)
 	if err != nil {
 		return none, err
 	}
@@ -155,12 +161,17 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 }
 
 func decode(data []byte) (inference.GenerateResponse, error) {
-	var none inference.GenerateResponse
 	var res response
-	unreadable := errors.New("gemini: unreadable response")
 	if err := json.Unmarshal(data, &res); err != nil {
-		return none, unreadable
+		return inference.GenerateResponse{}, errors.New("gemini: unreadable response")
 	}
+	return convert(res)
+}
+
+// convert turns a complete interaction, however it arrived, into Aether's form.
+func convert(res response) (inference.GenerateResponse, error) {
+	var none inference.GenerateResponse
+	unreadable := errors.New("gemini: unreadable response")
 	switch res.Status {
 	case "completed", "requires_action", "incomplete":
 	default:

@@ -3,7 +3,7 @@
 import { area, button, el, empty, field, heading } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { allEvents, api, enc } from "../core/api.js";
-import { act, decision, detail, draw, folding, list } from "../core/page.js";
+import { act, decision, detail, draw, folding, list, refresh, route } from "../core/page.js";
 import { ago, dot, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
 import { agentNames, agents, picked, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
@@ -104,9 +104,42 @@ function tokensUsed(events) {
   return input || output ? input.toLocaleString() + " tokens in, " + output.toLocaleString() + " out" : "";
 }
 
+const BUSY = ["QUEUED", "RUNNING", "WAITING_FOR_MODEL", "WAITING_FOR_TOOL"];
+const answerCard = (text) => el("div", { class: "card" }, markdown(text));
+
+// The answer being written, and the run being followed to get it.
+let partial = { id: "", text: "" };
+let following = "";
+
+// follow shows an answer as it arrives, while its run is at work and on screen.
+async function follow(id) {
+  if (following === id) return;
+  following = id;
+  let state = "";
+  try {
+    while (route().view === "runs" && route().id === id && !document.hidden) {
+      const latest = await api("GET", "/v1/executions/" + enc(id) + "/partial");
+      if (latest.text && following === id) {
+        partial = { id, text: latest.text };
+        const box = document.getElementById("partial");
+        if (box) box.replaceChildren(answerCard(latest.text));
+      }
+      // Something else happened, such as a tool call: redraw the whole run.
+      if (state && latest.state !== state) refresh();
+      state = latest.state;
+      if (!BUSY.includes(state)) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  } catch {
+    // The next refresh reports a daemon that cannot be reached.
+  }
+  if (following === id) following = "";
+}
+
 async function showRun(id) {
   const path = "/v1/executions/" + enc(id);
   const { run, calls, approvals, events } = await readRun(id);
+  if (partial.id !== id || run.state !== "WAITING_FOR_MODEL") partial = { id, text: "" };
   draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page" },
     el("div", { class: "pagehead" },
       el("h1", {}, agentNames.get(run.agent_id) || "Run"), pill(run.state), el("span", { class: "grow" }),
@@ -125,11 +158,13 @@ async function showRun(id) {
           decision(button("It happened"), resolve("succeeded")),
           decision(button("It did not"), resolve("failed"))));
     }),
-    run.output && el("div", { class: "card" }, markdown(run.output)),
+    BUSY.includes(run.state) && el("div", { id: "partial" }, partial.text ? answerCard(partial.text) : null),
+    run.output && answerCard(run.output),
     run.error && el("div", { class: "card" }, el("h2", {}, "It did not finish"), el("pre", {}, run.error)),
     tokensUsed(events) && el("div", { class: "muted" }, tokensUsed(events)),
     folding(run.id + "-events", { class: "more" }, "Technical details",
       el("div", { class: "muted" }, run.id + " · " + new Date(run.created_at).toLocaleString()),
       el("table", { class: "events" }, events.map((e) => el("tr", {},
         el("td", {}, String(e.sequence)), el("td", {}, new Date(e.created_at).toLocaleTimeString()), el("td", {}, e.type)))))));
+  if (BUSY.includes(run.state)) follow(id);
 }

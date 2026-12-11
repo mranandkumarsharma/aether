@@ -63,6 +63,10 @@ type GenerateRequest struct {
 	Instructions string
 	Messages     []Message
 	Tools        []ToolDefinition
+	// OnText, if set, lets a provider stream its answer. It is called with all
+	// the text received so far, which starts over if the request is retried.
+	// What Generate returns is the answer; this is only for showing progress.
+	OnText func(soFar string)
 }
 
 // GenerateResponse is persisted in the event journal, so changes to its JSON

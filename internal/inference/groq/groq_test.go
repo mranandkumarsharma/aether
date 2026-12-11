@@ -25,6 +25,22 @@ func TestContract(t *testing.T) {
 		Answer: `{"choices":[{"message":{"content":"hi","reasoning":"hmm"},"finish_reason":"stop"}],
 			"usage":{"prompt_tokens":5,"completion_tokens":2}}`,
 		Truncated: `{"choices":[{"message":{` + toolCallsField + `},"finish_reason":"length"}]}`,
+		StreamToolCall: inferencetest.Events(
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a\"}"}}]}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`, `[DONE]`),
+		StreamAnswer: inferencetest.Events(
+			`{"choices":[{"delta":{"role":"assistant","reasoning":"hmm"}}]}`,
+			`{"choices":[{"delta":{"content":"h"}}]}`,
+			`{"choices":[{"delta":{"content":"i"}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"stop"}],"x_groq":{"usage":{"prompt_tokens":5,"completion_tokens":2}}}`,
+			`[DONE]`),
+		StreamTruncated: inferencetest.Events(
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"pa"}}]}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"length"}]}`, `[DONE]`),
+		StreamError: inferencetest.Events(`{"choices":[{"delta":{"content":"h"}}]}`,
+			`{"error":{"message":"went wrong `+inferencetest.Key+`","code":"server_error"}}`),
 	})
 }
 

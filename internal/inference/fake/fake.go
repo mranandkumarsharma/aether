@@ -5,6 +5,7 @@
 //
 //	echo         replies "echo: <last message>"
 //	sleep-<dur>  waits for a Go duration (for example sleep-10s), then echoes
+//	stream-<dur> echoes a word at a time over a Go duration
 //	fail         returns an error
 //	call-<tool>  calls the tool with the input as its arguments, then replies
 //	             with the result
@@ -30,6 +31,22 @@ func (Provider) Generate(ctx context.Context, req inference.GenerateRequest) (in
 	}
 	switch {
 	case req.Model == "echo":
+	case strings.HasPrefix(req.Model, "stream-"):
+		d, err := time.ParseDuration(strings.TrimPrefix(req.Model, "stream-"))
+		if err != nil {
+			return none, fmt.Errorf("fake provider: bad model %q: %w", req.Model, err)
+		}
+		words := strings.SplitAfter("echo: "+req.Messages[len(req.Messages)-1].Text, " ")
+		for i := range words {
+			select {
+			case <-time.After(d / time.Duration(len(words))):
+			case <-ctx.Done():
+				return none, ctx.Err()
+			}
+			if req.OnText != nil {
+				req.OnText(strings.Join(words[:i+1], ""))
+			}
+		}
 	case req.Model == "fail":
 		return none, errors.New("fake provider: requested failure")
 	case strings.HasPrefix(req.Model, "sleep-"):

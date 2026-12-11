@@ -58,6 +58,7 @@ type request struct {
 	Messages            []message  `json:"messages"`
 	Tools               []toolCall `json:"tools,omitempty"`
 	MaxCompletionTokens int        `json:"max_completion_tokens"`
+	Stream              bool       `json:"stream,omitempty"`
 }
 
 type response struct {
@@ -99,11 +100,16 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 	if err != nil {
 		return none, fmt.Errorf("groq: %w", err)
 	}
-	body, err := json.Marshal(toRequest(req))
+	wire := toRequest(req)
+	wire.Stream = req.OnText != nil
+	body, err := json.Marshal(wire)
 	if err != nil {
 		return none, fmt.Errorf("groq: encode request: %w", err)
 	}
 	header := http.Header{"Authorization": {"Bearer " + key}}
+	if wire.Stream {
+		return p.stream(ctx, header, key, body, req.OnText)
+	}
 	data, err := p.API.Post(ctx, "/chat/completions", header, key, body)
 	if err != nil {
 		return none, err
@@ -116,6 +122,11 @@ func decode(data []byte) (inference.GenerateResponse, error) {
 	if err := json.Unmarshal(data, &res); err != nil || len(res.Choices) == 0 {
 		return inference.GenerateResponse{}, errors.New("groq: unreadable response")
 	}
+	return convert(res), nil
+}
+
+// convert turns a complete response, however it arrived, into Aether's form.
+func convert(res response) inference.GenerateResponse {
 	choice := res.Choices[0]
 	out := inference.GenerateResponse{
 		Text:         choice.Message.Content,
@@ -137,5 +148,5 @@ func decode(data []byte) (inference.GenerateResponse, error) {
 	case len(out.ToolCalls) > 0:
 		out.FinishReason = inference.FinishToolCalls
 	}
-	return out, nil
+	return out
 }

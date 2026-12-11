@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"aether/internal/id"
@@ -67,6 +68,17 @@ type Engine struct {
 	providers Providers
 	tools     Tools
 	limits    Limits
+	// partial holds the text of answers still arriving, by execution ID. It is
+	// only for showing progress, and is lost on restart.
+	partial sync.Map
+}
+
+// Partial is the text received so far of the answer an execution is waiting
+// for, or "".
+func (e *Engine) Partial(executionID string) string {
+	text, _ := e.partial.Load(executionID)
+	s, _ := text.(string)
+	return s
 }
 
 func NewEngine(store Store, providers Providers, tools Tools, limits Limits) *Engine {

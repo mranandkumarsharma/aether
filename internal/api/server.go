@@ -41,6 +41,7 @@ type Engine interface {
 	Create(ctx context.Context, agentID, input string) (execution.Execution, error)
 	Decide(ctx context.Context, approvalID string, approve bool) (execution.Approval, error)
 	Reconcile(ctx context.Context, invocationID string, succeeded bool) (execution.ToolInvocation, error)
+	Partial(executionID string) string
 }
 
 type Scheduler interface {

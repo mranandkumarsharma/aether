@@ -12,6 +12,7 @@ import (
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/tools/toolkit"
 )
 
 func writeSetup(t *testing.T) (*Runtime, agent.Agent, string) {
@@ -126,9 +127,9 @@ func TestSlowWriteIsUnknown(t *testing.T) {
 	r, a, _ := writeSetup(t)
 	release := make(chan struct{})
 	defer close(release)
-	r.tools = []tool{{name: "write_file", timeout: 20 * time.Millisecond, maxOutput: 10,
-		params: []param{{name: "path", kind: "string"}, {name: "content", kind: "string"}},
-		run: func(context.Context, agent.Agent, arguments, execution.Call) (string, error) {
+	r.tools = []toolkit.Tool{{Name: "write_file", Timeout: 20 * time.Millisecond, MaxOutput: 10,
+		Params: []toolkit.Param{{Name: "path", Kind: "string"}, {Name: "content", Kind: "string"}},
+		Run: func(context.Context, agent.Agent, toolkit.Args, execution.Call) (string, error) {
 			<-release
 			return "", nil
 		}}}

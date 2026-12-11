@@ -1,4 +1,4 @@
-package tools
+package fsguard
 
 import (
 	"os"
@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// programDirs returns the folders holding a program and everything its
+// ProgramDirs returns the folders holding a program and everything its
 // arguments name: scripts, libraries, and settings. An agent that could write
 // there could change what runs. Both a link's folder and its target's count.
 // Relative arguments are resolved against dir.
-func programDirs(argv []string, dir string) []string {
+func ProgramDirs(argv []string, dir string) []string {
 	var out []string
 	add := func(path string) {
 		if !slices.Contains(out, path) {
@@ -29,7 +29,7 @@ func programDirs(argv []string, dir string) []string {
 			}
 			arg = filepath.Join(dir, arg)
 		}
-		for _, path := range []string{filepath.Clean(arg), evaluated(arg)} {
+		for _, path := range []string{filepath.Clean(arg), Evaluated(arg)} {
 			info, err := os.Stat(path)
 			switch {
 			case err != nil:
@@ -43,8 +43,8 @@ func programDirs(argv []string, dir string) []string {
 	return out
 }
 
-// evaluated follows links, returning path unchanged if it cannot.
-func evaluated(path string) string {
+// Evaluated follows links, returning path unchanged if it cannot.
+func Evaluated(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
 	}

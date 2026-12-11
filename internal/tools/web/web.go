@@ -1,4 +1,5 @@
-package tools
+// Package web implements web_fetch, limited to listed public sites.
+package web
 
 import (
 	"context"
@@ -19,6 +20,7 @@ import (
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/tools/toolkit"
 )
 
 const (
@@ -81,7 +83,7 @@ func allowedURL(a agent.Agent, u *url.URL) error {
 	return nil
 }
 
-func parseURL(a agent.Agent, args arguments) (*url.URL, error) {
+func parseURL(a agent.Agent, args toolkit.Args) (*url.URL, error) {
 	raw, _ := args["url"].(string)
 	// Only visible ASCII, so nothing can be tucked into an address unseen.
 	if len(raw) > 2048 || strings.ContainsFunc(raw, func(c rune) bool { return c <= ' ' || c > '~' }) {
@@ -98,16 +100,48 @@ func parseURL(a agent.Agent, args arguments) (*url.URL, error) {
 // text the agent was given as input.
 func always(agent.Agent) bool { return true }
 
-func (r *Runtime) webTool() tool {
-	return tool{
-		name: "web_fetch", version: "1", readOnly: true, needs: needsHosts, ask: always,
-		description: "Read a web page as text.",
-		params: []param{
-			{name: "url", kind: "string", required: true, description: "An https address."},
-			{name: "offset", kind: "integer", description: "Byte position in the page text to start from."},
+// Client holds the HTTP client; tests replace it to reach a local server.
+type Client struct{ HTTP *http.Client }
+
+// NewClient connects only to public addresses.
+func NewClient() *Client { return &Client{HTTP: webClient()} }
+
+const maxHosts = 20
+
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// Prepare validates and normalizes the sites an agent may read.
+func Prepare(a *agent.Agent) error {
+	hosts := a.Options.Hosts
+	if len(hosts) > maxHosts {
+		return fmt.Errorf("at most %d hosts", maxHosts)
+	}
+	for i, h := range hosts {
+		h = strings.ToLower(h)
+		if !hostName.MatchString(h) || net.ParseIP(h) != nil {
+			return fmt.Errorf("%q is not a host name such as docs.example.com", hosts[i])
+		}
+		hosts[i] = h
+	}
+	return nil
+}
+
+// Tools returns web_fetch.
+func Tools(client *Client) []toolkit.Tool {
+	return []toolkit.Tool{client.tool()}
+}
+
+func (c *Client) tool() toolkit.Tool {
+	return toolkit.Tool{
+		Name: "web_fetch", Version: "1", ReadOnly: true, Needs: toolkit.NeedsHosts, Ask: always,
+		Context:     func(a agent.Agent) string { return " Allowed sites: " + strings.Join(a.Options.Hosts, ", ") + "." },
+		Description: "Read a web page as text.",
+		Params: []toolkit.Param{
+			{Name: "url", Kind: "string", Required: true, Description: "An https address."},
+			{Name: "offset", Kind: "integer", Description: "Byte position in the page text to start from."},
 		},
-		timeout: 25 * time.Second, maxOutput: maxToolOutput, run: r.fetch,
-		preview: func(a agent.Agent, args arguments) (string, string, error) {
+		Timeout: 25 * time.Second, MaxOutput: toolkit.MaxOutput, Run: c.fetch,
+		Preview: func(a agent.Agent, args toolkit.Args) (string, string, error) {
 			u, err := parseURL(a, args)
 			if err != nil {
 				return "", "", err
@@ -133,12 +167,12 @@ func pageText(body string) string {
 	return strings.TrimSpace(newline.ReplaceAllString(body, "\n"))
 }
 
-func (r *Runtime) fetch(ctx context.Context, a agent.Agent, args arguments, _ execution.Call) (string, error) {
+func (c *Client) fetch(ctx context.Context, a agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
 	u, err := parseURL(a, args)
 	if err != nil {
 		return "", err
 	}
-	client := *r.web
+	client := *c.HTTP
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) > 3 {
 			return errors.New("too many redirects")
@@ -178,7 +212,7 @@ func (r *Runtime) fetch(ctx context.Context, a agent.Agent, args arguments, _ ex
 		offset++
 	}
 	rest := text[offset:]
-	chunk := truncate(rest, pageChunk)
+	chunk := toolkit.Truncate(rest, pageChunk)
 	if len(chunk) < len(rest) {
 		chunk += fmt.Sprintf("\n[%d bytes remain; use offset %d to continue]",
 			len(rest)-len(chunk), offset+int64(len(chunk)))

@@ -17,6 +17,7 @@ import (
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/storage/sqlite"
+	"aether/internal/tools/web"
 )
 
 type env struct {
@@ -131,15 +132,6 @@ func TestMemory(t *testing.T) {
 }
 
 func TestWebFetch(t *testing.T) {
-	for _, ip := range []string{"127.0.0.1", "::1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::ffff:127.0.0.1", "fd00::1"} {
-		if public(net.ParseIP(ip)) {
-			t.Errorf("%s counted as public", ip)
-		}
-	}
-	if !public(net.ParseIP("93.184.216.34")) {
-		t.Error("a public address was refused")
-	}
-
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/away":
@@ -160,7 +152,7 @@ func TestWebFetch(t *testing.T) {
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 	}
-	e.r.web = &http.Client{Transport: transport}
+	e.r.Web.HTTP = &http.Client{Transport: transport}
 
 	a := e.agent(t, agent.Agent{Tools: []string{"web_fetch"}, Options: agent.Options{Hosts: []string{"Docs.Example.com"}}})
 	// Even alone: its input may hold data from somewhere else.
@@ -182,14 +174,14 @@ func TestWebFetch(t *testing.T) {
 		}
 	}
 
-	e.r.web = webClient()
+	e.r.Web.HTTP = web.NewClient().HTTP
 	local := e.agent(t, agent.Agent{Tools: []string{"web_fetch"}, Options: agent.Options{Hosts: []string{"localtest.me"}}})
 	if _, err := e.call(t, local, "web_fetch", `{"url":"https://localtest.me/"}`); err == nil {
 		t.Error("reached a loopback address through a public name")
 	}
 }
 
-func git(t *testing.T, dir string, args ...string) {
+func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = dir
@@ -203,13 +195,13 @@ func TestGit(t *testing.T) {
 	repo := filepath.Join(e.base, "repo")
 	write(t, filepath.Join(repo, "a.txt"), "visible\n")
 	write(t, filepath.Join(repo, "sub", ".env"), "TOKEN=hidden-value\n")
-	git(t, repo, "init", "-q")
+	runGit(t, repo, "init", "-q")
 	// A setting in the repository must not make Aether run a program.
 	marker := filepath.Join(e.base, "ran")
-	git(t, repo, "config", "diff.external", "touch "+marker)
-	git(t, repo, "config", "core.fsmonitor", "touch "+marker)
-	git(t, repo, "add", "-A", "-f")
-	git(t, repo, "commit", "-qm", "first commit")
+	runGit(t, repo, "config", "diff.external", "touch "+marker)
+	runGit(t, repo, "config", "core.fsmonitor", "touch "+marker)
+	runGit(t, repo, "add", "-A", "-f")
+	runGit(t, repo, "commit", "-qm", "first commit")
 	// The setup above ran the planted setting itself; only Aether's calls count.
 	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)

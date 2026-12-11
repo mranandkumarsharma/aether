@@ -1,5 +1,6 @@
 // Package tools is the Tool Runtime: it owns the tool registry, argument
-// validation, permission checks, timeouts, and output limits.
+// validation, permission checks, timeouts, and output limits. Each kind of
+// tool lives in a subpackage; see docs/modules.md.
 package tools
 
 import (
@@ -8,115 +9,95 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
-	"unicode/utf8"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/inference"
+	"aether/internal/mcp"
 	"aether/internal/text"
+	"aether/internal/tools/command"
+	"aether/internal/tools/edit"
+	"aether/internal/tools/files"
+	"aether/internal/tools/fsguard"
+	"aether/internal/tools/git"
+	"aether/internal/tools/mcptool"
+	"aether/internal/tools/python"
+	"aether/internal/tools/recall"
+	"aether/internal/tools/skills"
+	"aether/internal/tools/toolkit"
+	"aether/internal/tools/web"
 )
 
-type param struct {
-	name        string
-	kind        string // "string", "integer", "number", or "boolean"
-	description string
-	required    bool
-}
-
-type tool struct {
-	name        string
-	version     string
-	description string
-	params      []param
-	// Read-only tools may be repeated after a crash. Any other tool needs
-	// approval for each call, and is never repeated automatically.
-	readOnly  bool
-	timeout   time.Duration
-	maxOutput int
-	run       func(ctx context.Context, a agent.Agent, args arguments, c execution.Call) (string, error)
-	// needs is what the agent must be given to use this tool.
-	needs int
-	// ask requires approval for a read-only tool in some configurations.
-	ask func(a agent.Agent) bool
-	// schema and validate replace params for tools with their own JSON Schema.
-	schema   json.RawMessage
-	validate func(raw string) (arguments, error)
-	// preview is required for tools that need approval.
-	preview func(a agent.Agent, args arguments) (summary, precondition string, err error)
-}
-
-// arguments holds validated values: string, int64, float64, or bool.
-type arguments map[string]any
-
 type Runtime struct {
-	tools []tool
-	// protected is a directory no tool may read: Aether's own data.
-	protected string
-	// workers bounds the Python processes running at once.
-	workers chan struct{}
-	memory  Memory
-	web     *http.Client
+	tools []toolkit.Tool
+	guard *fsguard.Guard
+	pool  python.Pool
 
-	// Servers and Secret enable MCP tools. They are set once, before use.
-	Servers Servers
+	// Servers and Secret enable MCP tools. They, and Web.HTTP, may be changed
+	// only before use.
+	Web     *web.Client
+	Servers mcptool.Servers
 	Secret  func(ctx context.Context, item string) (string, error)
-}
-
-// needsApproval reports whether each call must be approved by a person.
-func (t tool) needsApproval(a agent.Agent) bool {
-	return !t.readOnly || (t.ask != nil && t.ask(a))
 }
 
 var _ execution.Tools = (*Runtime)(nil)
 
-// New returns a runtime with the built-in file tools. protected is Aether's
-// data directory, which must exist.
-func New(protected string, memory Memory) (*Runtime, error) {
-	resolved, err := resolveDir(protected)
+// New returns a runtime with the built-in tools. protected is Aether's data
+// directory, which must exist.
+func New(protected string, memory recall.Memory) (*Runtime, error) {
+	guard, err := fsguard.New(protected)
 	if err != nil {
-		return nil, fmt.Errorf("resolve data directory: %w", err)
+		return nil, err
 	}
-	r := &Runtime{protected: resolved, workers: make(chan struct{}, maxWorkers), memory: memory, web: webClient()}
-	r.tools = slices.Concat(r.fileTools(), r.writeTools(), r.memoryTools(), r.gitTools(),
-		[]tool{r.webTool(), r.commandTool(), r.skillTool()})
+	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient()}
+	r.tools = slices.Concat(files.Tools(guard), edit.Tools(guard), recall.Tools(memory), git.Tools(guard),
+		web.Tools(r.Web), command.Tools(guard), skills.Tools())
 	return r, nil
 }
 
-func (r *Runtime) find(name string) (tool, bool) {
+func (r *Runtime) find(name string) (toolkit.Tool, bool) {
 	for _, t := range r.tools {
-		if t.name == name {
+		if t.Name == name {
 			return t, true
 		}
 	}
-	return tool{}, false
+	return toolkit.Tool{}, false
+}
+
+func (r *Runtime) builtin(name string) bool {
+	_, ok := r.find(name)
+	return ok
+}
+
+// mcpClient reflects the current settings.
+func (r *Runtime) mcpClient() *mcptool.Client {
+	return &mcptool.Client{Servers: r.Servers, Secret: r.Secret, Slots: r.pool}
 }
 
 // lookup finds a tool among the built-ins and the agent's own.
-func (r *Runtime) lookup(a agent.Agent, name string) (tool, bool) {
+func (r *Runtime) lookup(a agent.Agent, name string) (toolkit.Tool, bool) {
 	if t, ok := r.find(name); ok {
 		return t, true
 	}
 	for _, c := range a.Custom {
 		if c.Name == name {
-			return r.pythonTool(c), true
+			return python.Tool(r.pool, c), true
 		}
 	}
 	for _, g := range a.Options.MCP {
 		if g.Name == name {
-			return r.mcpTool(g), true
+			return r.mcpClient().Tool(g), true
 		}
 	}
-	return tool{}, false
+	return toolkit.Tool{}, false
 }
 
 // Prepare validates an agent's permissions and canonicalizes its paths.
 func (r *Runtime) Prepare(a *agent.Agent) error {
-	if err := r.prepareCustom(a); err != nil {
+	if err := python.Prepare(r.guard, a, r.builtin); err != nil {
 		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
 	}
 	seen := make(map[string]bool)
@@ -132,11 +113,11 @@ func (r *Runtime) Prepare(a *agent.Agent) error {
 	if err := r.prepareOptions(a); err != nil {
 		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
 	}
-	readable, err := r.allowedRoots(a.AllowedPaths)
+	readable, err := r.guard.AllowedRoots(a.AllowedPaths)
 	if err != nil {
 		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
 	}
-	writable, err := r.allowedRoots(a.WritePaths)
+	writable, err := r.guard.AllowedRoots(a.WritePaths)
 	if err != nil {
 		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
 	}
@@ -162,14 +143,14 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 		}
 		properties := map[string]any{}
 		required := []string{}
-		for _, p := range t.params {
-			property := map[string]string{"type": p.kind}
-			if p.description != "" {
-				property["description"] = p.description
+		for _, p := range t.Params {
+			property := map[string]string{"type": p.Kind}
+			if p.Description != "" {
+				property["description"] = p.Description
 			}
-			properties[p.name] = property
-			if p.required {
-				required = append(required, p.name)
+			properties[p.Name] = property
+			if p.Required {
+				required = append(required, p.Name)
 			}
 		}
 		schema, err := json.Marshal(map[string]any{
@@ -179,40 +160,26 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 		if err != nil {
 			continue // Unreachable: the schema holds only strings and slices.
 		}
-		if t.schema != nil {
-			schema = t.schema
+		if t.Schema != nil {
+			schema = t.Schema
 		}
-		description := t.description
-		switch t.needs {
-		// Only folder names are sent, not their location on this machine.
-		case needsRead:
-			description += " Available folders: " + strings.Join(rootNames(a.AllowedPaths), ", ") + "."
-		case needsWrite:
-			description += " Available folders: " + strings.Join(rootNames(a.WritePaths), ", ") + "."
-		case needsHosts:
-			description += " Allowed sites: " + strings.Join(a.Options.Hosts, ", ") + "."
-		case needsCommands:
-			var names []string
-			for _, c := range a.Options.Commands {
-				names = append(names, c.Name)
-			}
-			description += " Commands: " + strings.Join(names, ", ") + "."
-		case needsSkills:
-			description += " Skills: " + skillList(a.Options.SkillsDir) + "."
+		description := t.Description
+		if t.Context != nil {
+			description += t.Context(a)
 		}
-		if t.needsApproval(a) {
+		if t.NeedsApproval(a) {
 			// Otherwise models ask in their reply and never call the tool.
 			description += " Call it directly: the user is asked to approve before anything happens, " +
 				"so do not ask for confirmation yourself."
 		}
-		out = append(out, inference.ToolDefinition{Name: t.name, Description: description, Parameters: schema})
+		out = append(out, inference.ToolDefinition{Name: t.Name, Description: description, Parameters: schema})
 	}
 	return out
 }
 
 func (r *Runtime) Info(a agent.Agent, name string) (string, bool, bool, bool) {
 	t, ok := r.lookup(a, name)
-	return t.version, t.readOnly, ok && t.needsApproval(a), ok
+	return t.Version, t.ReadOnly, ok && t.NeedsApproval(a), ok
 }
 
 func (r *Runtime) Permitted(a agent.Agent, name string) bool {
@@ -225,14 +192,14 @@ func (r *Runtime) Validate(a agent.Agent, name, raw string) error {
 	if !ok {
 		return fmt.Errorf("unknown tool %q", name)
 	}
-	_, err := t.parse(raw)
+	_, err := parse(t, raw)
 	return err
 }
 
 // parse checks model-supplied arguments against the tool's parameters.
-func (t tool) parse(raw string) (arguments, error) {
-	if t.validate != nil {
-		return t.validate(raw)
+func parse(t toolkit.Tool, raw string) (toolkit.Args, error) {
+	if t.Validate != nil {
+		return t.Validate(raw)
 	}
 	if strings.TrimSpace(raw) == "" {
 		raw = "{}"
@@ -247,37 +214,37 @@ func (t tool) parse(raw string) (arguments, error) {
 		return nil, errors.New("arguments must be a single JSON object")
 	}
 
-	out := arguments{}
-	for _, p := range t.params {
-		v := values[p.name]
-		delete(values, p.name)
+	out := toolkit.Args{}
+	for _, p := range t.Params {
+		v := values[p.Name]
+		delete(values, p.Name)
 		switch v := v.(type) {
 		case nil:
-			if p.required {
-				return nil, fmt.Errorf("argument %q is required", p.name)
+			if p.Required {
+				return nil, fmt.Errorf("argument %q is required", p.Name)
 			}
 			continue
 		case bool:
-			if p.kind == "boolean" {
-				out[p.name] = v
+			if p.Kind == "boolean" {
+				out[p.Name] = v
 				continue
 			}
 		case string:
-			if p.kind == "string" {
-				out[p.name] = v
+			if p.Kind == "string" {
+				out[p.Name] = v
 				continue
 			}
 		case json.Number:
-			if n, err := v.Int64(); err == nil && p.kind == "integer" {
-				out[p.name] = n
+			if n, err := v.Int64(); err == nil && p.Kind == "integer" {
+				out[p.Name] = n
 				continue
 			}
-			if n, err := v.Float64(); err == nil && p.kind == "number" {
-				out[p.name] = n
+			if n, err := v.Float64(); err == nil && p.Kind == "number" {
+				out[p.Name] = n
 				continue
 			}
 		}
-		return nil, fmt.Errorf("argument %q must be of type %s", p.name, p.kind)
+		return nil, fmt.Errorf("argument %q must be of type %s", p.Name, p.Kind)
 	}
 	if len(values) > 0 {
 		return nil, errors.New("unknown argument")
@@ -286,12 +253,12 @@ func (t tool) parse(raw string) (arguments, error) {
 }
 
 // check applies permission and argument rules to a call.
-func (r *Runtime) check(a agent.Agent, name, raw string) (tool, arguments, error) {
+func (r *Runtime) check(a agent.Agent, name, raw string) (toolkit.Tool, toolkit.Args, error) {
 	if !r.Permitted(a, name) {
-		return tool{}, nil, errors.New("this agent is not allowed to use that tool")
+		return toolkit.Tool{}, nil, errors.New("this agent is not allowed to use that tool")
 	}
 	t, _ := r.lookup(a, name)
-	args, err := t.parse(raw)
+	args, err := parse(t, raw)
 	return t, args, err
 }
 
@@ -301,13 +268,13 @@ func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) 
 	if err != nil {
 		return "", "", err
 	}
-	if t.preview == nil {
+	if t.Preview == nil {
 		return "", "", fmt.Errorf("tool %q has nothing to approve", name)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
-	summary, precondition, err := t.preview(a, args)
+	summary, precondition, err := t.Preview(a, args)
 	// The one place summaries are made safe to read, for every tool.
 	return text.Reveal(summary), precondition, err
 }
@@ -320,14 +287,14 @@ func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (
 		return "", err
 	}
 	// Fail closed: an approved call carries the precondition it recorded.
-	if t.needsApproval(a) && c.Precondition == "" {
+	if t.NeedsApproval(a) && c.Precondition == "" {
 		return "", errors.New("this call was not approved")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, t.timeout)
+	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer cancel()
 	type result struct {
 		output string
@@ -336,14 +303,14 @@ func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (
 	// A blocked filesystem call cannot be interrupted, so it is abandoned.
 	done := make(chan result, 1)
 	go func() {
-		output, err := t.run(ctx, a, args, c)
+		output, err := t.Run(ctx, a, args, c)
 		done <- result{output, err}
 	}()
 	select {
 	case res := <-done:
-		return truncate(res.output, t.maxOutput), res.err
+		return toolkit.Truncate(res.output, t.MaxOutput), res.err
 	case <-ctx.Done():
-		if !t.readOnly {
+		if !t.ReadOnly {
 			// The abandoned goroutine may still make the change.
 			return "", fmt.Errorf("%w: tool did not finish: %w", execution.ErrOutcomeUnknown, ctx.Err())
 		}
@@ -351,13 +318,49 @@ func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (
 	}
 }
 
-// truncate shortens s to at most limit bytes on a character boundary.
-func truncate(s string, limit int) string {
-	if len(s) <= limit {
-		return s
+// Observe helps a person reconcile an unknown outcome.
+func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
+	t, args, err := r.check(a, name, raw)
+	if err != nil || t.ReadOnly {
+		return ""
 	}
-	for limit > 0 && !utf8.RuneStart(s[limit]) {
-		limit--
+	return edit.Observe(r.guard, a, name, args)
+}
+
+// PrepareMCP turns "server/tool" references into pinned grants on the agent.
+func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string) error {
+	return r.mcpClient().Grant(ctx, a, refs, r.builtin)
+}
+
+// ServerTools starts an MCP server and lists its tools.
+func (r *Runtime) ServerTools(ctx context.Context, s mcp.Server) ([]mcp.Tool, error) {
+	return r.mcpClient().ServerTools(ctx, s)
+}
+
+// CheckServer refuses a server that is given Aether's own data.
+func (r *Runtime) CheckServer(s mcp.Server) error { return mcptool.CheckServer(r.guard, s) }
+
+// CodeDirs are the folders whose contents steer or run as part of an agent. No
+// agent may have write access to them: it could change what runs.
+func CodeDirs(a agent.Agent) []string {
+	out := command.CodeDirs(a)
+	if a.Options.SkillsDir != "" {
+		out = append(out, a.Options.SkillsDir)
 	}
-	return s[:limit]
+	for _, g := range a.Options.MCP {
+		out = append(out, g.CodeDirs...)
+	}
+	return append(out, python.CodeDirs(a)...)
+}
+
+// Overlaps returns an error if any write folder holds, or lies inside, code.
+func Overlaps(writePaths, codeDirs []string) error {
+	for _, w := range writePaths {
+		for _, c := range codeDirs {
+			if fsguard.Within(c, w) || fsguard.Within(w, c) {
+				return fmt.Errorf("%w: write folder %q overlaps tool code in %q", agent.ErrInvalid, w, c)
+			}
+		}
+	}
+	return nil
 }

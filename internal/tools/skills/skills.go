@@ -1,4 +1,5 @@
-package tools
+// Package skills implements load_skill: instructions an agent loads on demand.
+package skills
 
 import (
 	"context"
@@ -16,6 +17,8 @@ import (
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/tools/fsguard"
+	"aether/internal/tools/toolkit"
 )
 
 // A skill pack is a folder <skills>/<name>/SKILL.md of instructions that an
@@ -73,7 +76,7 @@ func skillSummary(text string) string {
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "description:"))
 		if line != "" && !strings.HasPrefix(line, "#") && line != "---" {
-			return truncate(line, 160)
+			return toolkit.Truncate(line, 160)
 		}
 	}
 	return ""
@@ -90,13 +93,32 @@ func skillList(dir string) string {
 	return strings.Join(lines, "; ")
 }
 
-func (r *Runtime) skillTool() tool {
-	return tool{
-		name: "load_skill", version: "1", readOnly: true, needs: needsSkills,
-		description: "Load instructions for a kind of task. Load the matching skill before doing that task.",
-		params:      []param{{name: "name", kind: "string", required: true, description: "The skill's name."}},
-		timeout:     10 * time.Second, maxOutput: maxSkillBytes,
-		run: func(_ context.Context, a agent.Agent, args arguments, _ execution.Call) (string, error) {
+// Prepare validates an agent's skills folder.
+func Prepare(guard *fsguard.Guard, a *agent.Agent) error {
+	dirs, err := guard.AllowedRoots([]string{a.Options.SkillsDir})
+	if err != nil {
+		return err
+	}
+	a.Options.SkillsDir = dirs[0]
+	if len(skillNames(a.Options.SkillsDir)) == 0 {
+		return fmt.Errorf("no skills found in %q; expected <name>/%s", a.Options.SkillsDir, skillFile)
+	}
+	return nil
+}
+
+// Tools returns load_skill.
+func Tools() []toolkit.Tool {
+	return []toolkit.Tool{loadSkill()}
+}
+
+func loadSkill() toolkit.Tool {
+	return toolkit.Tool{
+		Name: "load_skill", Version: "1", ReadOnly: true, Needs: toolkit.NeedsSkills,
+		Context:     func(a agent.Agent) string { return " Skills: " + skillList(a.Options.SkillsDir) + "." },
+		Description: "Load instructions for a kind of task. Load the matching skill before doing that task.",
+		Params:      []toolkit.Param{{Name: "name", Kind: "string", Required: true, Description: "The skill's name."}},
+		Timeout:     10 * time.Second, MaxOutput: maxSkillBytes,
+		Run: func(_ context.Context, a agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
 			name, _ := args["name"].(string)
 			if !slices.Contains(skillNames(a.Options.SkillsDir), name) {
 				return "", fmt.Errorf("name must be one of: %s", strings.Join(skillNames(a.Options.SkillsDir), ", "))

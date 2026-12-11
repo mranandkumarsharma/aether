@@ -83,9 +83,9 @@ func TestGitShowRefusesFileIDs(t *testing.T) {
 	e := newEnv(t)
 	repo := filepath.Join(e.base, "repo")
 	write(t, filepath.Join(repo, ".env"), "TOKEN=hidden-value\n")
-	git(t, repo, "init", "-q")
-	git(t, repo, "add", "-A", "-f")
-	git(t, repo, "commit", "-qm", "c")
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "add", "-A", "-f")
+	runGit(t, repo, "commit", "-qm", "c")
 	cmd := exec.Command("git", "rev-parse", "HEAD:.env")
 	cmd.Dir = repo
 	blob, err := cmd.Output()

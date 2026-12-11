@@ -12,6 +12,15 @@ import (
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/tools/toolkit"
+)
+
+// The limits these tests expect, as a model would experience them.
+const (
+	readChunk     = 6 << 10
+	maxMatches    = 20
+	maxWriteBytes = 12 << 10
+	absent        = "absent"
 )
 
 func write(t *testing.T, path, content string) {
@@ -121,7 +130,7 @@ func TestLargeFileIsReadInChunks(t *testing.T) {
 	if !found || !utf8.ValidString(body) || !strings.HasPrefix(content, body) || len(body) > readChunk {
 		t.Fatalf("bad first chunk: %d bytes, note %q", len(body), note)
 	}
-	if len(first) > maxToolOutput {
+	if len(first) > toolkit.MaxOutput {
 		t.Fatalf("output is %d bytes", len(first))
 	}
 	if _, err := invoke(r, a, "read_file", `{"path":"notes/big.txt","offset":-1}`); err == nil {
@@ -209,9 +218,9 @@ func TestToolTimeout(t *testing.T) {
 	r, a, _ := setup(t)
 	release := make(chan struct{})
 	defer close(release)
-	r.tools = []tool{{name: "list_files", timeout: 20 * time.Millisecond, maxOutput: 10,
-		readOnly: true,
-		run: func(context.Context, agent.Agent, arguments, execution.Call) (string, error) {
+	r.tools = []toolkit.Tool{{Name: "list_files", Timeout: 20 * time.Millisecond, MaxOutput: 10,
+		ReadOnly: true,
+		Run: func(context.Context, agent.Agent, toolkit.Args, execution.Call) (string, error) {
 			<-release
 			return "", nil
 		}}}

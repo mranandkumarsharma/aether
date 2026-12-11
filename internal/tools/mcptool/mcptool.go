@@ -1,4 +1,5 @@
-package tools
+// Package mcptool offers granted MCP server tools, pinned and approval-gated.
+package mcptool
 
 import (
 	"bytes"
@@ -19,9 +20,14 @@ import (
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/mcp"
+	"aether/internal/tools/fsguard"
+	"aether/internal/tools/toolkit"
 )
 
 const (
+	maxDescription = 1 << 10
+	// grace lets a stopped server be cleaned up before the runtime gives up.
+	grace         = 5 * time.Second
 	mcpTimeout    = time.Minute
 	maxSchema     = 32 << 10
 	maxSchemaRefs = 16
@@ -29,6 +35,14 @@ const (
 )
 
 var modelToolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// Client turns grants of MCP tools into tools. Slots bounds the processes
+// running at once, and is shared with Python tools.
+type Client struct {
+	Servers Servers
+	Secret  func(ctx context.Context, item string) (string, error)
+	Slots   chan struct{}
+}
 
 // Servers looks up the MCP servers the user has added.
 type Servers interface {
@@ -90,13 +104,13 @@ func definitionHash(t mcp.Tool) (string, error) {
 	}
 	// Re-encoding orders the keys, so formatting changes are ignored.
 	data, err := json.Marshal([]any{t.Name, t.Description, schema})
-	return hash(data), err
+	return toolkit.Hash(data), err
 }
 
-func (r *Runtime) startServer(ctx context.Context, s mcp.Server) (*mcp.Client, error) {
+func (c *Client) startServer(ctx context.Context, s mcp.Server) (*mcp.Client, error) {
 	secrets := make(map[string]string, len(s.Secrets))
 	for name, item := range s.Secrets {
-		value, err := r.Secret(ctx, item)
+		value, err := c.Secret(ctx, item)
 		if err != nil {
 			return nil, fmt.Errorf("read secret %q: %w", item, err)
 		}
@@ -108,9 +122,9 @@ func (r *Runtime) startServer(ctx context.Context, s mcp.Server) (*mcp.Client, e
 // CheckServer refuses a server given a folder that holds Aether's data, such
 // as the home folder. It catches the plain mistake only: a server is not
 // confined to what its arguments name.
-func (r *Runtime) CheckServer(s mcp.Server) error {
+func CheckServer(guard *fsguard.Guard, s mcp.Server) error {
 	for _, arg := range s.Argv[1:] {
-		if info, err := os.Stat(arg); err == nil && info.IsDir() && filepath.IsAbs(arg) && r.exposesData(arg) {
+		if info, err := os.Stat(arg); err == nil && info.IsDir() && filepath.IsAbs(arg) && guard.Exposes(arg) {
 			return fmt.Errorf("%q holds Aether's data directory; give the server a narrower folder", arg)
 		}
 	}
@@ -124,14 +138,14 @@ func serverHash(s mcp.Server) string {
 	if err != nil {
 		return ""
 	}
-	return hash(data)
+	return toolkit.Hash(data)
 }
 
 // ServerTools starts a server and lists its tools.
-func (r *Runtime) ServerTools(ctx context.Context, s mcp.Server) ([]mcp.Tool, error) {
+func (c *Client) ServerTools(ctx context.Context, s mcp.Server) ([]mcp.Tool, error) {
 	ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
 	defer cancel()
-	client, err := r.startServer(ctx, s)
+	client, err := c.startServer(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +153,9 @@ func (r *Runtime) ServerTools(ctx context.Context, s mcp.Server) ([]mcp.Tool, er
 	return client.Tools(ctx)
 }
 
-// PrepareMCP turns "server/tool" references into pinned grants on the agent.
-func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string) error {
+// Grant turns "server/tool" references into pinned grants on the agent. builtin
+// reports names already taken.
+func (c *Client) Grant(ctx context.Context, a *agent.Agent, refs []string, builtin func(name string) bool) error {
 	a.Options.MCP = nil
 	if len(refs) > maxMCPGrants {
 		return fmt.Errorf("%w: at most %d MCP tools", agent.ErrInvalid, maxMCPGrants)
@@ -148,15 +163,15 @@ func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string)
 	listed := make(map[string][]mcp.Tool)
 	for _, ref := range refs {
 		serverName, toolName, ok := strings.Cut(ref, "/")
-		if !ok || r.Servers == nil {
+		if !ok || c.Servers == nil {
 			return fmt.Errorf("%w: use server/tool, such as notes/search", agent.ErrInvalid)
 		}
-		server, err := r.Servers.MCPServer(ctx, serverName)
+		server, err := c.Servers.MCPServer(ctx, serverName)
 		if err != nil {
 			return fmt.Errorf("%w: no MCP server named %q", agent.ErrInvalid, serverName)
 		}
 		if listed[serverName] == nil {
-			if listed[serverName], err = r.ServerTools(ctx, server); err != nil {
+			if listed[serverName], err = c.ServerTools(ctx, server); err != nil {
 				return fmt.Errorf("%w: MCP server %q: %w", agent.ErrInvalid, serverName, err)
 			}
 		}
@@ -167,13 +182,13 @@ func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string)
 		t := listed[serverName][n]
 		grant := agent.MCPTool{
 			Name: serverName + "__" + toolName, Server: serverName, Tool: toolName,
-			Description: truncate(t.Description, maxDescription), Schema: t.InputSchema,
+			Description: toolkit.Truncate(t.Description, maxDescription), Schema: t.InputSchema,
 			ReadOnly: slices.Contains(server.ReadOnly, toolName),
 		}
 		if !modelToolName.MatchString(grant.Name) {
 			return fmt.Errorf("%w: tool name %q cannot be sent to a model", agent.ErrInvalid, grant.Name)
 		}
-		if _, builtin := r.find(grant.Name); builtin || slices.Contains(a.Tools, grant.Name) {
+		if builtin(grant.Name) || slices.Contains(a.Tools, grant.Name) {
 			return fmt.Errorf("%w: tool name %q is already in use", agent.ErrInvalid, grant.Name)
 		}
 		if _, err := compileSchema(t.InputSchema); err != nil {
@@ -183,7 +198,7 @@ func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string)
 			return fmt.Errorf("%w: tool %q: %w", agent.ErrInvalid, ref, err)
 		}
 		// Nothing the server runs from may be writable by an agent.
-		grant.ServerHash, grant.CodeDirs = serverHash(server), programDirs(server.Argv, "")
+		grant.ServerHash, grant.CodeDirs = serverHash(server), fsguard.ProgramDirs(server.Argv, "")
 		a.Options.MCP = append(a.Options.MCP, grant)
 		a.Tools = append(a.Tools, grant.Name)
 	}
@@ -191,7 +206,7 @@ func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string)
 }
 
 // schemaArguments checks model-supplied arguments against a JSON Schema.
-func schemaArguments(schema []byte, raw string) (arguments, error) {
+func schemaArguments(schema []byte, raw string) (toolkit.Args, error) {
 	if strings.TrimSpace(raw) == "" {
 		raw = "{}"
 	}
@@ -215,25 +230,26 @@ func schemaArguments(schema []byte, raw string) (arguments, error) {
 	return values, nil
 }
 
-func (r *Runtime) mcpTool(g agent.MCPTool) tool {
-	t := tool{
-		name: g.Name, version: g.Hash, description: g.Description, readOnly: g.ReadOnly,
-		timeout: mcpTimeout + grace, maxOutput: maxToolOutput,
-		schema:   g.Schema,
-		validate: func(raw string) (arguments, error) { return schemaArguments(g.Schema, raw) },
-		preview: func(_ agent.Agent, args arguments) (string, string, error) {
-			summary, err := summarize("Call MCP tool "+g.Server+"/"+g.Tool, args)
+// Tool wraps one granted MCP tool.
+func (c *Client) Tool(g agent.MCPTool) toolkit.Tool {
+	t := toolkit.Tool{
+		Name: g.Name, Version: g.Hash, Description: g.Description, ReadOnly: g.ReadOnly,
+		Timeout: mcpTimeout + grace, MaxOutput: toolkit.MaxOutput,
+		Schema:   g.Schema,
+		Validate: func(raw string) (toolkit.Args, error) { return schemaArguments(g.Schema, raw) },
+		Preview: func(_ agent.Agent, args toolkit.Args) (string, string, error) {
+			summary, err := toolkit.Summarize("Call MCP tool "+g.Server+"/"+g.Tool, args)
 			return summary, g.Hash, err
 		},
 	}
-	t.run = func(ctx context.Context, _ agent.Agent, args arguments, call execution.Call) (string, error) {
+	t.Run = func(ctx context.Context, _ agent.Agent, args toolkit.Args, call execution.Call) (string, error) {
 		if !g.ReadOnly && call.Precondition != g.Hash {
 			return "", errors.New("the approval does not match this tool")
 		}
-		if r.Servers == nil {
+		if c.Servers == nil {
 			return "", errors.New("MCP is not available")
 		}
-		server, err := r.Servers.MCPServer(ctx, g.Server)
+		server, err := c.Servers.MCPServer(ctx, g.Server)
 		if err != nil {
 			return "", fmt.Errorf("MCP server %q has been removed", g.Server)
 		}
@@ -244,14 +260,14 @@ func (r *Runtime) mcpTool(g agent.MCPTool) tool {
 			return "", errors.New("this tool is no longer marked read-only; register the agent again")
 		}
 		select {
-		case r.workers <- struct{}{}:
-			defer func() { <-r.workers }()
+		case c.Slots <- struct{}{}:
+			defer func() { <-c.Slots }()
 		case <-ctx.Done():
 			return "", errors.New("no worker was free in time; the tool was not started")
 		}
 		ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
 		defer cancel()
-		client, err := r.startServer(ctx, server)
+		client, err := c.startServer(ctx, server)
 		if err != nil {
 			return "", err
 		}
@@ -272,7 +288,7 @@ func (r *Runtime) mcpTool(g agent.MCPTool) tool {
 		output, err := client.Call(ctx, g.Tool, args)
 		redact := func(v string) string {
 			for _, item := range server.Secrets {
-				if secret, err := r.Secret(ctx, item); err == nil && secret != "" {
+				if secret, err := c.Secret(ctx, item); err == nil && secret != "" {
 					v = strings.ReplaceAll(v, secret, "[redacted]")
 				}
 			}
@@ -281,7 +297,7 @@ func (r *Runtime) mcpTool(g agent.MCPTool) tool {
 		output = redact(output)
 		var failure *mcp.Error
 		if errors.As(err, &failure) && failure.MayHaveRun && !g.ReadOnly {
-			return "", fmt.Errorf("%w: %s", execution.ErrOutcomeUnknown, truncate(redact(failure.Message), 1000))
+			return "", fmt.Errorf("%w: %s", execution.ErrOutcomeUnknown, toolkit.Truncate(redact(failure.Message), 1000))
 		}
 		if err != nil {
 			err = errors.New(redact(err.Error()))

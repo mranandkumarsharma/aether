@@ -1,8 +1,8 @@
-package tools
+// Package python runs an agent's own Python functions in supervised workers.
+package python
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +13,8 @@ import (
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/tools/fsguard"
+	"aether/internal/tools/toolkit"
 	"aether/internal/worker"
 )
 
@@ -42,26 +44,20 @@ func moduleHash(path string) (string, error) {
 	if len(data) > maxModuleBytes {
 		return "", errors.New("file is too large")
 	}
-	return hash(data), nil
+	return toolkit.Hash(data), nil
 }
 
-func isFile(path string) bool {
-	info, err := os.Stat(path)
-	return filepath.IsAbs(path) && err == nil && info.Mode().IsRegular()
-}
-
-// prepareCustom validates an agent's Python tools, pins their source, and adds
-// them to its permitted tools.
-func (r *Runtime) prepareCustom(a *agent.Agent) error {
+// Prepare validates an agent's Python tools, pins their source, and adds them
+// to its permitted tools. builtin reports names already taken.
+func Prepare(guard *fsguard.Guard, a *agent.Agent, builtin func(name string) bool) error {
 	if len(a.Custom) > maxCustomTools {
 		return fmt.Errorf("at most %d Python tools", maxCustomTools)
 	}
 	seen := make(map[string]bool)
 	for i := range a.Custom {
 		c := &a.Custom[i]
-		_, builtin := r.find(c.Name)
 		switch {
-		case !identifier.MatchString(c.Name) || builtin || seen[c.Name]:
+		case !identifier.MatchString(c.Name) || builtin(c.Name) || seen[c.Name]:
 			return fmt.Errorf("tool name %q is invalid or already in use", c.Name)
 		case c.Description == "" || len(c.Description) > maxDescription:
 			return fmt.Errorf("tool %q needs a description of at most %d bytes", c.Name, maxDescription)
@@ -69,11 +65,11 @@ func (r *Runtime) prepareCustom(a *agent.Agent) error {
 			return fmt.Errorf("tool %q: timeout must be 1 to %d seconds", c.Name, maxTimeoutSeconds)
 		case len(c.Params) > maxParams:
 			return fmt.Errorf("tool %q has too many parameters", c.Name)
-		case !isFile(c.Python):
+		case !fsguard.IsFile(c.Python):
 			return fmt.Errorf("tool %q: python must be an absolute path to an interpreter", c.Name)
-		case !filepath.IsAbs(c.SDKPath) || !isFile(worker.Script(c.SDKPath)):
+		case !filepath.IsAbs(c.SDKPath) || !fsguard.IsFile(worker.Script(c.SDKPath)):
 			return fmt.Errorf("tool %q: sdk_path does not contain the Aether SDK", c.Name)
-		case !isFile(c.Module) || filepath.Ext(c.Module) != ".py":
+		case !fsguard.IsFile(c.Module) || filepath.Ext(c.Module) != ".py":
 			return fmt.Errorf("tool %q: module must be an absolute path to a .py file", c.Name)
 		}
 		seen[c.Name] = true
@@ -90,7 +86,7 @@ func (r *Runtime) prepareCustom(a *agent.Agent) error {
 			names[p.Name] = true
 		}
 		module, err := filepath.EvalSymlinks(c.Module)
-		if err != nil || within(module, r.protected) {
+		if err != nil || guard.Contains(module) {
 			return fmt.Errorf("tool %q: module cannot be used", c.Name)
 		}
 		c.Module = module
@@ -102,71 +98,53 @@ func (r *Runtime) prepareCustom(a *agent.Agent) error {
 	return nil
 }
 
-// CodeDirs are the folders whose contents run as an agent's tools. No agent may
-// have write access to them: it could rewrite the code that runs.
+// CodeDirs are the folders whose contents run as an agent's Python tools.
 func CodeDirs(a agent.Agent) []string {
-	out := protectedDirs(a)
-	for _, g := range a.Options.MCP {
-		out = append(out, g.CodeDirs...)
-	}
+	var out []string
 	for _, c := range a.Custom {
 		out = append(out,
 			filepath.Dir(c.Module),
 			filepath.Join(c.SDKPath, "aether"),
 			// The environment holding the interpreter and its packages.
 			filepath.Dir(filepath.Dir(c.Python)),
-			filepath.Dir(filepath.Dir(evaluated(c.Python))))
+			filepath.Dir(filepath.Dir(fsguard.Evaluated(c.Python))))
 	}
 	return out
 }
 
-// Overlaps returns an error if any write folder holds, or lies inside, code.
-func Overlaps(writePaths, codeDirs []string) error {
-	for _, w := range writePaths {
-		for _, c := range codeDirs {
-			if within(c, w) || within(w, c) {
-				return fmt.Errorf("%w: write folder %q overlaps tool code in %q", agent.ErrInvalid, w, c)
-			}
-		}
-	}
-	return nil
-}
+// Pool bounds the processes running at once.
+type Pool chan struct{}
 
-// summarize shows a call exactly. Preview reveals any disguising characters.
-func summarize(heading string, args arguments) (string, error) {
-	data, err := json.MarshalIndent(map[string]any(args), "", "  ")
-	if err != nil {
-		return "", errors.New("arguments cannot be shown")
-	}
-	return heading + "\n" + string(data), nil
-}
+// NewPool returns a pool of the default size.
+func NewPool() Pool { return make(Pool, maxWorkers) }
 
-func (r *Runtime) pythonTool(c agent.CustomTool) tool {
+// Tool wraps one Python function as a tool run in its own process.
+func Tool(pool Pool, c agent.CustomTool) toolkit.Tool {
 	timeout := time.Duration(c.TimeoutSeconds) * time.Second
-	t := tool{
-		name: c.Name, version: c.ModuleHash, description: c.Description,
-		readOnly: c.ReadOnly, timeout: timeout + grace, maxOutput: maxToolOutput,
+	t := toolkit.Tool{
+		Name: c.Name, Version: c.ModuleHash, Description: c.Description,
+		ReadOnly: c.ReadOnly, Timeout: timeout + grace, MaxOutput: toolkit.MaxOutput,
 	}
 	for _, p := range c.Params {
-		t.params = append(t.params, param{name: p.Name, kind: p.Type, description: p.Description, required: p.Required})
+		t.Params = append(t.Params, toolkit.Param{Name: p.Name, Kind: p.Type, Description: p.Description, Required: p.Required})
 	}
 	if !c.ReadOnly {
-		t.preview = func(_ agent.Agent, args arguments) (string, string, error) {
+		t.Preview = func(_ agent.Agent, args toolkit.Args) (string, string, error) {
 			current, err := moduleHash(c.Module)
 			if err != nil || current != c.ModuleHash {
 				return "", "", errors.New("the tool file changed since the agent was registered")
 			}
-			summary, err := summarize("Run Python tool "+c.Name+" from "+c.Module, args)
+			summary, err := toolkit.Summarize("Run Python tool "+c.Name+" from "+c.Module, args)
 			return summary, c.ModuleHash, err
 		}
 	}
-	t.run = func(ctx context.Context, _ agent.Agent, args arguments, call execution.Call) (string, error) {
+	t.Run = func(ctx context.Context, _ agent.Agent, args toolkit.Args, call execution.Call) (string, error) {
 		if !c.ReadOnly && call.Precondition != c.ModuleHash {
 			return "", errors.New("the approval does not match this tool's code")
 		}
 		select {
-		case r.workers <- struct{}{}:
-			defer func() { <-r.workers }()
+		case pool <- struct{}{}:
+			defer func() { <-pool }()
 		case <-ctx.Done():
 			return "", errors.New("no worker was free in time; the tool was not started")
 		}
@@ -175,7 +153,7 @@ func (r *Runtime) pythonTool(c agent.CustomTool) tool {
 		output, err := worker.Run(ctx, c.Python, worker.Request{
 			InvocationID: call.InvocationID, Tool: c.Name, Arguments: args,
 			Module: c.Module, ModuleHash: c.ModuleHash, SDKPath: c.SDKPath,
-			MaxOutput: maxToolOutput, CPUSeconds: c.TimeoutSeconds,
+			MaxOutput: toolkit.MaxOutput, CPUSeconds: c.TimeoutSeconds,
 		})
 		var failure *worker.Error
 		if errors.As(err, &failure) && failure.MayHaveRun && !c.ReadOnly {

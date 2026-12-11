@@ -1,10 +1,9 @@
-package tools
+// Package edit implements write_file and edit_file with atomic replacement.
+package edit
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,11 +14,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/tools/fsguard"
+	"aether/internal/tools/toolkit"
 )
 
 const (
@@ -29,29 +29,38 @@ const (
 	absent          = "absent"
 )
 
-func (r *Runtime) writeTools() []tool {
-	path := param{name: "path", kind: "string", required: true, description: "File such as \"drafts/note.md\"."}
-	return []tool{
+type writer struct{ guard *fsguard.Guard }
+
+// Tools returns the tools that change files, each change approved by a person.
+func Tools(guard *fsguard.Guard) []toolkit.Tool {
+	w := writer{guard}
+	context := func(a agent.Agent) string { return fsguard.FolderList(a.WritePaths) }
+	path := toolkit.Param{Name: "path", Kind: "string", Required: true, Description: "File such as \"drafts/note.md\"."}
+	tools := []toolkit.Tool{
 		{
-			name: "write_file", version: "1", needs: needsWrite,
-			description: "Create a text file, or replace all of its contents. The user must approve each change. " +
+			Name: "write_file", Version: "1", Needs: toolkit.NeedsWrite,
+			Description: "Create a text file, or replace all of its contents. The user must approve each change. " +
 				"The folder it goes in must already exist.",
-			params: []param{path,
-				{name: "content", kind: "string", required: true, description: "The complete new contents of the file."}},
-			timeout: 10 * time.Second, maxOutput: maxToolOutput,
-			run: r.writeFile, preview: r.previewWrite,
+			Params: []toolkit.Param{path,
+				{Name: "content", Kind: "string", Required: true, Description: "The complete new contents of the file."}},
+			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput,
+			Run: w.writeFile, Preview: w.previewWrite,
 		},
 		{
-			name: "edit_file", version: "1", needs: needsWrite,
-			description: "Change part of a text file by replacing one piece of text with another. " +
+			Name: "edit_file", Version: "1", Needs: toolkit.NeedsWrite,
+			Description: "Change part of a text file by replacing one piece of text with another. " +
 				"The user must approve each change.",
-			params: []param{path,
-				{name: "old_text", kind: "string", required: true, description: "Exact text to replace; it must appear once."},
-				{name: "new_text", kind: "string", required: true, description: "What to put in its place."}},
-			timeout: 10 * time.Second, maxOutput: maxToolOutput,
-			run: r.writeFile, preview: r.previewWrite,
+			Params: []toolkit.Param{path,
+				{Name: "old_text", Kind: "string", Required: true, Description: "Exact text to replace; it must appear once."},
+				{Name: "new_text", Kind: "string", Required: true, Description: "What to put in its place."}},
+			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput,
+			Run: w.writeFile, Preview: w.previewWrite,
 		},
 	}
+	for i := range tools {
+		tools[i].Context = context
+	}
+	return tools
 }
 
 type target struct {
@@ -64,46 +73,32 @@ type target struct {
 	mode   fs.FileMode
 }
 
-func hash(data []byte) string {
-	sum := sha256.Sum256(data)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
 func (t target) precondition() string {
 	if !t.exists {
 		return absent
 	}
-	return hash(t.old)
-}
-
-// hidden reports characters that would make a change look different from what
-// it is when shown for approval.
-func hidden(r rune) bool {
-	if r == '\n' || r == '\t' {
-		return false
-	}
-	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+	return toolkit.Hash(t.old)
 }
 
 // target opens a writable location and works out the file's new contents, from
 // either "content" or an "old_text" replacement. The caller closes its root.
-func (r *Runtime) target(a agent.Agent, args arguments) (target, string, error) {
+func (w writer) target(a agent.Agent, args toolkit.Args) (target, string, error) {
 	request, _ := args["path"].(string)
 	content, whole := args["content"].(string)
 	before, _ := args["old_text"].(string)
 	after, _ := args["new_text"].(string)
-	unsafe := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsFunc(s, hidden) }
+	unsafe := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsFunc(s, toolkit.Hidden) }
 	var t target
 	switch {
 	case unsafe(content) || unsafe(after):
 		return t, "", errors.New("content must be plain text without control or text-direction characters")
-	case strings.ContainsFunc(request, func(c rune) bool { return c == '\n' || c == '\t' || hidden(c) }):
+	case strings.ContainsFunc(request, func(c rune) bool { return c == '\n' || c == '\t' || toolkit.Hidden(c) }):
 		return t, "", errors.New("path contains characters that are not allowed")
 	case strings.HasSuffix(request, "/") || !strings.Contains(request, "/"):
 		return t, "", errors.New("path must name a file inside an available folder")
 	}
 
-	root, name, err := r.openIn(a.WritePaths, request, true)
+	root, name, err := w.guard.Open(a.WritePaths, request, true)
 	if err != nil {
 		return t, "", err
 	}
@@ -117,7 +112,7 @@ func (r *Runtime) target(a agent.Agent, args arguments) (target, string, error) 
 	}
 	if !whole {
 		// Its errors say whether text is present, which is reading.
-		folder := a.WritePaths[slices.Index(rootNames(a.WritePaths), strings.SplitN(request, "/", 2)[0])]
+		folder := a.WritePaths[slices.Index(fsguard.RootNames(a.WritePaths), strings.SplitN(request, "/", 2)[0])]
 		switch {
 		case !slices.Contains(a.AllowedPaths, folder):
 			return fail(errors.New("edit_file only changes folders this agent may also read"))
@@ -165,8 +160,8 @@ func (t *target) load() error {
 	return nil
 }
 
-func (r *Runtime) previewWrite(a agent.Agent, args arguments) (string, string, error) {
-	t, content, err := r.target(a, args)
+func (w writer) previewWrite(a agent.Agent, args toolkit.Args) (string, string, error) {
+	t, content, err := w.target(a, args)
 	if err != nil {
 		return "", "", err
 	}
@@ -184,8 +179,8 @@ func (r *Runtime) previewWrite(a agent.Agent, args arguments) (string, string, e
 // writeFile replaces the file atomically: it holds either the old or the new
 // contents, never part of each. An error other than ErrOutcomeUnknown means
 // that nothing changed.
-func (r *Runtime) writeFile(ctx context.Context, a agent.Agent, args arguments, c execution.Call) (string, error) {
-	t, content, err := r.target(a, args)
+func (w writer) writeFile(ctx context.Context, a agent.Agent, args toolkit.Args, c execution.Call) (string, error) {
+	t, content, err := w.target(a, args)
 	if err != nil {
 		return "", err
 	}
@@ -236,19 +231,16 @@ func (r *Runtime) writeFile(ctx context.Context, a agent.Agent, args arguments, 
 
 // Observe reports how a file compares with what a call meant to write, to help
 // a person reconcile an unknown outcome.
-func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
+func Observe(guard *fsguard.Guard, a agent.Agent, name string, args toolkit.Args) string {
 	// Only the file tools have a file to compare.
 	if name != "write_file" && name != "edit_file" {
 		return ""
 	}
-	t, args, err := r.check(a, name, raw)
-	if err != nil || t.readOnly {
-		return ""
-	}
+	w := writer{guard}
 	if before, ok := args["old_text"].(string); ok {
-		return r.observeEdit(a, args, before)
+		return w.observeEdit(a, args, before)
 	}
-	target, content, err := r.target(a, args)
+	target, content, err := w.target(a, args)
 	if err != nil {
 		return "the file cannot be inspected: " + err.Error()
 	}
@@ -265,10 +257,10 @@ func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
 
 // observeEdit looks for the old and new text, since a finished edit can no
 // longer be recomputed from the old text.
-func (r *Runtime) observeEdit(a agent.Agent, args arguments, before string) string {
+func (w writer) observeEdit(a agent.Agent, args toolkit.Args, before string) string {
 	request, _ := args["path"].(string)
 	after, _ := args["new_text"].(string)
-	root, name, err := r.openIn(a.WritePaths, request, false)
+	root, name, err := w.guard.Open(a.WritePaths, request, false)
 	if err != nil {
 		return "the file cannot be inspected: " + err.Error()
 	}

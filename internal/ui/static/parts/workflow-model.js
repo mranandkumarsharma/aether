@@ -1,0 +1,148 @@
+// Workflow steps as the builder edits them, and as the daemon stores them.
+// While editing, every step carries every field, so that changing its type or
+// opening a block never loses what was typed; only the fields its type uses
+// are sent.
+
+export const FIELDS = {
+  agent: ["agent", "input"],
+  approval: ["message"],
+  set_variable: ["name", "value", "value_type"],
+  if_else: ["condition", "then", "else"],
+  for_each: ["items", "format", "as", "max_items", "body"],
+  while: ["condition", "max_iterations", "body"],
+  fail: ["message"],
+  stop: [],
+  sleep_for: ["duration"],
+  sleep_until: ["until"],
+};
+
+export const COMPARISONS = [
+  ["equals", "is"], ["not_equals", "is not"], ["contains", "contains"], ["not_contains", "does not contain"],
+  ["starts_with", "starts with"], ["ends_with", "ends with"], ["greater_than", "is greater than"],
+  ["less_than", "is less than"], ["is_empty", "is empty"], ["is_not_empty", "is not empty"],
+];
+export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
+
+const WORDS = {
+  agent: "task", approval: "approval", set_variable: "variable", if_else: "if", for_each: "each",
+  while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
+};
+
+const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false });
+
+export function newStep(type, id) {
+  return {
+    id, type, agent: "", input: "", message: "", name: "", value: "", value_type: "text",
+    mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
+    body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
+  };
+}
+
+// every step in a list, and in the blocks inside it
+export function* allSteps(steps) {
+  for (const s of steps) {
+    yield s;
+    for (const inner of [s.then, s.else, s.body, s.on_error]) yield* allSteps(inner);
+  }
+}
+
+// A name for a new step that no other step has.
+export function freeStepId(root, type) {
+  const taken = new Set([...allSteps(root)].map((s) => s.id));
+  for (let n = 1; ; n++) {
+    if (!taken.has(WORDS[type] + n)) return WORDS[type] + n;
+  }
+}
+
+// The step as the builder edits it, from the step as the daemon stores it.
+export function fromDefinition(s) {
+  const step = { ...newStep(s.type, s.id) };
+  for (const field of ["agent", "input", "message", "name", "value", "items", "as", "duration", "until"]) {
+    if (s[field] != null) step[field] = s[field];
+  }
+  if (s.value_type) step.value_type = s.value_type;
+  if (s.format) step.format = s.format;
+  if (s.max_items) step.max_items = s.max_items;
+  if (s.max_iterations) step.max_iterations = s.max_iterations;
+  if (s.condition) {
+    step.mode = s.condition.any && s.condition.any.length ? "any" : "all";
+    step.rows = (s.condition[step.mode] || []).map((c) => ({ ...blankRow(), ...c }));
+  }
+  for (const block of ["then", "else", "body", "on_error"]) step[block] = (s[block] || []).map(fromDefinition);
+  step.handler = step.on_error.length > 0;
+  return step;
+}
+
+// The step as the daemon stores it: only what its type uses.
+export function toDefinition(step) {
+  const out = { id: step.id, type: step.type };
+  for (const field of FIELDS[step.type]) {
+    if (field === "condition") {
+      out.condition = {
+        [step.mode]: step.rows.map((r) => {
+          const row = { left: r.left, op: r.op };
+          if (!isUnary(r.op) && r.right !== "") row.right = r.right;
+          if (r.ignore_case) row.ignore_case = true;
+          return row;
+        }),
+      };
+    } else if (["then", "else", "body"].includes(field)) {
+      if (step[field].length) out[field] = step[field].map(toDefinition);
+    } else if (field === "max_items" || field === "max_iterations") {
+      if (Number(step[field]) > 0) out[field] = Number(step[field]);
+    } else if (step[field] !== "") {
+      out[field] = step[field];
+    }
+  }
+  if (step.handler && step.on_error.length) out.on_error = step.on_error.map(toDefinition);
+  return out;
+}
+
+const loopNames = (step) => {
+  const as = step.as || "item";
+  return [as, as + "_index"];
+};
+
+// What each step may refer to, reading the steps in the order they run. This
+// follows the daemon's own check, which has the last word.
+export function scopes(root) {
+  const found = new Map();
+  const outputs = [], variables = [];
+  const visit = (steps, locals) => {
+    for (const s of steps) {
+      found.set(s, { outputs: [...outputs], variables: [...variables], locals: [...locals] });
+      const loop = s.type === "for_each" ? loopNames(s) : [];
+      visit(s.then, locals);
+      visit(s.else, locals);
+      visit(s.body, [...locals, ...loop]);
+      if (s.type === "agent") outputs.push(s.id);
+      if (s.type === "set_variable" && s.name && !variables.includes(s.name)) variables.push(s.name);
+      visit(s.on_error, [...locals, "error", "error_step", ...loop]);
+    }
+  };
+  visit(root, []);
+  return found;
+}
+
+// The values a step's text may use, as [label, placeholder].
+export function references(scope) {
+  if (!scope) return [];
+  return [
+    ["workflow input", "{{input}}"],
+    ...scope.outputs.map((id) => ["answer of " + id, "{{steps." + id + ".output}}"]),
+    ...[...scope.locals, ...scope.variables].map((name) => ["variable " + name, "{{vars." + name + "}}"]),
+  ];
+}
+
+// When a step is renamed, later steps that used its answer keep using it.
+export function renameReferences(root, from, to) {
+  const old = "{{steps." + from + ".output}}", next = "{{steps." + to + ".output}}";
+  const swap = (text) => (typeof text === "string" ? text.split(old).join(next) : text);
+  for (const s of allSteps(root)) {
+    for (const field of ["input", "message", "value", "items", "until"]) s[field] = swap(s[field]);
+    for (const row of s.rows) {
+      row.left = swap(row.left);
+      row.right = swap(row.right);
+    }
+  }
+}

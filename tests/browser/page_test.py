@@ -159,11 +159,12 @@ def check(url, work):
         page.goto(base + "#workflows")
         page.get_by_role("link", name="Build a workflow").click()
         page.get_by_placeholder("my-workflow").fill("check-flow")
-        page.get_by_label("Agent").select_option("echoer")
-        page.get_by_role("button", name="workflow input").first.click()
-        page.get_by_role("button", name="+ Approval step").click()
-        page.locator(".step.approval textarea").fill("Continue?")
-        page.locator(".step.approval").get_by_role("button", name="answer of task1").click()
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Insert a value").first.select_option(label="workflow input")
+        page.get_by_label("Kind of step to add").last.select_option("approval")
+        page.get_by_role("button", name="+ Add step").last.click()
+        page.locator(".step.approval textarea").fill("Continue? ")
+        page.locator(".step.approval").get_by_label("Insert a value").select_option(label="answer of task1")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
         page.get_by_placeholder("Input for this run").fill("flow input")
@@ -176,6 +177,55 @@ def check(url, work):
         page.get_by_role("button", name="Delete").click()
         expect(page.get_by_role("link", name="Build a workflow")).to_be_visible()
         step("workflow built, run, approved, deleted")
+
+        # A workflow with a branch, a loop, and an approval, built on the page.
+        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_placeholder("my-workflow").fill("tour")
+        page.get_by_label("Agent", exact=True).first.select_option("echoer")
+        page.locator(".step").first.locator("textarea").first.fill("urgent red\ngreen\nblue")
+        add = lambda kind, scope=page: (scope.get_by_label("Kind of step to add").last.select_option(kind),
+                                        scope.get_by_role("button", name="+ Add step").last.click())
+        add("if_else")
+        branch = page.locator(".step.if_else")
+        branch.locator(".comparison input[type=text]").first.fill("{{steps.task1.output}}")
+        branch.locator(".comparison input[type=text]").nth(1).fill("urgent")
+        branch.get_by_label("Comparison").select_option("contains")
+        branch.get_by_label("Kind of step to add").first.select_option("agent")
+        branch.get_by_role("button", name="+ Add step").first.click()
+        then = branch.locator(".block").first.locator(".step").first
+        then.get_by_label("Agent", exact=True).select_option("echoer")
+        then.locator("textarea").first.fill("escalate")
+        add("for_each")
+        each = page.locator(".step.for_each")
+        each.locator("textarea").first.fill("{{steps.task1.output}}")
+        add("agent", each)
+        inner = each.locator(".block .step").first
+        inner.get_by_label("Agent", exact=True).select_option("echoer")
+        inner.locator("textarea").first.fill("paint {{vars.item}} number {{vars.item_index}}")
+        add("approval")
+        page.locator(".step.approval textarea").fill("Painted. Last: {{steps.task3.output}}")
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        # What was saved holds the blocks inside the steps.
+        saved = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
+            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].steps""")
+        assert [s["type"] for s in saved] == ["agent", "if_else", "for_each", "approval"], saved
+        assert saved[1]["then"][0]["input"] == "escalate" and saved[1]["condition"]["all"][0]["op"] == "contains", saved
+        assert saved[2]["body"][0]["agent"] == "echoer" and "else" not in saved[1], saved
+        page.get_by_placeholder("Input for this run").fill("go")
+        page.get_by_role("button", name="Run workflow").click()
+        expect(page.locator(".step.approval pre")).to_contain_text("Painted. Last: echo: paint blue number 2")
+        names = page.locator(".flow .stephead strong").all_inner_texts()
+        assert names == ["task1", "task2", "task3", "task3", "task3", "approval1"], names
+        expect(page.locator(".flow .stephead .muted").first).to_have_text("if1 then")
+        page.wait_for_timeout(1000)
+        page.get_by_role("button", name="Approve").click()
+        expect(page.locator(".pagehead .pill").first).to_have_text("Done")
+        page.get_by_text("Variables").click()
+        expect(page.locator("table.events")).to_contain_text("item_index")
+        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("button", name="Delete").click()
+        step("branch, loop, and approval built on the page and run")
 
         # Opening a screen while another is still loading must not leave the wrong
         # one: hold the Workflows data until Connections has been chosen.

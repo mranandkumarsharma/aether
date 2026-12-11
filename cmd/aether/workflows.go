@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"aether/internal/api"
@@ -77,7 +78,9 @@ func runWorkflow(ctx context.Context, name, input string) error {
 		terminal = bufio.NewReader(os.Stdin)
 	}
 	path = "/v1/workflow-runs/" + url.PathEscape(run.ID)
-	reported := make(map[string]bool)
+	// A step in a loop has a record for each pass, so records are told apart by
+	// position.
+	reported := make(map[int]bool)
 	for {
 		if err := c.do(ctx, http.MethodGet, path, nil, &run); err != nil {
 			return err
@@ -85,13 +88,20 @@ func runWorkflow(ctx context.Context, name, input string) error {
 		var last string
 		for _, step := range run.Steps {
 			switch {
-			case step.State == "DONE":
-				if step.Type == "agent" {
+			case step.State == "DONE" || step.State == "FAILED":
+				if step.Type == "agent" && step.State == "DONE" {
 					last = step.Output
 				}
-				if !reported[step.ID] {
-					reported[step.ID] = true
-					fmt.Fprintln(os.Stderr, "done:", printable(step.ID))
+				if !reported[step.Position] {
+					reported[step.Position] = true
+					fmt.Fprintln(os.Stderr, strings.ToLower(step.State)+":", printable(where(step)))
+				}
+			case step.State == "SLEEPING":
+				if !reported[step.Position] {
+					reported[step.Position] = true
+					if step.WakeAt != nil {
+						fmt.Fprintf(os.Stderr, "sleeping until %s: %s\n", step.WakeAt.Local().Format("Mon 15:04:05"), printable(where(step)))
+					}
 				}
 			case step.ExecutionState == "WAITING_FOR_APPROVAL":
 				if err := c.askApproval(ctx, step.ExecutionID, terminal); err != nil {
@@ -118,6 +128,30 @@ func runWorkflow(ctx context.Context, name, input string) error {
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+// where names a step record, with its place if it is inside another step.
+func where(step api.WorkflowStep) string {
+	if step.Block == "" {
+		return step.ID
+	}
+	return step.ID + " (" + step.Block + ")"
+}
+
+// listNodes prints the kinds of step a workflow may use.
+func listNodes(ctx context.Context) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.WorkflowNodeList
+	if err := c.do(ctx, http.MethodGet, "/v1/workflow-nodes", nil, &list); err != nil {
+		return err
+	}
+	for _, n := range list.Nodes {
+		fmt.Printf("%-13s %-9s %s\n", printable(n.Type), printable(n.Category), printable(n.Description))
+	}
+	return nil
 }
 
 func (c *client) askStep(ctx context.Context, runID string, step api.WorkflowStep, input *bufio.Reader) error {

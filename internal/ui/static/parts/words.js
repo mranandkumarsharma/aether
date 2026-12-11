@@ -7,7 +7,7 @@ const STATES = {
   WAITING_FOR_TOOL: ["Using a tool", "busy"], WAITING_FOR_APPROVAL: ["Needs approval", "wait"],
   RECOVERY_REQUIRED: ["Needs a check", "wait"], COMPLETED: ["Done", "ok"], DONE: ["Done", "ok"],
   FAILED: ["Failed", "bad"], CANCELLED: ["Cancelled", ""], PENDING: ["Not started", ""],
-  SUCCEEDED: ["Done", "ok"], DENIED: ["Denied", "bad"], UNKNOWN: ["Unknown", "wait"],
+  SLEEPING: ["Sleeping", "busy"], SUCCEEDED: ["Done", "ok"], DENIED: ["Denied", "bad"], UNKNOWN: ["Unknown", "wait"],
   REQUESTED: ["Requested", ""], AUTHORIZED: ["Approved", "busy"],
 };
 export const stateOf = (state) => STATES[state] || [state, ""];

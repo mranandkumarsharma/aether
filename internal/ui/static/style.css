@@ -120,3 +120,20 @@ input.stepname { width:200px; font-weight:600; padding:5px 9px; }
   #app #detail { grid-column:2; grid-row:2; padding:18px; }
   .two, .abilities { grid-template-columns:1fr; }
 }
+
+/* Steps that hold other steps */
+.flow .step.control { border-left-color: #64748b; }
+.flow .step.blocking { border-left-color: var(--wait); }
+.step .block { margin:12px 0 4px; padding:2px 0 2px 16px; border-left:2px dashed var(--line); }
+.step .block h4 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+.step .block .flow .step { box-shadow:none; background:var(--soft); }
+.step .addsteps { margin:10px 0 0; justify-content:flex-start; }
+.step .addsteps select { width:auto; }
+.withpicker { display:flex; gap:8px; align-items:flex-start; } .withpicker > :first-child { flex:1; min-width:0; }
+.picker { width:auto; flex:none; font-size:12px; padding:4px 8px; }
+.condition { display:flex; flex-direction:column; gap:8px; align-items:flex-start; }
+.comparison { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.comparison input[type=text] { width:170px; } .comparison select { width:auto; }
+label.inline { display:inline-flex; align-items:center; gap:6px; font-weight:400; font-size:12px; color:var(--muted); margin:0; }
+label.handler { margin-top:12px; }
+label.inline input[type=checkbox] { width:auto; flex:none; margin:0; }

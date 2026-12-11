@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"aether/internal/execution"
@@ -92,6 +93,64 @@ func TestWorkflowDecisionAndCancel(t *testing.T) {
 		}
 		if rec := call(h, method, missing, "secret", `{"input":"x"}`); rec.Code != http.StatusNotFound {
 			t.Errorf("%s = %d", missing, rec.Code)
+		}
+	}
+}
+
+func TestNestedWorkflowsAndNodeKinds(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`)
+
+	nodes := decodeAs[WorkflowNodeList](t, call(h, "GET", "/v1/workflow-nodes", "secret", ""), http.StatusOK)
+	categories := map[string]bool{}
+	for _, n := range nodes.Nodes {
+		categories[n.Category] = true
+		if n.Name == "" || n.Description == "" {
+			t.Errorf("node %+v is not described", n)
+		}
+	}
+	if len(nodes.Nodes) < 10 || !categories["action"] || !categories["control"] || !categories["blocking"] {
+		t.Fatalf("nodes = %+v", nodes)
+	}
+	// A browser may read them, so that the builder can offer them.
+	if rec := browse(h, "GET", "/v1/workflow-nodes", signedIn(t, h), "", nil); rec.Code != http.StatusOK {
+		t.Fatalf("a dashboard session could not list nodes: %d", rec.Code)
+	}
+
+	good := `{"name":"nested","steps":[
+	  {"id":"v","type":"set_variable","name":"who","value":"{{input}}"},
+	  {"id":"each","type":"for_each","items":"a\nb","format":"lines","body":[
+	    {"id":"pick","type":"if_else","condition":{"any":[{"left":"{{vars.item}}","op":"equals","right":"a"}]},
+	     "then":[{"id":"say","type":"agent","agent":"e","input":"{{vars.item}} for {{vars.who}}"}]}],
+	   "on_error":[{"id":"nap","type":"sleep_for","duration":"1m"}]}]}`
+	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret", good), http.StatusOK)
+	if got := flow.Steps[1].Body[0].Then[0].ID; got != "say" || flow.Steps[1].OnError[0].Duration != "1m" {
+		t.Fatalf("nested steps came back as %+v", flow.Steps)
+	}
+	run := decodeAs[WorkflowRun](t, call(h, "POST", "/v1/workflows/"+flow.ID+"/runs", "secret", `{"input":"Ann"}`), http.StatusAccepted)
+	runner := workflow.NewRunner(s.Store, s.Engine.(*execution.Engine), func() {}, s.Log)
+	for range 3 {
+		if err := runner.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := decodeAs[WorkflowRun](t, call(h, "GET", "/v1/workflow-runs/"+run.ID, "secret", ""), http.StatusOK)
+	if got.Variables["who"] != `"Ann"` || len(got.Steps) != 1 || got.Steps[0].Block != "each[1] › pick then" || got.Steps[0].Position != 0 {
+		t.Fatalf("run = %+v", got)
+	}
+
+	// What is wrong is said.
+	for body, want := range map[string]string{
+		`{"name":"a","steps":[{"id":"x","type":"if_else","then":[{"id":"y","type":"stop"}]}]}`:                                                            "condition",
+		`{"name":"a","steps":[{"id":"x","type":"agent","agent":"e","input":"{{vars.nope}}"}]}`:                                                            "nope",
+		`{"name":"a","steps":[{"id":"x","type":"sleep_for","duration":"1s","agent":"e"}]}`:                                                                "does not use agent",
+		`{"name":"a","steps":[{"id":"x","type":"agent","agent":"ghost","input":"hi"}]}`:                                                                   "ghost",
+		`{"name":"a","steps":[{"id":"x","type":"while","condition":{"all":[{"left":"a","op":"equals","right":"a"}]},"body":[{"id":"y","type":"stop"}]}]}`: "max_iterations",
+	} {
+		rec := call(h, "PUT", "/v1/workflows", "secret", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want it to mention %q", body, rec.Code, rec.Body, want)
 		}
 	}
 }

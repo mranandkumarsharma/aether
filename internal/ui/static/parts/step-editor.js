@@ -1,0 +1,177 @@
+// The builder's cards for steps, and the blocks of steps inside them.
+
+import { area, button, el, field, filled, textBox } from "../core/dom.js";
+import { modelName } from "./words.js";
+import { COMPARISONS, freeStepId, isUnary, newStep, references, renameReferences, scopes } from "./workflow-model.js";
+
+const MAX_CONDITIONS = 10;
+
+// bound is a text box that writes straight into an object.
+function bound(node, target, key) {
+  node.value = target[key];
+  node.addEventListener("input", () => { target[key] = node.value; });
+  return node;
+}
+
+// A menu that puts a value of the run into a text box, where the cursor is.
+function picker(ctx, step, box, target, key) {
+  const options = references(ctx.scopes.get(step));
+  const select = el("select", { class: "picker", "aria-label": "Insert a value" },
+    el("option", { value: "" }, "＋ value"), options.map(([label, value]) => el("option", { value }, label)));
+  select.addEventListener("change", () => {
+    if (!select.value) return;
+    const at = box.selectionStart ?? box.value.length;
+    box.setRangeText(select.value, at, box.selectionEnd ?? at, "end");
+    target[key] = box.value;
+    select.value = "";
+    box.focus();
+  });
+  return select;
+}
+
+// text is a text field with its picker.
+function text(ctx, step, target, key, label, rows) {
+  const box = bound(rows ? area(rows, "") : textBox(""), target, key);
+  return field(label, el("div", { class: "withpicker" }, box, picker(ctx, step, box, target, key)));
+}
+
+function conditionEditor(ctx, step) {
+  const mode = el("select", { "aria-label": "How many must hold" },
+    el("option", { value: "all" }, "All of these hold"), el("option", { value: "any" }, "Any of these holds"));
+  mode.value = step.mode;
+  mode.addEventListener("change", () => { step.mode = mode.value; });
+  const rows = step.rows.map((row, i) => {
+    const left = bound(textBox("value"), row, "left");
+    const op = el("select", { "aria-label": "Comparison" }, COMPARISONS.map(([value, label]) => el("option", { value }, label)));
+    op.value = row.op;
+    op.addEventListener("change", () => { row.op = op.value; ctx.changed(); });
+    const right = isUnary(row.op) ? null : bound(textBox("value"), row, "right");
+    const ignore = el("input", { type: "checkbox", checked: row.ignore_case, "aria-label": "Ignore case" });
+    ignore.addEventListener("change", () => { row.ignore_case = ignore.checked; });
+    return el("div", { class: "comparison" }, left, picker(ctx, step, left, row, "left"), op,
+      right, right && picker(ctx, step, right, row, "right"),
+      el("label", { class: "inline" }, ignore, "ignore case"),
+      button("✕", { class: "quiet danger", title: "Remove", disabled: step.rows.length === 1,
+        onclick: () => { step.rows.splice(i, 1); ctx.changed(); } }));
+  });
+  return el("div", { class: "condition" }, mode, rows,
+    step.rows.length < MAX_CONDITIONS && button("+ condition", { class: "quiet", onclick: () => {
+      step.rows.push({ left: "", op: "equals", right: "", ignore_case: false });
+      ctx.changed();
+    } }));
+}
+
+// block is a list of steps inside another step, with a way to add more.
+function block(ctx, title, steps, minimum = 0) {
+  return el("div", { class: "block" },
+    el("h4", {}, title),
+    steps.length ? stepList(ctx, steps, minimum) : el("p", { class: "muted" }, "No steps yet."),
+    addStep(ctx, steps));
+}
+
+// addStep is the control that adds a step to a list.
+export function addStep(ctx, steps) {
+  const select = el("select", { "aria-label": "Kind of step to add" });
+  for (const category of ["action", "control", "blocking"]) {
+    const group = ctx.kinds.filter((k) => k.category === category);
+    if (group.length) {
+      select.append(el("optgroup", { label: category[0].toUpperCase() + category.slice(1) },
+        group.map((k) => el("option", { value: k.type, title: k.description }, k.name))));
+    }
+  }
+  return el("div", { class: "addsteps" }, select, button("+ Add step", { onclick: () => {
+    steps.push(newStep(select.value, freeStepId(ctx.draft.steps, select.value)));
+    ctx.changed();
+  } }));
+}
+
+function fieldsOf(ctx, step) {
+  switch (step.type) {
+    case "agent": {
+      const choose = el("select", { "aria-label": "Agent" }, el("option", { value: "" }, "Choose an agent…"),
+        ctx.agents.map((a) => el("option", { value: a.name }, a.name + "  —  " + modelName(a.model))));
+      choose.value = step.agent;
+      choose.addEventListener("change", () => { step.agent = choose.value; });
+      return [field("Agent", choose), text(ctx, step, step, "input", "Instruction", 3)];
+    }
+    case "approval":
+      return [text(ctx, step, step, "message", "Question for you", 3)];
+    case "fail":
+      return [text(ctx, step, step, "message", "Why it stops", 2)];
+    case "set_variable": {
+      const kind = el("select", { "aria-label": "Kind of value" },
+        ["text", "number", "boolean", "json"].map((k) => el("option", { value: k }, k)));
+      kind.value = step.value_type;
+      kind.addEventListener("change", () => { step.value_type = kind.value; });
+      return [el("div", { class: "two" }, field("Name", bound(textBox("status"), step, "name")), field("Kind of value", kind)),
+        text(ctx, step, step, "value", "Value", 2)];
+    }
+    case "if_else":
+      return [field("When", conditionEditor(ctx, step)), block(ctx, "Then", step.then), block(ctx, "Otherwise", step.else)];
+    case "while": {
+      const limit = bound(el("input", { type: "number", min: 1, max: 100 }), step, "max_iterations");
+      return [field("While", conditionEditor(ctx, step)), field("At most this many times (up to 100)", limit),
+        block(ctx, "Repeat", step.body)];
+    }
+    case "for_each": {
+      const format = el("select", { "aria-label": "How the list is written" },
+        el("option", { value: "lines" }, "One item on each line"), el("option", { value: "json" }, "A JSON list"));
+      format.value = step.format;
+      format.addEventListener("change", () => { step.format = format.value; });
+      const names = (step.as || "item");
+      return [text(ctx, step, step, "items", "List", 3), el("div", { class: "two" }, field("The list is written as", format),
+        field("Each item is called (and " + names + "_index is its position)", bound(textBox("item"), step, "as"))),
+        block(ctx, "For each item", step.body)];
+    }
+    case "sleep_for":
+      return [field("For how long, such as 30m or 2h", bound(textBox("5m"), step, "duration"))];
+    case "sleep_until":
+      return [text(ctx, step, step, "until", "Until, such as 2026-12-25T09:00:00Z")];
+    default:
+      return [el("p", { class: "muted" }, "Ends the run here, as a success.")];
+  }
+}
+
+function stepCard(ctx, steps, index, minimum) {
+  const step = steps[index];
+  const kind = ctx.kinds.find((k) => k.type === step.type) || { name: step.type, category: "control" };
+  const name = filled(el("input", { type: "text", class: "stepname", "aria-label": "Step name" }), step.id);
+  name.addEventListener("change", () => {
+    const next = name.value.trim();
+    if (next !== step.id) {
+      renameReferences(ctx.draft.steps, step.id, next);
+      step.id = next;
+    }
+    ctx.changed();
+  });
+  const move = (by) => () => {
+    const [moved] = steps.splice(index, 1);
+    steps.splice(index + by, 0, moved);
+    ctx.changed();
+  };
+  const handler = el("input", { type: "checkbox", checked: step.handler, "aria-label": "Handle a failure" });
+  handler.addEventListener("change", () => { step.handler = handler.checked; ctx.changed(); });
+  return el("div", { class: "step " + kind.category + " " + step.type },
+    el("div", { class: "stephead" },
+      el("span", { class: "number" }, String(index + 1)), name,
+      el("span", { class: "pill" + (kind.category === "blocking" ? " wait" : "") }, kind.name),
+      el("span", { class: "grow" }),
+      button("↑", { class: "quiet", title: "Move up", disabled: index === 0, onclick: move(-1) }),
+      button("↓", { class: "quiet", title: "Move down", disabled: index === steps.length - 1, onclick: move(1) }),
+      button("✕", { class: "quiet danger", title: "Remove step", disabled: steps.length <= minimum,
+        onclick: () => { steps.splice(index, 1); ctx.changed(); } })),
+    fieldsOf(ctx, step),
+    el("label", { class: "inline handler" }, handler, "If this fails, do something else"),
+    step.handler && block(ctx, "When it fails (the error is {{vars.error}})", step.on_error));
+}
+
+// stepList draws steps one after another. ctx holds what the cards need: the
+// draft, the agents, the kinds of step, and what to do after a change.
+export function stepList(ctx, steps, minimum = 0) {
+  return el("div", { class: "flow" }, steps.map((_, i) => stepCard(ctx, steps, i, minimum)));
+}
+
+// editorContext prepares what the cards need for the draft as it is now.
+export function editorContext(draft, agents, kinds, changed) {
+  return { draft, agents, kinds, changed, scopes: scopes(draft.steps) };
+}

@@ -87,7 +87,8 @@ A changed definition, triggers included, is stored as a new version with a new
 order, each with `position`, `id`, `type`, `state`, `block` (where in the
 definition, such as `each[2] › route then`), `error`, `wake_at` for a sleeping
 step, and `execution_state` while its execution is unfinished. Its `variables`
-are shown as JSON text, shortened. A step's state is `RUNNING`,
+are shown as JSON text, shortened. A run started by a timer has `trigger`, the
+trigger's id; it is absent for a run started by hand. A step's state is `RUNNING`,
 `WAITING_FOR_APPROVAL`, `SLEEPING`, `DONE`, or `FAILED`.
 
 ## Endpoints

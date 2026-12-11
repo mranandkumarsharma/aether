@@ -390,6 +390,7 @@ func (r *Runner) fire(ctx context.Context, d Definition, t Trigger, now time.Tim
 	if err != nil {
 		return err
 	}
+	run.TriggerID = t.ID
 	if err := r.store.CreateRun(ctx, run); err != nil {
 		return err
 	}

@@ -169,7 +169,7 @@ func (s *Workflows) RemoveWorkflow(ctx context.Context, id string) error {
 }
 
 const (
-	runColumns    = `id, workflow_id, state, input, error, created_at, updated_at`
+	runColumns    = `id, workflow_id, state, input, error, created_at, updated_at, trigger_id`
 	runDetailCols = runColumns + `, version, engine`
 	stepColumns   = `position, step_id, type, agent_id, state, execution_id, prompt, output, error, block, wake_at`
 )
@@ -177,7 +177,7 @@ const (
 func scanRun(r row) (workflow.Run, error) {
 	var run workflow.Run
 	var created, updated int64
-	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated)
+	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID)
 	run.CreatedAt, run.UpdatedAt = fromNanos(created), fromNanos(updated)
 	return run, err
 }
@@ -187,7 +187,7 @@ func scanRunDetail(r row) (workflow.Run, error) {
 	var run workflow.Run
 	var created, updated int64
 	var engine string
-	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.Version, &engine)
+	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID, &run.Version, &engine)
 	if err != nil {
 		return run, err
 	}
@@ -217,8 +217,8 @@ func (s *Workflows) CreateRun(ctx context.Context, run workflow.Run) error {
 		return fmt.Errorf("encode run state: %w", err)
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO workflow_runs (`+runColumns+`, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano(), string(engine))
+		`INSERT INTO workflow_runs (`+runColumns+`, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano(), run.TriggerID, string(engine))
 	if err != nil {
 		return fmt.Errorf("insert run: %w", err)
 	}

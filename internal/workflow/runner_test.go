@@ -576,6 +576,9 @@ func TestTimerFiresWhenDue(t *testing.T) {
 	if len(runs) != 1 || runs[0].Input != "scheduled run" {
 		t.Fatalf("runs = %+v", runs)
 	}
+	if runs[0].TriggerID != "hourly" {
+		t.Fatalf("the run names trigger %q, want hourly", runs[0].TriggerID)
+	}
 	// Looking again, at the same moment or soon after, starts nothing more.
 	for _, d := range []time.Duration{0, 10 * time.Second, 20 * time.Minute} {
 		if got := tick(d); len(got) != 1 {

@@ -176,6 +176,8 @@ minute to a week) with the trigger's `input`.
     lose a firing but never repeat one, and two runners cannot both fire.
 -   A timer belongs to a workflow name and trigger id, so it keeps its schedule
     through new versions, and starts runs of the newest.
+-   A run it starts records the trigger's id, and the page marks such runs with
+    ⏰ in the list and says so in the run.
 
 Webhooks, file watchers, and triggers from other services are not built. A
 listener that accepts events from outside would widen what can start work on

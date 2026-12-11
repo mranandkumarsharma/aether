@@ -108,6 +108,7 @@ async function showWorkflowRun(id) {
     el("div", { class: "pagehead" }, el("h1", {}, run.name), pill(run.state), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Edit or run again"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
+    run.trigger && el("p", { class: "muted" }, "Started by the timer " + run.trigger),
     el("div", { class: "you" }, run.input),
     run.error && el("div", { class: "card" }, el("pre", {}, run.error)),
     el("div", { class: "flow" }, run.steps.map((step, i) => {
@@ -148,7 +149,7 @@ export async function showWorkflows(id) {
     ...runs.map((r) =>
       el("a", { class: "item" + (r.id === id ? " on" : ""), href: "#workflows/" + r.id },
         el("div", { class: "title" }, r.input),
-        el("div", { class: "meta" }, dot(r.state), r.name + " · " + ago(r.created_at)))),
+        el("div", { class: "meta" }, dot(r.state), r.name + (r.trigger ? " · ⏰ " + r.trigger : "") + " · " + ago(r.created_at)))),
   ]);
 
   if (id.startsWith("run_")) return showWorkflowRun(id);

@@ -129,6 +129,9 @@ type Run struct {
 	Error      string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// TriggerID names the trigger that started the run. It is empty for a run
+	// started by hand.
+	TriggerID string
 	// Version counts the changes made to the run, so that two writers cannot
 	// both act on the same state.
 	Version int

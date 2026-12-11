@@ -49,15 +49,17 @@ type WorkflowStep struct {
 }
 
 type WorkflowRun struct {
-	ID         string         `json:"id"`
-	WorkflowID string         `json:"workflow_id"`
-	Name       string         `json:"name"`
-	State      string         `json:"state"`
-	Input      string         `json:"input"`
-	Error      string         `json:"error,omitempty"`
-	CreatedAt  time.Time      `json:"created_at"`
-	UpdatedAt  time.Time      `json:"updated_at"`
-	Steps      []WorkflowStep `json:"steps,omitempty"`
+	ID         string    `json:"id"`
+	WorkflowID string    `json:"workflow_id"`
+	Name       string    `json:"name"`
+	State      string    `json:"state"`
+	Input      string    `json:"input"`
+	Error      string    `json:"error,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	// Trigger names the trigger that started the run; absent when started by hand.
+	Trigger string         `json:"trigger,omitempty"`
+	Steps   []WorkflowStep `json:"steps,omitempty"`
 	// Variables holds what the run has set, as JSON text, shortened.
 	Variables map[string]string `json:"variables,omitempty"`
 }
@@ -128,7 +130,7 @@ func toWorkflow(d workflow.Definition) Workflow {
 func toRun(r workflow.Run, name string) WorkflowRun {
 	return WorkflowRun{
 		ID: r.ID, WorkflowID: r.WorkflowID, Name: name, State: string(r.State), Input: r.Input,
-		Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Trigger: r.TriggerID,
 	}
 }
 

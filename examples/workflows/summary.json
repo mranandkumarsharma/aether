@@ -1,0 +1,8 @@
+{
+  "name": "summary",
+  "steps": [
+    {"id": "find", "type": "agent", "agent": "searcher", "input": "Find what the notes say about {{input}}"},
+    {"id": "check", "type": "approval", "message": "Save a summary of this?\n\n{{steps.find.output}}"},
+    {"id": "save", "type": "agent", "agent": "writer", "input": "Write this to drafts/summary.txt:\n{{steps.find.output}}"}
+  ]
+}

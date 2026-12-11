@@ -210,7 +210,72 @@ async function showAgents(id) {
   });
 }
 
-const views = { runs: showRuns, agents: showAgents };
+let flowForm;
+function workflowForm(all) {
+  if (!flowForm) {
+    const select = el("select", {});
+    const input = el("textarea", { rows: "3", placeholder: "Input for the workflow" });
+    const start = el("button", { class: "primary", type: "button" }, "Start workflow");
+    act(start, async () => {
+      if (!input.value.trim()) throw new Error("Enter an input first.");
+      const run = await api("POST", "/v1/workflows/" + encodeURIComponent(select.value) + "/runs", { input: input.value });
+      input.value = "";
+      start.disabled = false;
+      location.hash = "workflows/" + run.id;
+    });
+    flowForm = { node: el("form", {}, select, input, start), select, signature: "" };
+    flowForm.node.addEventListener("submit", (event) => event.preventDefault());
+  }
+  const signature = all.map((w) => w.id).join();
+  if (flowForm.signature !== signature) {
+    flowForm.signature = signature;
+    flowForm.select.replaceChildren(...all.map((w) => el("option", { value: w.id }, w.name + "  (" + w.steps.length + " steps)")));
+  }
+  return flowForm.node;
+}
+
+async function showWorkflows(id) {
+  const [{ workflows }, { runs }] = await Promise.all([api("GET", "/v1/workflows"), api("GET", "/v1/workflow-runs")]);
+  if (!flowForm || !list.contains(flowForm.node) || flowForm.signature !== workflows.map((w) => w.id).join()) shown.delete(list);
+  draw(list, runs.map((r) => [r.id, r.state]), () => [
+    workflows.length ? workflowForm(workflows) : el("p", { class: "item muted" }, "Add one with `aether workflow add FILE.json`."),
+    ...runs.map((r) =>
+      el("a", { class: "item" + (r.id === id ? " on" : ""), href: "#workflows/" + r.id },
+        el("div", {}, r.name + ": " + r.input),
+        badge(r.state), " ", el("span", { class: "muted" }, time(r.created_at)))),
+  ]);
+  if (!id) return draw(detail, "none", () => el("p", { class: "muted" }, "Choose a run, or start one."));
+
+  const path = "/v1/workflow-runs/" + encodeURIComponent(id);
+  const run = await api("GET", path);
+  draw(detail, run, () => {
+    const finished = ["COMPLETED", "FAILED", "CANCELLED"].includes(run.state);
+    return [
+      el("h2", {}, run.name, " ", badge(run.state)),
+      el("div", { class: "muted" }, run.id, " · ", time(run.created_at)),
+      !finished && el("p", {}, act(el("button", {}, "Cancel workflow"), () => api("POST", path + "/cancel"))),
+      el("h3", {}, "Input"), el("pre", {}, run.input),
+      run.error && el("div", {}, el("h3", {}, "Error"), el("pre", {}, run.error)),
+      el("h3", {}, "Steps"),
+      ...run.steps.map((step, i) => {
+        const decide = (decision) => () => api("POST", path + "/decision", { step: step.id, decision });
+        const waiting = step.state === "WAITING_FOR_APPROVAL";
+        const state = step.execution_state || step.state;
+        return el("div", { class: waiting ? "card" : "" },
+          el("p", {}, el("strong", {}, i + 1 + ". " + step.id), " ", badge(state), " ",
+            step.execution_id && el("a", { href: "#runs/" + step.execution_id },
+              step.execution_state === "WAITING_FOR_APPROVAL" || step.execution_state === "RECOVERY_REQUIRED"
+                ? "Open to respond" : "Open run")),
+          waiting && el("pre", {}, step.prompt),
+          waiting && act(el("button", { class: "primary" }, "Approve"), decide("approve")),
+          waiting && act(el("button", {}, "Deny"), decide("deny")),
+          step.type === "agent" && step.output && el("pre", {}, step.output));
+      }),
+    ];
+  });
+}
+
+const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows };
 
 let busy = false, again = false;
 async function refresh() {

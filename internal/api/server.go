@@ -22,6 +22,7 @@ import (
 	"aether/internal/storage/sqlite"
 	"aether/internal/tools"
 	"aether/internal/ui"
+	"aether/internal/workflow"
 )
 
 const (
@@ -39,11 +40,15 @@ type Store interface {
 	ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error)
 	GetAgent(ctx context.Context, id string) (agent.Agent, error)
 	ListAgents(ctx context.Context) ([]agent.Agent, error)
-	GetExecution(ctx context.Context, id string) (execution.Execution, error)
 	ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]execution.Event, error)
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 	Memories(ctx context.Context, agentName, query string, limit int) ([]sqlite.Memory, error)
 	DeleteMemory(ctx context.Context, id string) error
+	workflow.Store
+	PutWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error)
+	ListWorkflows(ctx context.Context) ([]workflow.Definition, error)
+	CreateRun(ctx context.Context, run workflow.Run, steps []workflow.RunStep) error
+	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
 	ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error)
 }
 
@@ -74,6 +79,8 @@ type Server struct {
 	Log       *slog.Logger
 	// Stop, when closed, ends open event streams.
 	Stop <-chan struct{}
+	// Workflows is woken when a run can advance.
+	Workflows interface{ Wake() }
 	// Sessions enables the dashboard when set.
 	Sessions *ui.Sessions
 
@@ -109,6 +116,13 @@ func (s *Server) routes() []route {
 		{"POST /v1/approvals/{id}/decision", s.decide, true},
 		{"POST /v1/tool-invocations/{id}/reconcile", s.reconcile, true},
 		{"POST /v1/ui/codes", s.newCode, false},
+		{"PUT /v1/workflows", s.putWorkflow, false},
+		{"GET /v1/workflows", s.listWorkflows, true},
+		{"POST /v1/workflows/{id}/runs", s.startRun, true},
+		{"GET /v1/workflow-runs", s.listRuns, true},
+		{"GET /v1/workflow-runs/{id}", s.getRun, true},
+		{"POST /v1/workflow-runs/{id}/cancel", s.cancelRun, true},
+		{"POST /v1/workflow-runs/{id}/decision", s.decideRun, true},
 	}
 }
 
@@ -495,13 +509,15 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) error(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, agent.ErrInvalid), errors.Is(err, inference.ErrUnknownProvider):
+	case errors.Is(err, agent.ErrInvalid), errors.Is(err, inference.ErrUnknownProvider),
+		errors.Is(err, workflow.ErrInvalid):
 		s.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, agent.ErrNotFound), errors.Is(err, execution.ErrNotFound),
 		errors.Is(err, execution.ErrApprovalNotFound), errors.Is(err, execution.ErrToolNotFound),
-		errors.Is(err, sqlite.ErrMemoryNotFound):
+		errors.Is(err, sqlite.ErrMemoryNotFound), errors.Is(err, workflow.ErrNotFound):
 		s.fail(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, agent.ErrExists), errors.Is(err, execution.ErrConflict):
+	case errors.Is(err, agent.ErrExists), errors.Is(err, execution.ErrConflict),
+		errors.Is(err, workflow.ErrConflict):
 		s.fail(w, http.StatusConflict, "conflict", err.Error())
 	default:
 		s.Log.Error("request failed", "error", err)

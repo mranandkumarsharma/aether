@@ -17,6 +17,24 @@ Every endpoint except `GET /v1/health` requires
 `Host` and same `Origin`, and only for reading, starting and cancelling
 executions, decisions, and reconciliation. Other endpoints return `403`.
 
+## Workflows
+
+| Method and path | Body | Success |
+| --------------- | ---- | ------- |
+| `PUT /v1/workflows` (token only) | `{name, steps}` | `200` Workflow |
+| `GET /v1/workflows` | | `200` `{workflows}` |
+| `POST /v1/workflows/{id}/runs` | `{input}` | `202` Run |
+| `GET /v1/workflow-runs` | | `200` `{runs}`, newest 50 |
+| `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
+| `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
+| `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` | `200` Run |
+
+A step is `{id, type, agent?, input?, message?}` with type `agent` or
+`approval`. A changed definition is stored as a new version with a new `id`.
+Run states: `RUNNING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`,
+`CANCELLED`. A run's step shows `execution_state` while its execution is
+unfinished.
+
 ## Endpoints
 
 | Method and path                      | Request body                      | Success             |

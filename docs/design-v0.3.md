@@ -1,6 +1,7 @@
 # Aether v0.3 design: dashboard, workflows, and MCP
 
-**Status:** approved. Section 2 (dashboard) is implemented.\
+**Status:** approved. Sections 2 (dashboard) and 3 (workflows) are
+implemented.\
 **Date:** 2026-12-11\
 **Builds on:** `architecture.md`
 

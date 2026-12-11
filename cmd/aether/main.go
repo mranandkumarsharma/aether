@@ -34,6 +34,9 @@ const usage = `usage:
   aether agent list
   aether run AGENT_NAME INPUT
   aether ui [-print]
+  aether workflow add FILE.json
+  aether workflow run WORKFLOW_NAME INPUT
+  aether workflow approve|deny RUN_ID STEP_ID
   aether memory list AGENT_NAME
   aether memory forget MEMORY_ID
   aether execution list
@@ -130,6 +133,12 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 func run(ctx context.Context, args []string) error {
 	command := strings.Join(args[:min(len(args), 2)], " ")
 	switch {
+	case command == "workflow add" && len(args) == 3:
+		return addWorkflow(ctx, args[2])
+	case command == "workflow run" && len(args) == 4:
+		return runWorkflow(ctx, args[2], args[3])
+	case (command == "workflow approve" || command == "workflow deny") && len(args) == 4:
+		return decideStep(ctx, args[2], args[3], args[1])
 	case len(args) >= 1 && args[0] == "ui":
 		return openDashboard(ctx, args[1:])
 	case command == "agent create":
@@ -300,6 +309,151 @@ func runAgent(ctx context.Context, name, input string) error {
 	}
 }
 
+func addWorkflow(ctx context.Context, file string) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var req api.PutWorkflowRequest
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return fmt.Errorf("read %s: %w", file, err)
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var d api.Workflow
+	if err := c.do(ctx, http.MethodPut, "/v1/workflows", req, &d); err != nil {
+		return err
+	}
+	fmt.Printf("%s version %d\n", printable(d.Name), d.Version)
+	return nil
+}
+
+func decideStep(ctx context.Context, runID, step, decision string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var run api.WorkflowRun
+	path := "/v1/workflow-runs/" + url.PathEscape(runID) + "/decision"
+	return c.do(ctx, http.MethodPost, path, api.StepDecisionRequest{Step: step, Decision: decision}, &run)
+}
+
+func runWorkflow(ctx context.Context, name, input string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.WorkflowList
+	if err := c.do(ctx, http.MethodGet, "/v1/workflows", nil, &list); err != nil {
+		return err
+	}
+	var workflowID string
+	for _, d := range list.Workflows {
+		if d.Name == name {
+			workflowID = d.ID
+		}
+	}
+	if workflowID == "" {
+		return fmt.Errorf("no workflow named %q", name)
+	}
+	var run api.WorkflowRun
+	path := "/v1/workflows/" + url.PathEscape(workflowID) + "/runs"
+	if err := c.do(ctx, http.MethodPost, path, api.CreateExecutionRequest{Input: input}, &run); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "run", run.ID)
+
+	var terminal *bufio.Reader
+	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		terminal = bufio.NewReader(os.Stdin)
+	}
+	path = "/v1/workflow-runs/" + url.PathEscape(run.ID)
+	reported := make(map[string]bool)
+	for {
+		if err := c.do(ctx, http.MethodGet, path, nil, &run); err != nil {
+			return err
+		}
+		var last string
+		for _, step := range run.Steps {
+			switch {
+			case step.State == "DONE":
+				if step.Type == "agent" {
+					last = step.Output
+				}
+				if !reported[step.ID] {
+					reported[step.ID] = true
+					fmt.Fprintln(os.Stderr, "done:", printable(step.ID))
+				}
+			case step.ExecutionState == "WAITING_FOR_APPROVAL":
+				if err := c.askApproval(ctx, step.ExecutionID, terminal); err != nil {
+					return err
+				}
+			case step.ExecutionState == "RECOVERY_REQUIRED":
+				return fmt.Errorf("step %s needs you to check what happened: aether execution inspect %s", step.ID, step.ExecutionID)
+			case step.State == "WAITING_FOR_APPROVAL":
+				if err := c.askStep(ctx, run.ID, step, terminal); err != nil {
+					return err
+				}
+			}
+		}
+		switch run.State {
+		case "COMPLETED":
+			fmt.Println(printable(last))
+			return nil
+		case "FAILED", "CANCELLED":
+			return fmt.Errorf("run %s: %s %s", run.ID, run.State, run.Error)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("stopped waiting; run %s was not cancelled", run.ID)
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+func (c *client) askStep(ctx context.Context, runID string, step api.WorkflowStep, input *bufio.Reader) error {
+	fmt.Fprintf(os.Stderr, "\n--- step %s wants approval ---\n%s\n---\n", printable(step.ID), printable(step.Prompt))
+	decision := ""
+	if input != nil {
+		decision = ask(ctx, input, "Continue? [y/n] ")
+	}
+	if decision == "" {
+		return fmt.Errorf("left waiting. Decide with: aether workflow approve %s %s (or deny)", runID, step.ID)
+	}
+	var run api.WorkflowRun
+	return c.do(ctx, http.MethodPost, "/v1/workflow-runs/"+url.PathEscape(runID)+"/decision",
+		api.StepDecisionRequest{Step: step.ID, Decision: decision}, &run)
+}
+
+// ask returns "approve", "deny", or "" if there was no clear answer.
+func ask(ctx context.Context, input *bufio.Reader, question string) string {
+	fmt.Fprint(os.Stderr, question)
+	answer := make(chan string, 1)
+	go func() {
+		text, err := input.ReadString('\n')
+		if err != nil {
+			text = ""
+		}
+		answer <- strings.ToLower(strings.TrimSpace(text))
+	}()
+	select {
+	case <-ctx.Done():
+		return ""
+	case text := <-answer:
+		switch text {
+		case "y", "yes":
+			return "approve"
+		case "n", "no":
+			return "deny"
+		}
+		return ""
+	}
+}
+
 // openDashboard signs a browser in with a single-use code. The installation
 // token never reaches the browser.
 func openDashboard(ctx context.Context, args []string) error {
@@ -421,30 +575,8 @@ func (c *client) askApproval(ctx context.Context, executionID string, input *buf
 		if input == nil {
 			return undecided
 		}
-		fmt.Fprint(os.Stderr, "Approve this change? [y/n] ")
-		type line struct {
-			text string
-			err  error
-		}
-		answer := make(chan line, 1)
-		go func() {
-			text, err := input.ReadString('\n')
-			answer <- line{text, err}
-		}()
-		var got line
-		select {
-		case <-ctx.Done():
-			return undecided
-		case got = <-answer:
-		}
-		var decision string
-		switch strings.ToLower(strings.TrimSpace(got.text)) {
-		case "y", "yes":
-			decision = "approve"
-		case "n", "no":
-			decision = "deny"
-		}
-		if got.err != nil || decision == "" {
+		decision := ask(ctx, input, "Approve this change? [y/n] ")
+		if decision == "" {
 			return undecided
 		}
 		return c.decide(ctx, a.ID, decision)

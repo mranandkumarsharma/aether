@@ -23,6 +23,15 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
+func healthy(addr string) bool {
+	res, err := http.Get("http://" + addr + "/v1/health")
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
@@ -58,14 +67,7 @@ func TestRunSurvivesDaemonKill(t *testing.T) {
 			daemon.Process.Kill()
 			daemon.Wait()
 		})
-		waitFor(t, "daemon health", func() bool {
-			res, err := http.Get("http://" + addr + "/v1/health")
-			if err != nil {
-				return false
-			}
-			res.Body.Close()
-			return res.StatusCode == http.StatusOK
-		})
+		waitFor(t, "daemon health", func() bool { return healthy(addr) })
 		return daemon
 	}
 	cli := func(args ...string) string {

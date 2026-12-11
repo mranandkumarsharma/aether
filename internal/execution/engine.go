@@ -60,15 +60,15 @@ func NewEngine(store Store, providers Providers, tools Tools, limits Limits) *En
 	return &Engine{store: store, providers: providers, tools: tools, limits: limits}
 }
 
-// Create persists a new queued execution of an agent.
-func (e *Engine) Create(ctx context.Context, agentID, input string) (Execution, error) {
+// Prepare builds the records of a new queued execution without storing them.
+func (e *Engine) Prepare(ctx context.Context, agentID, input string) (Session, Execution, error) {
 	a, err := e.store.GetAgent(ctx, agentID)
 	if err != nil {
-		return Execution{}, fmt.Errorf("load agent: %w", err)
+		return Session{}, Execution{}, fmt.Errorf("load agent: %w", err)
 	}
 	now := time.Now().UTC()
 	s := Session{ID: id.New("sess"), AgentID: a.ID, CreatedAt: now}
-	x := Execution{
+	return s, Execution{
 		ID:           id.New("exec"),
 		AgentID:      a.ID,
 		AgentVersion: a.Version,
@@ -77,6 +77,14 @@ func (e *Engine) Create(ctx context.Context, agentID, input string) (Execution, 
 		Input:        input,
 		CreatedAt:    now,
 		UpdatedAt:    now,
+	}, nil
+}
+
+// Create persists a new queued execution of an agent.
+func (e *Engine) Create(ctx context.Context, agentID, input string) (Execution, error) {
+	s, x, err := e.Prepare(ctx, agentID, input)
+	if err != nil {
+		return Execution{}, err
 	}
 	if err := e.store.CreateExecution(ctx, s, x); err != nil {
 		return Execution{}, fmt.Errorf("create execution: %w", err)

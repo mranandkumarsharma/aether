@@ -170,6 +170,28 @@ create agents or grant access; use the command line for that. The browser stays
 signed in until the tab closes, for at most 12 hours, or until the daemon
 restarts.
 
+## Workflows
+
+A workflow is a fixed list of steps. `agent` steps run an agent; `approval`
+steps wait for you. A step may use `{{input}}` and the output of an earlier
+agent step, as `{{steps.ID.output}}`. See `examples/workflows/summary.json`.
+
+```bash
+./bin/aether agent create -name searcher -model groq:openai/gpt-oss-120b \
+    -tools list_files,read_file,search_files -allow ./examples/notes
+./bin/aether agent create -name writer -model groq:openai/gpt-oss-120b \
+    -tools write_file -allow-write ./examples/drafts
+./bin/aether workflow add examples/workflows/summary.json
+./bin/aether workflow run summary "the launch"
+```
+
+-   Each agent step is an ordinary run, with its own approvals and history.
+-   A run uses the agent and workflow versions current when it started.
+-   A failed step fails the run. Steps are never retried automatically.
+-   An earlier step's output is untrusted text. Put an approval step before a
+    step that writes.
+-   No branching, loops, parallel steps, or schedules.
+
 ## Skills
 
 Give an agent skills with `-tools`, plus the setting each one needs. Python:

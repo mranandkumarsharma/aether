@@ -42,7 +42,7 @@ func newHandler(t *testing.T) http.Handler {
 	engine := execution.NewEngine(store, providers, runtime, execution.DefaultLimits())
 	return (&Server{
 		Store: store, Engine: engine, Scheduler: noopScheduler{engine},
-		Providers: providers, Tools: runtime, Token: "secret", Sessions: ui.NewSessions(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Providers: providers, Tools: runtime, Token: "secret", Sessions: ui.NewSessions(), Workflows: noopScheduler{engine}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}).Handler()
 }
 

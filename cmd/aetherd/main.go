@@ -26,6 +26,7 @@ import (
 	"aether/internal/storage/sqlite"
 	"aether/internal/tools"
 	"aether/internal/ui"
+	"aether/internal/workflow"
 )
 
 const shutdownTimeout = 5 * time.Second
@@ -96,6 +97,8 @@ func run(log *slog.Logger) error {
 	}
 	sched := scheduler.New(engine, store, *maxConcurrent, log)
 
+	flows := workflow.NewRunner(store, engine, sched.Wake, log)
+
 	listener, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -105,7 +108,7 @@ func run(log *slog.Logger) error {
 			Store: store, Engine: engine, Scheduler: sched,
 			Providers: providers, Tools: toolRuntime, Token: token, Log: log,
 			// Event streams end when shutdown begins.
-			Stop: ctx.Done(), Sessions: ui.NewSessions(),
+			Stop: ctx.Done(), Sessions: ui.NewSessions(), Workflows: flows,
 		}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -117,6 +120,11 @@ func run(log *slog.Logger) error {
 	go func() {
 		defer close(schedulerDone)
 		sched.Run(ctx)
+	}()
+	flowsDone := make(chan struct{})
+	go func() {
+		defer close(flowsDone)
+		flows.Run(ctx)
 	}()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
@@ -134,6 +142,7 @@ func run(log *slog.Logger) error {
 	}
 	stop()
 	<-schedulerDone
+	<-flowsDone
 	return err
 }
 

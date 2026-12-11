@@ -298,27 +298,29 @@ func scanExecution(r row) (execution.Execution, error) {
 }
 
 func (s *Store) CreateExecution(ctx context.Context, sess execution.Session, x execution.Execution) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, agent_id, created_at) VALUES (?, ?, ?)`,
-			sess.ID, sess.AgentID, sess.CreatedAt.UnixNano())
-		if err != nil {
-			return fmt.Errorf("insert session: %w", err)
-		}
-		_, err = tx.ExecContext(ctx,
-			`INSERT INTO executions (id, agent_id, agent_version, session_id, state, input, created_at, updated_at)
+	return s.tx(ctx, func(tx *sql.Tx) error { return createExecution(ctx, tx, sess, x) })
+}
+
+func createExecution(ctx context.Context, tx *sql.Tx, sess execution.Session, x execution.Execution) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, agent_id, created_at) VALUES (?, ?, ?)`,
+		sess.ID, sess.AgentID, sess.CreatedAt.UnixNano())
+	if err != nil {
+		return fmt.Errorf("insert session: %w", err)
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO executions (id, agent_id, agent_version, session_id, state, input, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			x.ID, x.AgentID, x.AgentVersion, x.SessionID, x.State, x.Input,
-			x.CreatedAt.UnixNano(), x.UpdatedAt.UnixNano())
-		if err != nil {
-			return fmt.Errorf("insert execution: %w", err)
+		x.ID, x.AgentID, x.AgentVersion, x.SessionID, x.State, x.Input,
+		x.CreatedAt.UnixNano(), x.UpdatedAt.UnixNano())
+	if err != nil {
+		return fmt.Errorf("insert execution: %w", err)
+	}
+	for _, t := range []execution.EventType{execution.EventCreated, execution.EventQueued} {
+		if err := appendEvent(ctx, tx, x.ID, t, nil, x.CreatedAt); err != nil {
+			return err
 		}
-		for _, t := range []execution.EventType{execution.EventCreated, execution.EventQueued} {
-			if err := appendEvent(ctx, tx, x.ID, t, nil, x.CreatedAt); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (s *Store) GetExecution(ctx context.Context, id string) (execution.Execution, error) {

@@ -67,6 +67,8 @@ unfinished.
 | `GET /v1/health`                     |                                   | `200` `{"status"}`  |
 | `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?, python_tools?}` | `201` Agent |
 | `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
+| `POST /v1/backups`                   | `{path}`, absolute and not yet a file | `201` `{path}` |
+| `POST /v1/history/delete`            | `{older_than_days, dry_run?}`     | `200` `{executions, workflow_runs}` |
 | `GET /v1/executions`                 | query `summary=true` (optional)   | `200` `{executions}`, newest 50 |
 | `GET /v1/agents/{id}/memories`       |                                   | `200` `{memories}`  |
 | `DELETE /v1/memories/{id}`           |                                   | `200`               |

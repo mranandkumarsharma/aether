@@ -27,6 +27,7 @@ type Store interface {
 	runStore
 	workflowStore
 	connectionStore
+	maintenanceStore
 }
 
 // ToolRuntime is likewise the sum of what the features ask of tools.

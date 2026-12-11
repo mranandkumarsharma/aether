@@ -297,6 +297,21 @@ with Gemini. `-max-tool-context` sets one size for both. Searching
 works well on large files; questions that need a whole large file at once,
 such as summarising it, do not.
 
+## Backup and old runs
+
+```bash
+./bin/aether backup ~/Desktop/aether-backup.db
+./bin/aether history delete -older-than 30     # shows the count, then asks
+```
+
+A backup is a complete copy of the database, readable only by you; it holds your
+runs and memories, but no API keys or token. To restore one, stop Aether, delete
+`~/.aether/aether.db-wal` and `aether.db-shm` if present, and copy the backup to
+`~/.aether/aether.db`.
+
+Deleting removes finished runs and finished workflow runs, with their history,
+for good. Unfinished runs, agents, workflows, and memories stay.
+
 ## Configuration
 
 | Setting           | Default           |

@@ -34,6 +34,8 @@ const usage = `usage:
   aether execution inspect EXECUTION_ID
   aether execution watch EXECUTION_ID
   aether execution cancel EXECUTION_ID
+  aether backup FILE
+  aether history delete -older-than DAYS [-yes]
   aether approval list EXECUTION_ID
   aether approval approve APPROVAL_ID
   aether approval deny APPROVAL_ID
@@ -97,6 +99,10 @@ func run(ctx context.Context, args []string) error {
 		return decide(ctx, args[2], args[1])
 	case command == "tool resolve" && len(args) == 4:
 		return resolve(ctx, args[2], args[3])
+	case len(args) == 2 && args[0] == "backup":
+		return backup(ctx, args[1])
+	case command == "history delete":
+		return deleteHistory(ctx, args[2:])
 	case command == "execution cancel" && len(args) == 3:
 		return cancelExecution(ctx, args[2])
 	}

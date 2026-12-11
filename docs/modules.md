@@ -63,14 +63,15 @@ one feature cannot reach another's data.
 | `executions.go`, `approvals.go`, `stream.go` | `runAPI` | Executions, the engine, the scheduler |
 | `workflows.go` | `workflowAPI` | Workflows and their runs |
 | `connections.go` | `connectionAPI` | MCP servers |
+| `maintenance.go` | `maintenanceAPI` | Backups and deleting old runs |
 
 A new endpoint goes in its feature's `routes()`. The `true` or `false` there
 says whether an ordinary dashboard session may call it.
 
 ## Inside storage
 
-`sqlite.Store` is `Agents`, `Executions`, `Workflows`, `Memory`, and `Servers`
-over one connection. A new query goes on the type for its area. Writes that
+`sqlite.Store` is `Agents`, `Executions`, `Workflows`, `Memory`, `Servers`, and
+`Maintenance` over one connection. A new query goes on the type for its area. Writes that
 must happen together use one transaction through the package's helpers, such
 as `createExecution` and `transition`.
 

@@ -37,6 +37,8 @@ type (
 	Memory struct{ database }
 	// Servers holds the MCP servers the user added.
 	Servers struct{ database }
+	// Maintenance looks after the database as a whole.
+	Maintenance struct{ database }
 )
 
 // Store is every area together. Consumers declare the part they need.
@@ -47,6 +49,7 @@ type Store struct {
 	Workflows
 	Memory
 	Servers
+	Maintenance
 }
 
 var (
@@ -86,6 +89,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{
 		database: shared, Agents: Agents{shared}, Executions: Executions{shared},
 		Workflows: Workflows{shared}, Memory: Memory{shared}, Servers: Servers{shared},
+		Maintenance: Maintenance{shared},
 	}, nil
 }
 

@@ -110,6 +110,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	defer toolRuntime.Close()
 	toolRuntime.Servers, toolRuntime.Secret = store, security.Keychain
 	engine := execution.NewEngine(store, providers, toolRuntime, limits)
 	if err := engine.Recover(ctx); err != nil {

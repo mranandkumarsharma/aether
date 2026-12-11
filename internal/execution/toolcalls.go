@@ -103,7 +103,7 @@ func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvo
 		}
 	}
 
-	call := Call{InvocationID: i.ID, Name: i.Name, Arguments: i.Arguments}
+	call := Call{InvocationID: i.ID, ExecutionID: i.ExecutionID, Name: i.Name, Arguments: i.Arguments}
 	if ask {
 		// Checked here as well as at decision time, so nothing else can
 		// authorize a change.

@@ -61,7 +61,7 @@ func (e env) agent(t *testing.T, a agent.Agent) agent.Agent {
 func (e env) call(t *testing.T, a agent.Agent, name, args string) (string, error) {
 	t.Helper()
 	ctx := context.Background()
-	c := execution.Call{InvocationID: "tool_" + name, Name: name, Arguments: args}
+	c := execution.Call{InvocationID: "tool_" + name, ExecutionID: "exec_test", Name: name, Arguments: args}
 	if _, _, ask, _ := e.r.Info(a, name); ask {
 		_, pre, err := e.r.Preview(ctx, a, name, args)
 		if err != nil {

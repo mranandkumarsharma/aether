@@ -96,6 +96,8 @@ type Client struct {
 	closed chan struct{}
 	next   int
 	modern bool
+	// stop makes Close safe to call more than once.
+	stop sync.Once
 }
 
 // Start runs the server and negotiates the protocol. secrets holds the values
@@ -151,12 +153,14 @@ func Start(ctx context.Context, s Server, secrets map[string]string, known *Dial
 	return c, nil
 }
 
-// Close kills the server and any processes it started.
+// Close kills the server and any processes it started. It may be called again.
 func (c *Client) Close() {
-	close(c.closed)
-	_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
-	c.stdin.Close()
-	_ = c.cmd.Wait()
+	c.stop.Do(func() {
+		close(c.closed)
+		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		c.stdin.Close()
+		_ = c.cmd.Wait()
+	})
 }
 
 var clientInfo = map[string]string{"name": "aether", "version": "0.3.0"}

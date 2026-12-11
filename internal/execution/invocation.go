@@ -72,6 +72,7 @@ type InvocationUpdate struct {
 // Call is one authorized request to run a tool.
 type Call struct {
 	InvocationID string
+	ExecutionID  string
 	Name         string
 	Arguments    string
 	// Precondition comes from the approval of a tool that changes things.

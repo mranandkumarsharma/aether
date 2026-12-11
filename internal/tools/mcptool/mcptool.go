@@ -44,6 +44,8 @@ type Client struct {
 	Slots   chan struct{}
 	// Dialects is shared, so that what was learnt about a server is kept.
 	Dialects *mcp.Dialects
+	// Sessions is shared, so that a run's servers are kept between its calls.
+	Sessions *Sessions
 }
 
 // Servers looks up the MCP servers the user has added.
@@ -272,15 +274,39 @@ func (c *Client) Tool(g agent.MCPTool) toolkit.Tool {
 		}
 		ctx, cancel := context.WithTimeout(ctx, mcpTimeout)
 		defer cancel()
-		client, err := c.startServer(ctx, server)
-		if err != nil {
-			return "", err
+		// Kept for this run only, and only while the program is unchanged.
+		key := ""
+		if call.ExecutionID != "" {
+			key = call.ExecutionID + "\x00" + g.Server + "\x00" + g.ServerHash
 		}
-		defer client.Close()
-		offered, err := client.Tools(ctx)
-		if err != nil {
-			return "", err
+		client := c.Sessions.take(key)
+		var offered []mcp.Tool
+		if client != nil {
+			// Nothing has been called yet, so a server that has since stopped
+			// can safely be replaced.
+			if offered, err = client.Tools(ctx); err != nil {
+				client.Close()
+				client = nil
+			}
 		}
+		if client == nil {
+			if client, err = c.startServer(ctx, server); err != nil {
+				return "", err
+			}
+			if offered, err = client.Tools(ctx); err != nil {
+				client.Close()
+				return "", err
+			}
+		}
+		healthy := false
+		// Stopped unless the call went well, so that nothing half finished is reused.
+		defer func() {
+			if healthy {
+				c.Sessions.give(key, client)
+			} else {
+				client.Close()
+			}
+		}()
 		n := slices.IndexFunc(offered, func(t mcp.Tool) bool { return t.Name == g.Tool })
 		if n >= 0 {
 			if current, err := definitionHash(offered[n]); err != nil || current != g.Hash {
@@ -300,6 +326,7 @@ func (c *Client) Tool(g agent.MCPTool) toolkit.Tool {
 			return v
 		}
 		output = redact(output)
+		healthy = err == nil
 		var failure *mcp.Error
 		if errors.As(err, &failure) && failure.MayHaveRun && !g.ReadOnly {
 			return "", fmt.Errorf("%w: %s", execution.ErrOutcomeUnknown, toolkit.Truncate(redact(failure.Message), 1000))

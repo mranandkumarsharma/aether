@@ -39,6 +39,8 @@ type Runtime struct {
 	pool  python.Pool
 	// dialects is what has been learnt about MCP servers.
 	dialects mcp.Dialects
+	// sessions keeps MCP servers between the calls of one run.
+	sessions mcptool.Sessions
 
 	// Servers and Secret enable MCP tools. They, Web.HTTP, and Trash.Dir may
 	// be changed only before use.
@@ -79,7 +81,7 @@ func (r *Runtime) builtin(name string) bool {
 
 // mcpClient reflects the current settings.
 func (r *Runtime) mcpClient() *mcptool.Client {
-	return &mcptool.Client{Servers: r.Servers, Secret: r.Secret, Slots: r.pool, Dialects: &r.dialects}
+	return &mcptool.Client{Servers: r.Servers, Secret: r.Secret, Slots: r.pool, Dialects: &r.dialects, Sessions: &r.sessions}
 }
 
 // lookup finds a tool among the built-ins and the agent's own.
@@ -333,6 +335,9 @@ func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
 	}
 	return edit.Observe(r.guard, a, name, args)
 }
+
+// Close stops the MCP servers being kept for runs.
+func (r *Runtime) Close() { r.sessions.Close() }
 
 // PrepareMCP turns "server/tool" references into pinned grants on the agent.
 func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string) error {

@@ -150,6 +150,12 @@ func TestEarlierServerIsProbedOnlyOnce(t *testing.T) {
 	}
 }
 
+func TestCloseTwice(t *testing.T) {
+	c := start(t, "modern")
+	c.Close()
+	c.Close() // Must not panic.
+}
+
 func TestOutcomes(t *testing.T) {
 	for name, mayHaveRun := range map[string]bool{"fail": true, "refuse": false, "die": true, "hang": true, "ask": true} {
 		t.Run(name, func(t *testing.T) {

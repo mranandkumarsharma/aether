@@ -5,24 +5,36 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"aether/internal/execution"
+	"aether/internal/id"
 	"aether/internal/text"
 )
 
-// Change moves a run, and optionally one of its steps, between states. It
-// applies only if both are still as expected.
-type Change struct {
-	RunID    string
-	RunFrom  RunState
-	RunTo    RunState
-	Error    string
-	Position int // -1 changes no step.
-	StepFrom StepState
-	StepTo   StepState
-	Prompt   string
-	Output   string
+// Advance is one atomic move of a run: its new state, the step records to
+// write, and an execution to start. It applies only if the run is still in the
+// state it was worked out from.
+type Advance struct {
+	RunID string
+	// Version and From are what the run must still be.
+	Version int
+	From    RunState
+	To      RunState
+	// Error is why the run failed.
+	Error  string
+	Engine State
+	// Write holds step records to insert, or to update if they exist.
+	Write []RunStep
+	// Start, if set, is an execution to create with the records.
+	Start *Start
+}
+
+// Start is an execution to create.
+type Start struct {
+	Session   execution.Session
+	Execution execution.Execution
 }
 
 // Store persists definitions and runs.
@@ -31,10 +43,9 @@ type Store interface {
 	GetRun(ctx context.Context, id string) (Run, []RunStep, error)
 	// ActiveRuns returns runs that the runner can advance.
 	ActiveRuns(ctx context.Context) ([]Run, error)
-	// StartStep atomically creates the step's execution and marks the step
-	// running, so that a step can never be started twice.
-	StartStep(ctx context.Context, runID string, position int, prompt string, s execution.Session, x execution.Execution) error
-	Apply(ctx context.Context, c Change) error
+	// Advance applies a move. It returns ErrConflict if the run has changed
+	// since the move was worked out, and then nothing was written.
+	Advance(ctx context.Context, a Advance) error
 	// CancelRun atomically cancels a run and its running step's execution,
 	// whose ID it returns.
 	CancelRun(ctx context.Context, runID string) (string, error)
@@ -52,11 +63,16 @@ type Runner struct {
 	wakeWork func() // Tells the scheduler there is a queued execution.
 	log      *slog.Logger
 	wake     chan struct{}
+	// now is the time; tests replace it.
+	now func() time.Time
 }
 
 func NewRunner(store Store, starter Starter, wakeWork func(), log *slog.Logger) *Runner {
-	return &Runner{store: store, starter: starter, wakeWork: wakeWork, log: log, wake: make(chan struct{}, 1)}
+	return &Runner{store: store, starter: starter, wakeWork: wakeWork, log: log, wake: make(chan struct{}, 1), now: time.Now}
 }
+
+// UseClock sets where the runner gets the time, which sleeping steps wait on.
+func (r *Runner) UseClock(now func() time.Time) { r.now = now }
 
 // Wake asks the runner to look at runs now.
 func (r *Runner) Wake() {
@@ -99,101 +115,194 @@ func (r *Runner) Tick(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-func (r *Runner) advance(ctx context.Context, runID string) error {
-	for {
-		run, steps, err := r.store.GetRun(ctx, runID)
-		if err != nil || run.State != RunRunning {
-			return err
+// outputs reads the answers recorded in step records.
+func outputs(rows []RunStep) func(int) (string, bool) {
+	return func(position int) (string, bool) {
+		for _, row := range rows {
+			if row.Position == position && row.State == StepDone {
+				return row.Output, true
+			}
 		}
-		d, err := r.store.GetWorkflow(ctx, run.WorkflowID)
-		if err != nil {
-			return err
-		}
-		outputs := make(map[string]string)
-		next := -1
-		for i, s := range steps {
-			if s.State != StepDone {
-				next = i
-				break
-			}
-			outputs[s.ID] = s.Output
-		}
-		if next < 0 {
-			return r.store.Apply(ctx, Change{RunID: run.ID, RunFrom: RunRunning, RunTo: RunCompleted, Position: -1})
-		}
-
-		step := steps[next]
-		change := Change{RunID: run.ID, RunFrom: RunRunning, RunTo: RunRunning, Position: next, StepFrom: step.State}
-		fail := func(message string) error {
-			change.RunTo, change.StepTo, change.Error = RunFailed, StepFailed, message
-			return r.store.Apply(ctx, change)
-		}
-		switch {
-		case step.State == StepPending && step.Type == StepApproval:
-			// A person decides on this text, so nothing in it may be hidden.
-			prompt := text.Reveal(render(d.Steps[next].Message, run.Input, outputs))
-			if len(prompt) > maxPrompt {
-				return fail("the question for step " + step.ID + " is too long")
-			}
-			change.RunTo, change.StepTo, change.Prompt = RunWaiting, StepWaiting, prompt
-			return r.store.Apply(ctx, change)
-
-		case step.State == StepPending:
-			prompt := render(d.Steps[next].Input, run.Input, outputs)
-			if len(prompt) > maxPrompt {
-				return fail("the input for step " + step.ID + " is too long")
-			}
-			session, x, err := r.starter.Prepare(ctx, step.AgentID, prompt)
-			if err != nil {
-				return err
-			}
-			if err := r.store.StartStep(ctx, run.ID, next, prompt, session, x); err != nil {
-				return err
-			}
-			r.wakeWork()
-			return nil
-
-		case step.State == StepRunning:
-			x, err := r.store.GetExecution(ctx, step.ExecutionID)
-			if err != nil {
-				return err
-			}
-			switch x.State {
-			case execution.StateCompleted:
-				change.StepTo, change.Output = StepDone, x.Output
-				if err := r.store.Apply(ctx, change); err != nil {
-					return err
-				}
-			case execution.StateFailed, execution.StateCancelled:
-				// Never retried: the step may already have changed something.
-				return fail(fmt.Sprintf("step %s ended %s: %s", step.ID, x.State, x.Error))
-			default:
-				return nil // Running, or waiting for a person.
-			}
-
-		default:
-			return fmt.Errorf("step %s is %s in a running workflow", step.ID, step.State)
-		}
+		return "", false
 	}
 }
 
-// Decide answers the approval step a run is waiting on. The step is named so
-// that an answer can never apply to a different question.
-func Decide(ctx context.Context, store Store, runID, stepID string, approve bool) error {
-	_, steps, err := store.GetRun(ctx, runID)
+func (r *Runner) advance(ctx context.Context, runID string) error {
+	run, rows, err := r.store.GetRun(ctx, runID)
+	if err != nil || run.State != RunRunning {
+		return err
+	}
+	d, err := r.store.GetWorkflow(ctx, run.WorkflowID)
 	if err != nil {
 		return err
 	}
-	for _, s := range steps {
-		if s.ID != stepID || s.State != StepWaiting {
+	p := Compile(d)
+	st := p.Resume(run, rows)
+	move := Advance{RunID: run.ID, Version: run.Version, From: RunRunning, To: RunRunning}
+	now := r.now().UTC()
+
+	// What the run was waiting for may have happened.
+	if st.Open != nil {
+		row, found := find(rows, *st.Open)
+		if !found {
+			return fmt.Errorf("the run's open step record %d is missing", *st.Open)
+		}
+		settled, failure, err := r.settle(ctx, &row, now)
+		if err != nil || (!settled && failure == "") {
+			return err
+		}
+		if failure != "" {
+			row.State, row.Error = StepFailed, failure
+			move.Write = append(move.Write, row)
+			if a, stop := p.Fail(&st, row.ID, failure); stop {
+				return r.finish(ctx, move, st, a)
+			}
+		} else {
+			row.State = StepDone
+			move.Write = append(move.Write, row)
+			p.Settle(&st, row.ID, row.Position)
+		}
+		rows = replace(rows, row)
+	}
+
+	action := p.Next(&st, Env{Input: run.Input, Now: now, Output: outputs(rows)})
+	switch action.Kind {
+	case ActionDone, ActionFail:
+		return r.finish(ctx, move, st, action)
+	}
+
+	row := RunStep{
+		Position: action.Position, ID: action.StepID, Type: action.Type, AgentID: action.AgentID,
+		Prompt: action.Text, Block: action.Label, State: StepRunning,
+	}
+	switch action.Kind {
+	case ActionAgent:
+		session, x, err := r.starter.Prepare(ctx, action.AgentID, action.Text)
+		if err != nil {
+			return err
+		}
+		row.ExecutionID = x.ID
+		move.Start = &Start{Session: session, Execution: x}
+	case ActionApproval:
+		// A person decides on this text, so nothing in it may be hidden.
+		row.State, row.Prompt = StepWaiting, text.Reveal(action.Text)
+		move.To = RunWaiting
+	case ActionSleep:
+		row.State, row.WakeAt, row.Prompt = StepSleeping, action.Until, ""
+	}
+	move.Write = append(move.Write, row)
+	move.Engine = st
+	if err := r.store.Advance(ctx, move); err != nil {
+		return err
+	}
+	if action.Kind == ActionAgent {
+		r.wakeWork()
+	}
+	return nil
+}
+
+// finish ends the run, well or badly.
+func (r *Runner) finish(ctx context.Context, move Advance, st State, a Action) error {
+	move.Engine, move.To = st, RunCompleted
+	if a.Kind == ActionFail {
+		move.To, move.Error = RunFailed, a.Text
+	}
+	return r.store.Advance(ctx, move)
+}
+
+// settle looks at the step record the run waits for. It says whether the step
+// has finished, and if it failed, why.
+func (r *Runner) settle(ctx context.Context, row *RunStep, now time.Time) (settled bool, failure string, err error) {
+	switch row.State {
+	case StepRunning:
+		x, err := r.store.GetExecution(ctx, row.ExecutionID)
+		if err != nil {
+			return false, "", err
+		}
+		switch x.State {
+		case execution.StateCompleted:
+			row.Output = x.Output
+			return true, "", nil
+		case execution.StateFailed, execution.StateCancelled:
+			// Never retried: the step may already have changed something.
+			return false, fmt.Sprintf("ended %s: %s", x.State, x.Error), nil
+		}
+	case StepSleeping:
+		return !now.Before(row.WakeAt), "", nil
+	}
+	return false, "", nil
+}
+
+func find(rows []RunStep, position int) (RunStep, bool) {
+	for _, row := range rows {
+		if row.Position == position {
+			return row, true
+		}
+	}
+	return RunStep{}, false
+}
+
+func replace(rows []RunStep, row RunStep) []RunStep {
+	out := append([]RunStep(nil), rows...)
+	for i := range out {
+		if out[i].Position == row.Position {
+			out[i] = row
+			return out
+		}
+	}
+	return append(out, row)
+}
+
+// Decide answers the approval step a run is waiting on. The step is named so
+// that an answer can never apply to a different question. A denial fails the
+// step, which a handler may catch; without one, it cancels the run.
+func Decide(ctx context.Context, store Store, runID, stepID string, approve bool) error {
+	run, rows, err := store.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.State != RunWaiting {
+		return fmt.Errorf("%w: run is %s", ErrConflict, run.State)
+	}
+	d, err := store.GetWorkflow(ctx, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	p := Compile(d)
+	st := p.Resume(run, rows)
+	for _, row := range rows {
+		if row.ID != stepID || row.State != StepWaiting {
 			continue
 		}
-		c := Change{RunID: runID, RunFrom: RunWaiting, RunTo: RunRunning, Position: s.Position,
-			StepFrom: StepWaiting, StepTo: StepDone, Output: "approved"}
-		if !approve {
-			c.RunTo, c.StepTo, c.Output, c.Error = RunCancelled, StepFailed, "", "step "+stepID+" was not approved"
+		move := Advance{RunID: runID, Version: run.Version, From: RunWaiting, To: RunRunning}
+		if approve {
+			row.State, row.Output = StepDone, "approved"
+			p.Settle(&st, stepID, row.Position)
+		} else {
+			row.State, row.Error = StepFailed, "not approved"
+			// A handler, if any, takes over. Without one, a person said no.
+			if _, unhandled := p.Fail(&st, stepID, "not approved"); unhandled {
+				move.To, move.Error = RunCancelled, "step "+stepID+" was not approved"
+			}
 		}
-		return store.Apply(ctx, c)
+		move.Write, move.Engine = []RunStep{row}, st
+		return store.Advance(ctx, move)
 	}
 	return fmt.Errorf("%w: step %q is not waiting for approval", ErrConflict, stepID)
+}
+
+// StartRun builds a run, fixing which agent version each step uses.
+func StartRun(ctx context.Context, agents Agents, d Definition, input string) (Run, error) {
+	if strings.TrimSpace(input) == "" || len(input) > maxRunsInput {
+		return Run{}, fmt.Errorf("%w: input is required", ErrInvalid)
+	}
+	pinned, err := resolveAgents(ctx, agents, d)
+	if err != nil {
+		return Run{}, err
+	}
+	now := time.Now().UTC()
+	return Run{
+		ID: id.New("run"), WorkflowID: d.ID, State: RunRunning, Input: input, CreatedAt: now, UpdatedAt: now,
+		Engine: Compile(d).Initial(pinned),
+	}, nil
 }

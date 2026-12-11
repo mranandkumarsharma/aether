@@ -25,11 +25,20 @@ type PutWorkflowRequest struct {
 	Steps []workflow.Step `json:"steps"`
 }
 
+// WorkflowStep is one pass of a step through a run. A step inside a loop has a
+// pass for each time round.
 type WorkflowStep struct {
+	// Position numbers the passes of a run in the order they began.
+	Position    int    `json:"position"`
 	ID          string `json:"id"`
 	Type        string `json:"type"`
 	State       string `json:"state"`
 	ExecutionID string `json:"execution_id,omitempty"`
+	// Block says where in the definition the pass was, such as "files[2] › then".
+	Block string `json:"block,omitempty"`
+	Error string `json:"error,omitempty"`
+	// WakeAt is when a sleeping step resumes.
+	WakeAt *time.Time `json:"wake_at,omitempty"`
 	// ExecutionState shows when an agent step is waiting for a person.
 	ExecutionState string `json:"execution_state,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
@@ -46,6 +55,20 @@ type WorkflowRun struct {
 	CreatedAt  time.Time      `json:"created_at"`
 	UpdatedAt  time.Time      `json:"updated_at"`
 	Steps      []WorkflowStep `json:"steps,omitempty"`
+	// Variables holds what the run has set, as JSON text, shortened.
+	Variables map[string]string `json:"variables,omitempty"`
+}
+
+// WorkflowNode describes a kind of step, for building workflows.
+type WorkflowNode struct {
+	Type        string `json:"type"`
+	Category    string `json:"category"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type WorkflowNodeList struct {
+	Nodes []WorkflowNode `json:"nodes"`
 }
 
 type WorkflowRunList struct {
@@ -68,7 +91,7 @@ type workflowStore interface {
 	ListWorkflows(ctx context.Context) ([]workflow.Definition, error)
 	IsCurrentWorkflow(ctx context.Context, id string) (bool, error)
 	RemoveWorkflow(ctx context.Context, id string) error
-	CreateRun(ctx context.Context, run workflow.Run, steps []workflow.RunStep) error
+	CreateRun(ctx context.Context, run workflow.Run) error
 	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
 }
 
@@ -83,6 +106,7 @@ type workflowAPI struct {
 
 func (h *workflowAPI) routes() []route {
 	return []route{
+		{"GET /v1/workflow-nodes", h.nodes, true},
 		{"PUT /v1/workflows", h.put, false},
 		{"GET /v1/workflows", h.list, true},
 		{"DELETE /v1/workflows/{id}", h.remove, false},
@@ -103,6 +127,16 @@ func toRun(r workflow.Run, name string) WorkflowRun {
 		ID: r.ID, WorkflowID: r.WorkflowID, Name: name, State: string(r.State), Input: r.Input,
 		Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
+}
+
+func (h *workflowAPI) nodes(w http.ResponseWriter, _ *http.Request) {
+	out := WorkflowNodeList{Nodes: []WorkflowNode{}}
+	for _, k := range workflow.Kinds() {
+		out.Nodes = append(out.Nodes, WorkflowNode{
+			Type: string(k.Type), Category: string(k.Category), Name: k.Name, Description: k.Description,
+		})
+	}
+	h.respond(w, http.StatusOK, out)
 }
 
 func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
@@ -163,9 +197,9 @@ func (h *workflowAPI) startRun(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusTooManyRequests, "queue_full", "too many workflows are running")
 		return
 	}
-	run, steps, err := workflow.Start(r.Context(), h.store, d, req.Input)
+	run, err := workflow.StartRun(r.Context(), h.store, d, req.Input)
 	if err == nil {
-		err = h.store.CreateRun(r.Context(), run, steps)
+		err = h.store.CreateRun(r.Context(), run)
 	}
 	if err != nil {
 		h.error(w, err)
@@ -215,10 +249,14 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 	out := toRun(run, d.Name)
 	for _, st := range steps {
 		step := WorkflowStep{
-			ID: st.ID, Type: string(st.Type), State: string(st.State),
-			ExecutionID: st.ExecutionID, Prompt: st.Prompt, Output: st.Output,
+			Position: st.Position, ID: st.ID, Type: string(st.Type), State: string(st.State),
+			ExecutionID: st.ExecutionID, Prompt: st.Prompt, Output: st.Output, Block: st.Block, Error: st.Error,
 		}
-		if st.State == workflow.StepRunning {
+		if !st.WakeAt.IsZero() {
+			wake := st.WakeAt
+			step.WakeAt = &wake
+		}
+		if st.State == workflow.StepRunning && st.ExecutionID != "" {
 			x, err := h.store.GetExecution(r.Context(), st.ExecutionID)
 			if err != nil {
 				h.error(w, err)
@@ -227,6 +265,12 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 			step.ExecutionState = string(x.State)
 		}
 		out.Steps = append(out.Steps, step)
+	}
+	for name, value := range run.Engine.Vars {
+		if out.Variables == nil {
+			out.Variables = map[string]string{}
+		}
+		out.Variables[name] = clip(string(value), variableDisplay)
 	}
 	h.respond(w, http.StatusOK, out)
 }
@@ -276,4 +320,15 @@ func (h *workflowAPI) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.respond(w, http.StatusOK, map[string]string{"status": "removed"})
+}
+
+// variableDisplay is how much of a variable a run shows.
+const variableDisplay = 2000
+
+// clip is the start of s, cut between characters.
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }

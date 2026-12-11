@@ -1,0 +1,429 @@
+package workflow_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"aether/internal/agent"
+	"aether/internal/execution"
+	"aether/internal/inference"
+	"aether/internal/inference/fake"
+	"aether/internal/storage/sqlite"
+	"aether/internal/tools"
+	"aether/internal/workflow"
+)
+
+type env struct {
+	store  *sqlite.Store
+	engine *execution.Engine
+	runner *workflow.Runner
+	now    time.Time
+	mu     sync.Mutex
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	ctx := context.Background()
+	data := t.TempDir()
+	store, err := sqlite.Open(ctx, filepath.Join(data, "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	runtime, err := tools.New(data, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, model := range map[string]string{"echo": "fake:echo", "broken": "fake:fail"} {
+		a, err := agent.New(name, "", model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &env{store: store, now: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	e.engine = execution.NewEngine(store, inference.Registry{"fake": fake.Provider{}}, runtime, execution.DefaultLimits())
+	e.runner = e.newRunner()
+	return e
+}
+
+// newRunner returns a runner as a restarted daemon would, with no memory.
+func (e *env) newRunner() *workflow.Runner {
+	r := workflow.NewRunner(e.store, e.engine, func() {}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r.UseClock(func() time.Time {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.now
+	})
+	return r
+}
+
+func (e *env) pass(d time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.now = e.now.Add(d)
+}
+
+func (e *env) start(t *testing.T, input string, steps ...workflow.Step) string {
+	t.Helper()
+	ctx := context.Background()
+	d, err := workflow.New("flow", steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err = e.store.PutWorkflow(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	run, err := workflow.StartRun(ctx, e.store, d, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	return run.ID
+}
+
+// drive plays the runner and scheduler until the run stops moving.
+func (e *env) drive(t *testing.T, runID string) (workflow.Run, []workflow.RunStep) {
+	t.Helper()
+	ctx := context.Background()
+	for range 40 {
+		if err := e.runner.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		queued, err := e.store.ListExecutions(ctx, execution.StateQueued)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range queued {
+			if err := e.engine.Run(ctx, x.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	run, steps, err := e.store.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run, steps
+}
+
+func agentStep(id, name, input string) workflow.Step {
+	return workflow.Step{ID: id, Type: workflow.StepAgent, Agent: name, Input: input}
+}
+
+var approvalStep = workflow.Step{ID: "check", Type: workflow.StepApproval, Message: "ok? {{steps.first.output}}"}
+
+func ids(steps []workflow.RunStep) string {
+	var out []string
+	for _, s := range steps {
+		out = append(out, s.ID+":"+string(s.State))
+	}
+	return strings.Join(out, " ")
+}
+
+func TestStepsPassOutputsAndWaitForApproval(t *testing.T) {
+	e := newEnv(t)
+	// Input that looks like a placeholder must not be expanded.
+	id := e.start(t, "{{steps.first.output}} apples",
+		agentStep("first", "echo", "one {{input}}"), approvalStep,
+		agentStep("last", "echo", "two {{steps.first.output}}"))
+
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunWaiting || len(steps) != 2 || steps[1].Prompt != "ok? echo: one {{steps.first.output}} apples" {
+		t.Fatalf("run = %s, steps = %+v", run.State, steps)
+	}
+	ctx := context.Background()
+	if err := workflow.Decide(ctx, e.store, id, "last", true); !errors.Is(err, workflow.ErrConflict) {
+		t.Fatalf("decided a step that was not waiting: %v", err)
+	}
+	if err := workflow.Decide(ctx, e.store, id, "check", true); err != nil {
+		t.Fatal(err)
+	}
+	run, steps = e.drive(t, id)
+	if run.State != workflow.RunCompleted || steps[2].Output != "echo: two echo: one {{steps.first.output}} apples" {
+		t.Fatalf("run = %s, steps = %+v", run.State, steps)
+	}
+	// Deciding twice is refused.
+	if err := workflow.Decide(ctx, e.store, id, "check", true); !errors.Is(err, workflow.ErrConflict) {
+		t.Fatalf("decided twice: %v", err)
+	}
+}
+
+func TestDeniedFailedAndCancelled(t *testing.T) {
+	ctx := context.Background()
+	t.Run("denied", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.start(t, "x", agentStep("first", "echo", "a"), approvalStep, agentStep("last", "echo", "b"))
+		e.drive(t, id)
+		if err := workflow.Decide(ctx, e.store, id, "check", false); err != nil {
+			t.Fatal(err)
+		}
+		run, steps := e.drive(t, id)
+		if run.State != workflow.RunCancelled || len(steps) != 2 || steps[1].State != workflow.StepFailed {
+			t.Fatalf("run = %s, steps = %s", run.State, ids(steps))
+		}
+	})
+	t.Run("denied, with a handler", func(t *testing.T) {
+		e := newEnv(t)
+		ask := workflow.Step{ID: "check", Type: workflow.StepApproval, Message: "ok?",
+			OnError: []workflow.Step{agentStep("plan-b", "echo", "{{vars.error}}")}}
+		id := e.start(t, "x", ask, agentStep("last", "echo", "carry on"))
+		e.drive(t, id)
+		if err := workflow.Decide(ctx, e.store, id, "check", false); err != nil {
+			t.Fatal(err)
+		}
+		run, steps := e.drive(t, id)
+		if run.State != workflow.RunCompleted || ids(steps) != "check:FAILED plan-b:DONE last:DONE" || steps[1].Output != "echo: not approved" {
+			t.Fatalf("run = %s, steps = %s", run.State, ids(steps))
+		}
+	})
+	t.Run("failed step is not retried", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.start(t, "x", agentStep("first", "broken", "a"), agentStep("last", "echo", "b"))
+		run, steps := e.drive(t, id)
+		if run.State != workflow.RunFailed || !strings.Contains(run.Error, "first") || ids(steps) != "first:FAILED" {
+			t.Fatalf("run = %+v, steps = %s", run, ids(steps))
+		}
+		all, err := e.store.ListRecentExecutions(ctx, 10)
+		if err != nil || len(all) != 1 {
+			t.Fatalf("executions = %d, %v", len(all), err)
+		}
+	})
+	t.Run("failed step, with a handler", func(t *testing.T) {
+		e := newEnv(t)
+		first := agentStep("first", "broken", "a")
+		first.OnError = []workflow.Step{agentStep("sorry", "echo", "{{vars.error_step}} failed: {{vars.error}}")}
+		id := e.start(t, "x", first, agentStep("last", "echo", "b"))
+		run, steps := e.drive(t, id)
+		if run.State != workflow.RunCompleted || ids(steps) != "first:FAILED sorry:DONE last:DONE" ||
+			!strings.HasPrefix(steps[1].Output, "echo: first failed: ended FAILED") {
+			t.Fatalf("run = %+v, steps = %s %q", run, ids(steps), steps[1].Output)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.start(t, "x", agentStep("first", "echo", "a"))
+		if err := e.runner.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		executionID, err := e.store.CancelRun(ctx, id)
+		if err != nil || executionID == "" {
+			t.Fatalf("cancel = %q, %v", executionID, err)
+		}
+		// The step's execution is cancelled in the same step, not left queued.
+		if x, err := e.store.GetExecution(ctx, executionID); err != nil || x.State != execution.StateCancelled {
+			t.Fatalf("step execution = %s, %v", x.State, err)
+		}
+		if _, err := e.store.CancelRun(ctx, id); !errors.Is(err, workflow.ErrConflict) {
+			t.Fatalf("cancelled twice: %v", err)
+		}
+		// A runner that was about to move the run no longer can.
+		if run, _ := e.drive(t, id); run.State != workflow.RunCancelled {
+			t.Fatalf("run = %s", run.State)
+		}
+	})
+}
+
+// Two runners, as after an overlapping tick, must not start a step twice.
+func TestStepCannotStartTwice(t *testing.T) {
+	e := newEnv(t)
+	id := e.start(t, "x", agentStep("first", "echo", "a"))
+	ctx := context.Background()
+	stale, _, err := e.store.GetRun(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.runner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Another move, worked out from the run as it was before the first.
+	run, rows, err := e.store.GetRun(ctx, id)
+	if err != nil || len(rows) != 1 || run.Version != stale.Version+1 {
+		t.Fatalf("version %d after %d, rows %d, %v", run.Version, stale.Version, len(rows), err)
+	}
+	s, x, err := e.engine.Prepare(ctx, rows[0].AgentID, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = e.store.Advance(ctx, workflow.Advance{
+		RunID: id, Version: stale.Version, From: workflow.RunRunning, To: workflow.RunRunning, Engine: stale.Engine,
+		Write: []workflow.RunStep{{Position: 0, ID: "first", Type: workflow.StepAgent, State: workflow.StepRunning, ExecutionID: x.ID}},
+		Start: &workflow.Start{Session: s, Execution: x},
+	})
+	if !errors.Is(err, workflow.ErrConflict) {
+		t.Fatalf("second start: %v", err)
+	}
+	if all, err := e.store.ListRecentExecutions(ctx, 10); err != nil || len(all) != 1 {
+		t.Fatalf("executions = %d, %v", len(all), err)
+	}
+}
+
+func TestLoopsStartAnExecutionForEachPass(t *testing.T) {
+	e := newEnv(t)
+	flow := []workflow.Step{
+		{ID: "set", Type: workflow.StepSetVariable, Name: "who", Value: "{{input}}"},
+		{ID: "each", Type: workflow.StepForEach, Items: "red\ngreen\nblue", Format: "lines", Body: []workflow.Step{
+			agentStep("paint", "echo", "{{vars.item_index}} {{vars.item}} for {{vars.who}}")}},
+		agentStep("end", "echo", "last was {{steps.paint.output}}"),
+	}
+	id := e.start(t, "Ann", flow...)
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunCompleted || ids(steps) != "paint:DONE paint:DONE paint:DONE end:DONE" {
+		t.Fatalf("run = %s %s, steps = %s", run.State, run.Error, ids(steps))
+	}
+	if steps[2].Output != "echo: 2 blue for Ann" || steps[3].Output != "echo: last was echo: 2 blue for Ann" {
+		t.Fatalf("outputs = %q, %q", steps[2].Output, steps[3].Output)
+	}
+	if steps[0].Block != "each[1]" || steps[2].Block != "each[3]" || steps[3].Block != "" {
+		t.Fatalf("places = %q, %q, %q", steps[0].Block, steps[2].Block, steps[3].Block)
+	}
+	if all, err := e.store.ListRecentExecutions(context.Background(), 10); err != nil || len(all) != 4 {
+		t.Fatalf("executions = %d, %v", len(all), err)
+	}
+	if string(run.Engine.Vars["who"]) != `"Ann"` || string(run.Engine.Vars["item"]) != `"blue"` {
+		t.Fatalf("variables = %v", run.Engine.Vars)
+	}
+}
+
+// A runner that starts afresh, as after a restart, carries on from the middle
+// of a loop without repeating a pass.
+func TestRestartInTheMiddleOfALoop(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id := e.start(t, "x", workflow.Step{ID: "each", Type: workflow.StepForEach, Items: "a\nb\nc", Format: "lines",
+		Body: []workflow.Step{agentStep("pass", "echo", "{{vars.item}}")}})
+	for range 3 {
+		if err := e.runner.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		queued, _ := e.store.ListExecutions(ctx, execution.StateQueued)
+		for _, x := range queued {
+			if err := e.engine.Run(ctx, x.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.runner = e.newRunner()
+	}
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunCompleted || ids(steps) != "pass:DONE pass:DONE pass:DONE" {
+		t.Fatalf("run = %s, steps = %s", run.State, ids(steps))
+	}
+	if all, err := e.store.ListRecentExecutions(ctx, 10); err != nil || len(all) != 3 {
+		t.Fatalf("executions = %d, %v", len(all), err)
+	}
+}
+
+func TestSleepingResumesWhenTheTimeComes(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id := e.start(t, "x", workflow.Step{ID: "nap", Type: workflow.StepSleepFor, Duration: "2h"}, agentStep("after", "echo", "up"))
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunRunning || ids(steps) != "nap:SLEEPING" || !steps[0].WakeAt.Equal(e.now.Add(2*time.Hour)) {
+		t.Fatalf("run = %s, steps = %s %v", run.State, ids(steps), steps[0].WakeAt)
+	}
+	e.pass(119 * time.Minute)
+	if _, steps = e.drive(t, id); ids(steps) != "nap:SLEEPING" {
+		t.Fatalf("woke early: %s", ids(steps))
+	}
+	// A restart in between changes nothing.
+	e.runner = e.newRunner()
+	e.pass(2 * time.Minute)
+	run, steps = e.drive(t, id)
+	if run.State != workflow.RunCompleted || ids(steps) != "nap:DONE after:DONE" {
+		t.Fatalf("run = %s, steps = %s", run.State, ids(steps))
+	}
+
+	// A sleeping run can be cancelled.
+	id = e.start(t, "x", workflow.Step{ID: "nap", Type: workflow.StepSleepFor, Duration: "2h"})
+	e.drive(t, id)
+	if _, err := e.store.CancelRun(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	e.pass(3 * time.Hour)
+	if run, _ = e.drive(t, id); run.State != workflow.RunCancelled {
+		t.Fatalf("run = %s", run.State)
+	}
+}
+
+func TestChoicesFollowAnswers(t *testing.T) {
+	e := newEnv(t)
+	flow := []workflow.Step{
+		agentStep("ask", "echo", "{{input}}"),
+		{ID: "pick", Type: workflow.StepIfElse,
+			Condition: &workflow.Condition{All: []workflow.Comparison{{Left: "{{steps.ask.output}}", Op: "contains", Right: "urgent"}}},
+			Then:      []workflow.Step{{ID: "sure", Type: workflow.StepApproval, Message: "escalate {{steps.ask.output}}?"}},
+			Else:      []workflow.Step{agentStep("file", "echo", "filed")}},
+	}
+	id := e.start(t, "urgent: fire", flow...)
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunWaiting || ids(steps) != "ask:DONE sure:WAITING_FOR_APPROVAL" || steps[1].Block != "pick then" {
+		t.Fatalf("run = %s, steps = %s", run.State, ids(steps))
+	}
+	id = e.start(t, "routine", flow...)
+	if run, steps = e.drive(t, id); run.State != workflow.RunCompleted || ids(steps) != "ask:DONE file:DONE" {
+		t.Fatalf("run = %s, steps = %s", run.State, ids(steps))
+	}
+}
+
+// A run made before runs kept their place continues where it was.
+func TestRunFromBeforeRunsKeptAState(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id := e.start(t, "x", agentStep("a", "echo", "1"), workflow.Step{ID: "ask", Type: workflow.StepApproval, Message: "ok?"},
+		agentStep("c", "echo", "3 {{steps.a.output}}"))
+	// Make it look as it did then: no state, and a record for every step.
+	run, _, err := e.store.GetRun(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := run.Engine.Agents
+	err = e.store.Advance(ctx, workflow.Advance{
+		RunID: id, Version: run.Version, From: workflow.RunRunning, To: workflow.RunWaiting, Engine: workflow.State{},
+		Write: []workflow.RunStep{
+			{Position: 0, ID: "a", Type: workflow.StepAgent, AgentID: agents["a"], State: workflow.StepDone, Output: "one"},
+			{Position: 1, ID: "ask", Type: workflow.StepApproval, State: workflow.StepWaiting, Prompt: "ok?"},
+			{Position: 2, ID: "c", Type: workflow.StepAgent, AgentID: agents["c"], State: workflow.StepPending},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.Decide(ctx, e.store, id, "ask", true); err != nil {
+		t.Fatal(err)
+	}
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunCompleted || ids(steps) != "a:DONE ask:DONE c:DONE" || steps[2].Output != "echo: 3 one" {
+		t.Fatalf("run = %s %s, steps = %s %q", run.State, run.Error, ids(steps), steps[2].Output)
+	}
+}
+
+func TestAgentsMustExist(t *testing.T) {
+	e := newEnv(t)
+	d, err := workflow.New("flow", []workflow.Step{
+		{ID: "if", Type: workflow.StepIfElse, Condition: &workflow.Condition{All: []workflow.Comparison{{Left: "a", Op: "equals", Right: "a"}}},
+			Then: []workflow.Step{agentStep("x", "nobody", "hi")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := workflow.CheckAgents(ctx, e.store, d); !errors.Is(err, workflow.ErrInvalid) {
+		t.Fatalf("an agent inside a branch was not checked: %v", err)
+	}
+	if _, err := workflow.StartRun(ctx, e.store, d, "x"); !errors.Is(err, workflow.ErrInvalid) {
+		t.Fatalf("started with a missing agent: %v", err)
+	}
+	if _, err := workflow.StartRun(ctx, e.store, d, "  "); !errors.Is(err, workflow.ErrInvalid) {
+		t.Fatalf("started without input: %v", err)
+	}
+}

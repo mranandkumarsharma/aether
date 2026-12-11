@@ -1,18 +1,13 @@
-// Package workflow runs fixed sequences of steps above executions. Each agent
-// step is an ordinary execution. All progress is read from the store, so a
-// restarted daemon carries on without repeating a step.
+// Package workflow is the workflow engine: definitions made of steps, which may
+// hold other steps, and the runner that carries a run through them. Each agent
+// step is an ordinary execution. A run's position, variables, and history are
+// read from the store, so a restarted daemon carries on without repeating a
+// step. See docs/design-workflows.md.
 package workflow
 
 import (
-	"context"
 	"errors"
-	"fmt"
-	"regexp"
-	"strings"
 	"time"
-
-	"aether/internal/agent"
-	"aether/internal/id"
 )
 
 var (
@@ -21,22 +16,67 @@ var (
 	ErrConflict = errors.New("workflow state conflict")
 )
 
+// StepType says what a step does.
 type StepType string
 
 const (
 	StepAgent    StepType = "agent"
 	StepApproval StepType = "approval"
+	// Control steps run inside the engine and touch nothing outside it.
+	StepSetVariable StepType = "set_variable"
+	StepIfElse      StepType = "if_else"
+	StepForEach     StepType = "for_each"
+	StepWhile       StepType = "while"
+	StepFail        StepType = "fail"
+	StepStop        StepType = "stop"
+	// Waiting steps keep a run asleep until a time.
+	StepSleepFor   StepType = "sleep_for"
+	StepSleepUntil StepType = "sleep_until"
 )
 
-// Step is one part of a definition.
+// Step is one node of a definition. Which fields it uses depends on its type;
+// the others must be empty.
 type Step struct {
 	ID   string   `json:"id"`
 	Type StepType `json:"type"`
-	// Agent and Input are for agent steps.
+
+	// Agent is the name of the agent to run, and Input what to ask it.
 	Agent string `json:"agent,omitempty"`
 	Input string `json:"input,omitempty"`
-	// Message is what an approval step asks.
+	// Message is what an approval step asks, or why a fail step stops the run.
 	Message string `json:"message,omitempty"`
+
+	// Name, Value, and ValueType (text, number, boolean, or json) set a variable.
+	Name      string `json:"name,omitempty"`
+	Value     string `json:"value,omitempty"`
+	ValueType string `json:"value_type,omitempty"`
+
+	// Condition picks the branch of if_else and keeps while going.
+	Condition *Condition `json:"condition,omitempty"`
+	Then      []Step     `json:"then,omitempty"`
+	Else      []Step     `json:"else,omitempty"`
+
+	// Items is the list for_each goes through, written as json or lines. Each
+	// item is a variable named As, with its position in As_index.
+	Items    string `json:"items,omitempty"`
+	Format   string `json:"format,omitempty"`
+	As       string `json:"as,omitempty"`
+	MaxItems int    `json:"max_items,omitempty"`
+
+	// Body repeats in for_each and while. A while never runs more than
+	// MaxIterations times.
+	Body          []Step `json:"body,omitempty"`
+	MaxIterations int    `json:"max_iterations,omitempty"`
+
+	// Duration (such as 30m) or Until (a time in RFC 3339) sets how long a
+	// waiting step sleeps.
+	Duration string `json:"duration,omitempty"`
+	Until    string `json:"until,omitempty"`
+
+	// OnError runs if this step, or anything inside it that has no handler of
+	// its own, fails. The variables error and error_step describe the failure,
+	// and the run carries on after this step.
+	OnError []Step `json:"on_error,omitempty"`
 }
 
 // Definition is an immutable version of a workflow.
@@ -62,14 +102,16 @@ func (s RunState) Terminal() bool {
 	return s == RunCompleted || s == RunFailed || s == RunCancelled
 }
 
+// StepState is the state of one step record: one pass of a step through a run.
 type StepState string
 
 const (
-	StepPending StepState = "PENDING"
-	StepRunning StepState = "RUNNING"
-	StepWaiting StepState = "WAITING_FOR_APPROVAL"
-	StepDone    StepState = "DONE"
-	StepFailed  StepState = "FAILED"
+	StepPending  StepState = "PENDING"
+	StepRunning  StepState = "RUNNING"
+	StepWaiting  StepState = "WAITING_FOR_APPROVAL"
+	StepSleeping StepState = "SLEEPING"
+	StepDone     StepState = "DONE"
+	StepFailed   StepState = "FAILED"
 )
 
 type Run struct {
@@ -80,10 +122,17 @@ type Run struct {
 	Error      string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// Version counts the changes made to the run, so that two writers cannot
+	// both act on the same state.
+	Version int
+	// Engine is where the run is in its definition.
+	Engine State
 }
 
-// RunStep is the progress of one step in one run.
+// RunStep records one pass of a step through a run. A step inside a loop has a
+// record for each pass.
 type RunStep struct {
+	// Position numbers the records of a run in the order they began.
 	Position int
 	ID       string
 	Type     StepType
@@ -91,137 +140,24 @@ type RunStep struct {
 	AgentID     string
 	State       StepState
 	ExecutionID string
-	Prompt      string
-	Output      string
+	// Prompt is the input given to an agent, or the question put to a person.
+	Prompt string
+	Output string
+	Error  string
+	// Block says where in the definition this pass happened, such as
+	// "files[2] › then".
+	Block string
+	// WakeAt is when a sleeping step resumes.
+	WakeAt time.Time
 }
 
 const (
-	maxSteps     = 20
+	maxSteps     = 100
+	maxDepth     = 5
 	maxTemplate  = 16 << 10
 	maxPrompt    = 256 << 10
 	maxRunsInput = 256 << 10
+	// maxPasses bounds the step records of one run, so a loop cannot fill the
+	// database.
+	maxPasses = 500
 )
-
-var (
-	name        = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
-	placeholder = regexp.MustCompile(`\{\{[^{}]*\}\}`)
-	reference   = regexp.MustCompile(`^\{\{steps\.([a-zA-Z0-9][a-zA-Z0-9_-]*)\.output\}\}$`)
-)
-
-// New validates a definition. Templates may use only {{input}} and the output
-// of an earlier agent step.
-func New(workflowName string, steps []Step) (Definition, error) {
-	invalid := func(format string, args ...any) (Definition, error) {
-		return Definition{}, fmt.Errorf("%w: "+format, append([]any{ErrInvalid}, args...)...)
-	}
-	if !name.MatchString(workflowName) {
-		return invalid("name must be 1-64 letters, digits, '-' or '_'")
-	}
-	if len(steps) == 0 || len(steps) > maxSteps {
-		return invalid("a workflow has 1 to %d steps", maxSteps)
-	}
-	seen := make(map[string]StepType)
-	for _, s := range steps {
-		if !name.MatchString(s.ID) || seen[s.ID] != "" {
-			return invalid("step id %q is invalid or repeated", s.ID)
-		}
-		template := s.Input
-		switch s.Type {
-		case StepAgent:
-			if s.Agent == "" || s.Input == "" || s.Message != "" {
-				return invalid("agent step %q needs agent and input only", s.ID)
-			}
-		case StepApproval:
-			if s.Message == "" || s.Agent != "" || s.Input != "" {
-				return invalid("approval step %q needs a message only", s.ID)
-			}
-			template = s.Message
-		default:
-			return invalid("step %q: type must be agent or approval", s.ID)
-		}
-		if len(template) > maxTemplate {
-			return invalid("step %q: text is too long", s.ID)
-		}
-		for _, p := range placeholder.FindAllString(template, -1) {
-			if p == "{{input}}" {
-				continue
-			}
-			if m := reference.FindStringSubmatch(p); m == nil || seen[m[1]] != StepAgent {
-				return invalid("step %q: %s must be {{input}} or an earlier agent step's output", s.ID, p)
-			}
-		}
-		seen[s.ID] = s.Type
-	}
-	return Definition{
-		ID: id.New("wf"), Name: workflowName, Version: 1, Steps: steps, CreatedAt: time.Now().UTC(),
-	}, nil
-}
-
-// render fills a template once; text that was substituted is never expanded.
-func render(template, input string, outputs map[string]string) string {
-	return placeholder.ReplaceAllStringFunc(template, func(p string) string {
-		if p == "{{input}}" {
-			return input
-		}
-		if m := reference.FindStringSubmatch(p); m != nil {
-			return outputs[m[1]]
-		}
-		return p
-	})
-}
-
-// Agents looks up the current agents by name.
-type Agents interface {
-	ListAgents(ctx context.Context) ([]agent.Agent, error)
-}
-
-// Start builds a run, fixing which agent version each step uses.
-func Start(ctx context.Context, agents Agents, d Definition, input string) (Run, []RunStep, error) {
-	if strings.TrimSpace(input) == "" || len(input) > maxRunsInput {
-		return Run{}, nil, fmt.Errorf("%w: input is required", ErrInvalid)
-	}
-	ids, err := agentIDs(ctx, agents)
-	if err != nil {
-		return Run{}, nil, err
-	}
-	now := time.Now().UTC()
-	run := Run{ID: id.New("run"), WorkflowID: d.ID, State: RunRunning, Input: input, CreatedAt: now, UpdatedAt: now}
-	var steps []RunStep
-	for i, s := range d.Steps {
-		step := RunStep{Position: i, ID: s.ID, Type: s.Type, State: StepPending}
-		if s.Type == StepAgent {
-			var ok bool
-			if step.AgentID, ok = ids[s.Agent]; !ok {
-				return Run{}, nil, fmt.Errorf("%w: no agent named %q", ErrInvalid, s.Agent)
-			}
-		}
-		steps = append(steps, step)
-	}
-	return run, steps, nil
-}
-
-func agentIDs(ctx context.Context, agents Agents) (map[string]string, error) {
-	all, err := agents.ListAgents(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list agents: %w", err)
-	}
-	ids := make(map[string]string, len(all))
-	for _, a := range all {
-		ids[a.Name] = a.ID
-	}
-	return ids, nil
-}
-
-// CheckAgents reports a step that names an agent that does not exist.
-func CheckAgents(ctx context.Context, agents Agents, d Definition) error {
-	ids, err := agentIDs(ctx, agents)
-	if err != nil {
-		return err
-	}
-	for _, s := range d.Steps {
-		if s.Type == StepAgent && ids[s.Agent] == "" {
-			return fmt.Errorf("%w: no agent named %q", ErrInvalid, s.Agent)
-		}
-	}
-	return nil
-}

@@ -1,0 +1,48 @@
+package workflow
+
+// Category groups step types by how they behave.
+type Category string
+
+const (
+	// CategoryTrigger starts a run.
+	CategoryTrigger Category = "trigger"
+	// CategoryAction does work outside the engine.
+	CategoryAction Category = "action"
+	// CategoryControl decides what happens next, and touches nothing else.
+	CategoryControl Category = "control"
+	// CategoryBlocking holds a run until something happens.
+	CategoryBlocking Category = "blocking"
+)
+
+// Kind describes a step type, for the builder and for documentation.
+type Kind struct {
+	Type        StepType `json:"type"`
+	Category    Category `json:"category"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+}
+
+var kinds = []Kind{
+	{StepAgent, CategoryAction, "Run an agent", "Give an agent a task. Its answer is {{steps.ID.output}}."},
+	{StepSetVariable, CategoryControl, "Set a variable", "Keep a value for later steps, as {{vars.NAME}}."},
+	{StepIfElse, CategoryControl, "If / else", "Run one list of steps or another, depending on a condition."},
+	{StepForEach, CategoryControl, "For each", "Repeat steps for every item of a list."},
+	{StepWhile, CategoryControl, "While", "Repeat steps while a condition holds, up to a limit."},
+	{StepFail, CategoryControl, "Fail", "Stop the run with a message, unless an error handler catches it."},
+	{StepStop, CategoryControl, "Stop", "End the run successfully now."},
+	{StepApproval, CategoryBlocking, "Ask for approval", "Stop until a person approves or denies."},
+	{StepSleepFor, CategoryBlocking, "Wait for a time", "Sleep for a duration, such as 30m."},
+	{StepSleepUntil, CategoryBlocking, "Wait until", "Sleep until a date and time."},
+}
+
+// Kinds lists every step type.
+func Kinds() []Kind { return append([]Kind(nil), kinds...) }
+
+func known(t StepType) bool {
+	for _, k := range kinds {
+		if k.Type == t {
+			return true
+		}
+	}
+	return false
+}

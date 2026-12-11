@@ -115,7 +115,7 @@ func (s *Workflows) CancelRun(ctx context.Context, runID string) (string, error)
 		if run.State.Terminal() {
 			return fmt.Errorf("%w: run is %s", workflow.ErrConflict, run.State)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, updated_at = ? WHERE id = ?`,
+		_, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
 			workflow.RunCancelled, time.Now().UnixNano(), runID)
 		if err != nil {
 			return fmt.Errorf("cancel run: %w", err)
@@ -157,7 +157,11 @@ func (s *Workflows) RemoveWorkflow(ctx context.Context, id string) error {
 	return nil
 }
 
-const runColumns = `id, workflow_id, state, input, error, created_at, updated_at`
+const (
+	runColumns    = `id, workflow_id, state, input, error, created_at, updated_at`
+	runDetailCols = runColumns + `, version, engine`
+	stepColumns   = `position, step_id, type, agent_id, state, execution_id, prompt, output, error, block, wake_at`
+)
 
 func scanRun(r row) (workflow.Run, error) {
 	var run workflow.Run
@@ -167,23 +171,47 @@ func scanRun(r row) (workflow.Run, error) {
 	return run, err
 }
 
-func (s *Workflows) CreateRun(ctx context.Context, run workflow.Run, steps []workflow.RunStep) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO workflow_runs (`+runColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano())
-		if err != nil {
-			return fmt.Errorf("insert run: %w", err)
+// scanRunDetail also reads the run's version and state.
+func scanRunDetail(r row) (workflow.Run, error) {
+	var run workflow.Run
+	var created, updated int64
+	var engine string
+	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.Version, &engine)
+	if err != nil {
+		return run, err
+	}
+	run.CreatedAt, run.UpdatedAt = fromNanos(created), fromNanos(updated)
+	if engine != "" {
+		if err := json.Unmarshal([]byte(engine), &run.Engine); err != nil {
+			return run, fmt.Errorf("decode run state: %w", err)
 		}
-		for _, st := range steps {
-			_, err := tx.ExecContext(ctx,
-				`INSERT INTO workflow_steps (run_id, position, step_id, type, agent_id, state) VALUES (?, ?, ?, ?, ?, ?)`,
-				run.ID, st.Position, st.ID, st.Type, st.AgentID, st.State)
-			if err != nil {
-				return fmt.Errorf("insert step: %w", err)
-			}
-		}
-		return nil
-	})
+	}
+	return run, nil
+}
+
+func scanStep(r row) (workflow.RunStep, error) {
+	var st workflow.RunStep
+	var wake sql.NullInt64
+	err := r.Scan(&st.Position, &st.ID, &st.Type, &st.AgentID, &st.State, &st.ExecutionID,
+		&st.Prompt, &st.Output, &st.Error, &st.Block, &wake)
+	if wake.Valid {
+		st.WakeAt = fromNanos(wake.Int64)
+	}
+	return st, err
+}
+
+func (s *Workflows) CreateRun(ctx context.Context, run workflow.Run) error {
+	engine, err := json.Marshal(run.Engine)
+	if err != nil {
+		return fmt.Errorf("encode run state: %w", err)
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO workflow_runs (`+runColumns+`, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano(), string(engine))
+	if err != nil {
+		return fmt.Errorf("insert run: %w", err)
+	}
+	return nil
 }
 
 func (s *Workflows) GetRun(ctx context.Context, id string) (workflow.Run, []workflow.RunStep, error) {
@@ -191,7 +219,7 @@ func (s *Workflows) GetRun(ctx context.Context, id string) (workflow.Run, []work
 	var steps []workflow.RunStep
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		run, err = scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM workflow_runs WHERE id = ?`, id))
+		run, err = scanRunDetail(tx.QueryRowContext(ctx, `SELECT `+runDetailCols+` FROM workflow_runs WHERE id = ?`, id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return workflow.ErrNotFound
 		}
@@ -199,15 +227,14 @@ func (s *Workflows) GetRun(ctx context.Context, id string) (workflow.Run, []work
 			return fmt.Errorf("read run: %w", err)
 		}
 		rows, err := tx.QueryContext(ctx,
-			`SELECT position, step_id, type, agent_id, state, execution_id, prompt, output
-			 FROM workflow_steps WHERE run_id = ? ORDER BY position`, id)
+			`SELECT `+stepColumns+` FROM workflow_steps WHERE run_id = ? ORDER BY position`, id)
 		if err != nil {
 			return fmt.Errorf("read steps: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var st workflow.RunStep
-			if err := rows.Scan(&st.Position, &st.ID, &st.Type, &st.AgentID, &st.State, &st.ExecutionID, &st.Prompt, &st.Output); err != nil {
+			st, err := scanStep(rows)
+			if err != nil {
 				return fmt.Errorf("read step: %w", err)
 			}
 			steps = append(steps, st)
@@ -253,31 +280,42 @@ func changeOne(res sql.Result, err error) error {
 	return nil
 }
 
-func (s *Workflows) StartStep(ctx context.Context, runID string, position int, prompt string, sess execution.Session, x execution.Execution) error {
+// Advance applies one move of a run, if the run is still as it was worked out.
+// The state, the step records, and any execution are written together, so a
+// step cannot start twice and a crash cannot leave half a move.
+func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
+	engine, err := json.Marshal(a.Engine)
+	if err != nil {
+		return fmt.Errorf("encode run state: %w", err)
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		err := changeOne(tx.ExecContext(ctx,
-			`UPDATE workflow_steps SET state = ?, execution_id = ?, prompt = ?
-			 WHERE run_id = ? AND position = ? AND state = ? AND execution_id = ''
-			   AND EXISTS (SELECT 1 FROM workflow_runs WHERE id = ? AND state = ?)`,
-			workflow.StepRunning, x.ID, prompt, runID, position, workflow.StepPending, runID, workflow.RunRunning))
+			`UPDATE workflow_runs SET state = ?, error = ?, engine = ?, version = version + 1, updated_at = ?
+			 WHERE id = ? AND state = ? AND version = ?`,
+			a.To, a.Error, string(engine), time.Now().UnixNano(), a.RunID, a.From, a.Version))
 		if err != nil {
 			return err
 		}
-		return createExecution(ctx, tx, sess, x)
-	})
-}
-
-func (s *Workflows) Apply(ctx context.Context, c workflow.Change) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		err := changeOne(tx.ExecContext(ctx,
-			`UPDATE workflow_runs SET state = ?, error = ?, updated_at = ? WHERE id = ? AND state = ?`,
-			c.RunTo, c.Error, time.Now().UnixNano(), c.RunID, c.RunFrom))
-		if err != nil || c.Position < 0 {
-			return err
+		for _, st := range a.Write {
+			var wake any
+			if !st.WakeAt.IsZero() {
+				wake = st.WakeAt.UnixNano()
+			}
+			_, err := tx.ExecContext(ctx,
+				`INSERT INTO workflow_steps (run_id, `+stepColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT (run_id, position) DO UPDATE SET step_id = excluded.step_id, type = excluded.type,
+				   agent_id = excluded.agent_id, state = excluded.state, execution_id = excluded.execution_id,
+				   prompt = excluded.prompt, output = excluded.output, error = excluded.error,
+				   block = excluded.block, wake_at = excluded.wake_at`,
+				a.RunID, st.Position, st.ID, st.Type, st.AgentID, st.State, st.ExecutionID,
+				st.Prompt, st.Output, st.Error, st.Block, wake)
+			if err != nil {
+				return fmt.Errorf("write step: %w", err)
+			}
 		}
-		return changeOne(tx.ExecContext(ctx,
-			`UPDATE workflow_steps SET state = ?, output = ?, prompt = CASE WHEN ? = '' THEN prompt ELSE ? END
-			 WHERE run_id = ? AND position = ? AND state = ?`,
-			c.StepTo, c.Output, c.Prompt, c.Prompt, c.RunID, c.Position, c.StepFrom))
+		if a.Start != nil {
+			return createExecution(ctx, tx, a.Start.Session, a.Start.Execution)
+		}
+		return nil
 	})
 }

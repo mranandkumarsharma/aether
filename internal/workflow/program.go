@@ -1,0 +1,507 @@
+package workflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// maxWork bounds the control steps carried out for one run, so that nested
+// loops cannot keep the runner busy for good.
+const maxWork = 20000
+
+// State is where a run is in its definition. It holds no answers, which are
+// read from the step records, and nothing in it is outside the engine's reach.
+type State struct {
+	Vars map[string]json.RawMessage `json:"vars,omitempty"`
+	// Outputs gives, for each agent step, the position of its latest record.
+	Outputs map[string]int `json:"outputs,omitempty"`
+	// Agents gives the agent each agent step uses, fixed when the run started.
+	Agents map[string]string `json:"agents,omitempty"`
+	// Stack is the blocks being carried out, the outermost first.
+	Stack []Frame `json:"stack"`
+	// Next is the position of the next step record.
+	Next int `json:"next"`
+	// Open is the position of the record being waited for, if any.
+	Open *int `json:"open,omitempty"`
+	// Work counts the control steps carried out.
+	Work int `json:"work"`
+}
+
+// Frame is one block being carried out.
+type Frame struct {
+	// Block is "" for the top level, or "<step id>/<then|else|body|on_error>".
+	Block string `json:"block"`
+	// At is the index of the next step to carry out in the block.
+	At   int   `json:"at"`
+	Loop *Loop `json:"loop,omitempty"`
+}
+
+// Loop is where a for_each or while has got to.
+type Loop struct {
+	Items []json.RawMessage `json:"items,omitempty"`
+	I     int               `json:"i"`
+	// Count is how many times a while has gone round.
+	Count int `json:"count"`
+}
+
+// Program is a definition prepared for carrying out.
+type Program struct {
+	blocks map[string][]Step
+	steps  map[string]*Step
+	// where gives the block that holds each step.
+	where map[string]string
+}
+
+// Compile prepares a definition, which must have been validated.
+func Compile(d Definition) *Program {
+	p := &Program{blocks: map[string][]Step{"": d.Steps}, steps: map[string]*Step{}, where: map[string]string{}}
+	var index func(key string, steps []Step)
+	index = func(key string, steps []Step) {
+		for i := range steps {
+			s := &steps[i]
+			p.steps[s.ID], p.where[s.ID] = s, key
+			for branch, inner := range map[string][]Step{"then": s.Then, "else": s.Else, "body": s.Body, "on_error": s.OnError} {
+				if len(inner) > 0 {
+					p.blocks[s.ID+"/"+branch] = inner
+					index(s.ID+"/"+branch, inner)
+				}
+			}
+		}
+	}
+	index("", d.Steps)
+	return p
+}
+
+// Initial is the state of a run about to begin.
+func (p *Program) Initial(agents map[string]string) State {
+	return State{Agents: agents, Stack: []Frame{{}}}
+}
+
+// Resume returns the state of a run. A run begun before runs kept a state has
+// only its step records, all at the top level, which tell where it was.
+func (p *Program) Resume(run Run, rows []RunStep) State {
+	if run.Engine.Stack != nil {
+		return run.Engine
+	}
+	st := State{Agents: map[string]string{}, Outputs: map[string]int{}}
+	at := len(rows)
+	for _, r := range rows {
+		st.Agents[r.ID] = r.AgentID
+		if r.State == StepDone && r.Type == StepAgent {
+			st.Outputs[r.ID] = r.Position
+		}
+	}
+	// The run is at the first step record that is not done.
+	for i, r := range rows {
+		if r.State == StepDone {
+			continue
+		}
+		at = i
+		if r.State == StepRunning || r.State == StepWaiting || r.State == StepSleeping {
+			open := r.Position
+			st.Open, at = &open, i+1
+		}
+		break
+	}
+	st.Stack, st.Next = []Frame{{At: at}}, at
+	return st
+}
+
+// ActionKind says what the runner must do next.
+type ActionKind int
+
+const (
+	// ActionDone means the run has finished.
+	ActionDone ActionKind = iota
+	// ActionFail means the run fails, with Text as the reason.
+	ActionFail
+	// ActionAgent means start an execution of an agent, with Text as its input.
+	ActionAgent
+	// ActionApproval means ask a person Text.
+	ActionApproval
+	// ActionSleep means wait until Until.
+	ActionSleep
+)
+
+// Action is what a run needs next. Step records begin only from actions.
+type Action struct {
+	Kind     ActionKind
+	StepID   string
+	Type     StepType
+	Position int
+	// Label says where in the definition this is.
+	Label   string
+	Text    string
+	AgentID string
+	Until   time.Time
+}
+
+// Env is what carrying out a run needs from outside.
+type Env struct {
+	Input string
+	Now   time.Time
+	// Output returns the answer recorded at a position.
+	Output func(position int) (string, bool)
+}
+
+func (p *Program) scope(st *State, env Env) Scope {
+	return Scope{
+		Input: env.Input, Vars: st.Vars,
+		Output: func(stepID string) (string, bool) {
+			position, ok := st.Outputs[stepID]
+			if !ok {
+				return "", false
+			}
+			return env.Output(position)
+		},
+	}
+}
+
+// Next carries out control steps until the run needs something from outside.
+// It changes st, which the caller keeps only once the action has been recorded.
+func (p *Program) Next(st *State, env Env) Action {
+	for {
+		if st.Work++; st.Work > maxWork {
+			return Action{Kind: ActionFail, Text: "the workflow carried out too many steps without waiting for anything; check its loops"}
+		}
+		if len(st.Stack) == 0 {
+			return Action{Kind: ActionDone}
+		}
+		top := &st.Stack[len(st.Stack)-1]
+		block := p.blocks[top.Block]
+		if top.At >= len(block) {
+			if failed, err := p.leave(st, env); err != nil {
+				if a, stop := p.Fail(st, failed, err.Error()); stop {
+					return a
+				}
+			}
+			continue
+		}
+		s := &block[top.At]
+		top.At++
+		action, err := p.enter(st, env, s)
+		if err != nil {
+			if a, stop := p.Fail(st, s.ID, err.Error()); stop {
+				return a
+			}
+			continue
+		}
+		if action != nil {
+			if st.Next >= maxPasses {
+				return Action{Kind: ActionFail, Text: fmt.Sprintf("the run reached its limit of %d steps", maxPasses)}
+			}
+			action.Position, action.Label = st.Next, p.label(st)
+			open := st.Next
+			st.Next++
+			st.Open = &open
+			return *action
+		}
+	}
+}
+
+// enter carries out one step. It returns an action for a step that needs the
+// outside, and an error if the step fails.
+func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
+	sc := p.scope(st, env)
+	switch s.Type {
+	case StepSetVariable:
+		text, err := sc.Render(s.Value)
+		if err != nil {
+			return nil, err
+		}
+		value, err := typed(text, s.ValueType)
+		if err != nil {
+			return nil, err
+		}
+		return nil, st.set(s.Name, value)
+
+	case StepIfElse:
+		held, err := s.Condition.Eval(sc)
+		if err != nil {
+			return nil, err
+		}
+		branch, steps := "else", s.Else
+		if held {
+			branch, steps = "then", s.Then
+		}
+		if len(steps) > 0 {
+			st.Stack = append(st.Stack, Frame{Block: s.ID + "/" + branch})
+		}
+
+	case StepWhile:
+		held, err := s.Condition.Eval(sc)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			st.Stack = append(st.Stack, Frame{Block: s.ID + "/body", Loop: &Loop{Count: 1}})
+		}
+
+	case StepForEach:
+		text, err := sc.Render(s.Items)
+		if err != nil {
+			return nil, err
+		}
+		items, err := listOf(text, s.Format, s.MaxItems)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) > 0 {
+			loop := &Loop{Items: items}
+			st.Stack = append(st.Stack, Frame{Block: s.ID + "/body", Loop: loop})
+			return nil, st.bind(s, loop)
+		}
+
+	case StepAgent:
+		text, err := sc.Render(s.Input)
+		if err != nil {
+			return nil, err
+		}
+		if len(text) > maxPrompt {
+			return nil, errors.New("the input is too long")
+		}
+		return &Action{Kind: ActionAgent, StepID: s.ID, Type: s.Type, Text: text, AgentID: st.Agents[s.ID]}, nil
+
+	case StepApproval:
+		text, err := sc.Render(s.Message)
+		if err != nil {
+			return nil, err
+		}
+		if len(text) > maxPrompt {
+			return nil, errors.New("the question is too long")
+		}
+		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text}, nil
+
+	case StepSleepFor:
+		d, err := time.ParseDuration(s.Duration)
+		if err != nil {
+			return nil, err
+		}
+		return &Action{Kind: ActionSleep, StepID: s.ID, Type: s.Type, Until: env.Now.Add(d)}, nil
+
+	case StepSleepUntil:
+		text, err := sc.Render(s.Until)
+		if err != nil {
+			return nil, err
+		}
+		until, err := time.Parse(time.RFC3339, strings.TrimSpace(text))
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a time such as 2026-12-25T09:00:00Z", truncate(text, 40))
+		}
+		if until.After(env.Now.Add(maxSleep)) {
+			return nil, fmt.Errorf("a run may sleep at most %s", maxSleep)
+		}
+		return &Action{Kind: ActionSleep, StepID: s.ID, Type: s.Type, Until: until}, nil
+
+	case StepFail:
+		text, err := sc.Render(s.Message)
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New(text)
+
+	case StepStop:
+		st.Stack = []Frame{}
+	}
+	return nil, nil
+}
+
+// leave ends the block on top. A loop starts its next pass, or ends. If that
+// fails, it names the step that failed.
+func (p *Program) leave(st *State, env Env) (failed string, err error) {
+	frame := st.Stack[len(st.Stack)-1]
+	st.Stack = st.Stack[:len(st.Stack)-1]
+	if frame.Loop == nil {
+		return "", nil
+	}
+	owner, _, _ := strings.Cut(frame.Block, "/")
+	s := p.steps[owner]
+	switch s.Type {
+	case StepForEach:
+		if frame.Loop.I++; frame.Loop.I >= len(frame.Loop.Items) {
+			return "", nil
+		}
+		if err := st.bind(s, frame.Loop); err != nil {
+			return owner, err
+		}
+	case StepWhile:
+		held, err := s.Condition.Eval(p.scope(st, env))
+		if err != nil || !held {
+			return owner, err
+		}
+		if frame.Loop.Count++; frame.Loop.Count > s.MaxIterations {
+			return owner, fmt.Errorf("the loop is still going after %d passes", s.MaxIterations)
+		}
+	}
+	frame.At = 0
+	st.Stack = append(st.Stack, frame)
+	return "", nil
+}
+
+// Settle records that the step record at position finished well.
+func (p *Program) Settle(st *State, stepID string, position int) {
+	st.Open = nil
+	if p.steps[stepID].Type == StepAgent {
+		if st.Outputs == nil {
+			st.Outputs = map[string]int{}
+		}
+		st.Outputs[stepID] = position
+	}
+}
+
+// Fail records that a step failed. If a handler catches it, the run goes on
+// and Fail returns false. Otherwise the run fails, with the returned action.
+//
+// A handler catches failures of its own step and of anything inside it that has
+// no handler nearer. One that is already running catches nothing more.
+func (p *Program) Fail(st *State, stepID, message string) (Action, bool) {
+	st.Open = nil
+	running := map[string]bool{}
+	candidates := []string{stepID}
+	for i := len(st.Stack) - 1; i >= 0; i-- {
+		owner, branch, found := strings.Cut(st.Stack[i].Block, "/")
+		switch {
+		case !found:
+		case branch == "on_error":
+			running[owner] = true
+		default:
+			candidates = append(candidates, owner)
+		}
+	}
+	for _, id := range candidates {
+		s := p.steps[id]
+		if len(s.OnError) == 0 || running[id] {
+			continue
+		}
+		// Back to the block that holds the step, then into its handler.
+		holder := p.where[id]
+		for len(st.Stack) > 0 && st.Stack[len(st.Stack)-1].Block != holder {
+			st.Stack = st.Stack[:len(st.Stack)-1]
+		}
+		st.Stack = append(st.Stack, Frame{Block: id + "/on_error"})
+		_ = st.set("error", mustJSON(message))
+		_ = st.set("error_step", mustJSON(stepID))
+		return Action{}, false
+	}
+	return Action{Kind: ActionFail, StepID: stepID, Text: fmt.Sprintf("step %s: %s", stepID, message)}, true
+}
+
+// label says where in the definition the stack is.
+func (p *Program) label(st *State) string {
+	var parts []string
+	for _, f := range st.Stack {
+		owner, branch, found := strings.Cut(f.Block, "/")
+		if !found {
+			continue
+		}
+		part := owner
+		if f.Loop != nil && f.Loop.Items != nil {
+			part += "[" + strconv.Itoa(f.Loop.I+1) + "]"
+		} else if f.Loop != nil {
+			part += " pass " + strconv.Itoa(f.Loop.Count)
+		}
+		if branch != "body" {
+			part += " " + branch
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, " › ")
+}
+
+func mustJSON(v any) json.RawMessage {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("encode %T: %v", v, err))
+	}
+	return data
+}
+
+// set stores a variable, within limits.
+func (st *State) set(name string, value json.RawMessage) error {
+	if len(value) > maxVariableBytes {
+		return fmt.Errorf("the value of %q is larger than %d KiB", name, maxVariableBytes>>10)
+	}
+	total := len(value)
+	for other, v := range st.Vars {
+		if other != name {
+			total += len(v)
+		}
+	}
+	if _, exists := st.Vars[name]; !exists && len(st.Vars) >= maxVariables+4 || total > maxAllVariableSize {
+		return errors.New("the workflow keeps too much in its variables")
+	}
+	if st.Vars == nil {
+		st.Vars = map[string]json.RawMessage{}
+	}
+	st.Vars[name] = value
+	return nil
+}
+
+// bind sets a loop's variables to its current item.
+func (st *State) bind(s *Step, loop *Loop) error {
+	names := s.loopNames()
+	if err := st.set(names[0], loop.Items[loop.I]); err != nil {
+		return err
+	}
+	return st.set(names[1], mustJSON(loop.I))
+}
+
+// typed turns the text of a variable's value into JSON of its type.
+func typed(text, valueType string) (json.RawMessage, error) {
+	switch valueType {
+	case "number":
+		n, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a number", truncate(text, 40))
+		}
+		return mustJSON(n), nil
+	case "boolean":
+		switch strings.ToLower(strings.TrimSpace(text)) {
+		case "true", "yes":
+			return mustJSON(true), nil
+		case "false", "no":
+			return mustJSON(false), nil
+		}
+		return nil, fmt.Errorf("%q is not true or false", truncate(text, 40))
+	case "json":
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, []byte(text)); err != nil {
+			return nil, fmt.Errorf("the value is not valid JSON: %v", err)
+		}
+		return compact.Bytes(), nil
+	}
+	return mustJSON(text), nil
+}
+
+// listOf reads the items of a for_each, either as a JSON array or as lines.
+func listOf(text, format string, limit int) ([]json.RawMessage, error) {
+	if limit == 0 {
+		limit = defaultLoopItems
+	}
+	var items []json.RawMessage
+	if format == "lines" {
+		for _, line := range strings.Split(text, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				items = append(items, mustJSON(line))
+			}
+		}
+	} else if err := json.Unmarshal([]byte(text), &items); err != nil {
+		return nil, errors.New("the items are not a JSON list, such as [\"a\", \"b\"]")
+	}
+	if len(items) > limit {
+		return nil, fmt.Errorf("the list has %d items, and this loop takes at most %d", len(items), limit)
+	}
+	total := 0
+	for _, item := range items {
+		if total += len(item); total > maxAllVariableSize || len(item) > maxVariableBytes {
+			return nil, errors.New("the items are too large")
+		}
+	}
+	return slices.Clone(items), nil
+}

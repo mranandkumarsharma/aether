@@ -71,15 +71,20 @@ func TestDeleteHistory(t *testing.T) {
 	if d, err = s.PutWorkflow(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	run, steps, err := workflow.Start(ctx, s, d, "x")
+	run, err := workflow.StartRun(ctx, s, d, "x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateRun(ctx, run, steps); err != nil {
+	if err := s.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 	sess, x := record("step")
-	if err := s.StartStep(ctx, run.ID, 0, "x", sess, x); err != nil {
+	err = s.Advance(ctx, workflow.Advance{
+		RunID: run.ID, From: workflow.RunRunning, To: workflow.RunRunning, Engine: run.Engine,
+		Write: []workflow.RunStep{{Position: 0, ID: "do", Type: workflow.StepAgent, AgentID: a.ID, State: workflow.StepRunning, ExecutionID: x.ID}},
+		Start: &workflow.Start{Session: sess, Execution: x},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	finish("step")

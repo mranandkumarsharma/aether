@@ -30,21 +30,21 @@ func Tools(memory Memory) []toolkit.Tool {
 	return []toolkit.Tool{
 		{
 			Name: "recall", Version: "1", ReadOnly: true,
-			Description: "Search facts saved earlier. Check this before asking the user to repeat something.",
-			Params:      []toolkit.Param{{Name: "query", Kind: "string", Description: "Words to look for. Omit for the most recent."}},
+			Description: "Search saved facts. Check before asking the user to repeat something.",
+			Params:      []toolkit.Param{{Name: "query", Kind: "string", Description: "Omit for the most recent."}},
 			Timeout:     10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: r.recall,
 		},
 		{
 			Name: "recall_runs", Version: "1", ReadOnly: true,
-			Description: "Search the questions and answers of your earlier runs.",
-			Params:      []toolkit.Param{{Name: "query", Kind: "string", Description: "Words to look for. Omit for the most recent."}},
+			Description: "Search your earlier questions and answers.",
+			Params:      []toolkit.Param{{Name: "query", Kind: "string", Description: "Omit for the most recent."}},
 			Timeout:     10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: r.recallRuns,
 		},
 		{
 			// A saved fact steers later runs, so a person approves each one.
 			Name: "remember", Version: "1",
-			Description: "Save one short fact to use in later runs. The user must approve it.",
-			Params:      []toolkit.Param{{Name: "fact", Kind: "string", Required: true, Description: "The fact, in one sentence."}},
+			Description: "Save one short fact for later runs.",
+			Params:      []toolkit.Param{{Name: "fact", Kind: "string", Required: true, Description: "One sentence."}},
 			Timeout:     10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: r.remember, Preview: previewRemember,
 		},
 	}

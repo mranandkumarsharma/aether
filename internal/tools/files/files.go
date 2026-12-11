@@ -48,15 +48,15 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Name: "list_files", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
 			Description: "List the files in a folder.",
 			Params: []toolkit.Param{{Name: "path", Kind: "string",
-				Description: "Folder such as \"docs\" or \"docs/guides\". Omit to list the available folders."}},
+				Description: "Such as \"docs/guides\". Omit to list the available folders."}},
 			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.listFiles,
 		},
 		{
 			Name: "find_files", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
 			Description: "Find files and folders by name, ignoring case.",
 			Params: []toolkit.Param{
-				{Name: "name", Kind: "string", Required: true, Description: "Part of a name, or a pattern such as \"*.pdf\"."},
-				{Name: "path", Kind: "string", Description: "Folder to look in. Omit to look in every available folder."},
+				{Name: "name", Kind: "string", Required: true, Description: "Part of a name, or a pattern like *.pdf."},
+				{Name: "path", Kind: "string", Description: "Folder to look in. Omit for all."},
 			},
 			Timeout: 20 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.findFiles,
 		},
@@ -64,18 +64,17 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Name: "read_file", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
 			Description: "Read part of a text file.",
 			Params: []toolkit.Param{
-				{Name: "path", Kind: "string", Required: true, Description: "File such as \"docs/readme.md\"."},
-				{Name: "offset", Kind: "integer", Description: "Byte position to start from. Defaults to 0."},
+				{Name: "path", Kind: "string", Required: true, Description: "Such as \"docs/readme.md\"."},
+				{Name: "offset", Kind: "integer", Description: "Starting byte; default 0."},
 			},
 			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.readFile,
 		},
 		{
 			Name: "search_files", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
-			Description: "Find lines containing some text, ignoring case. Use this to locate information in large files. " +
-				"Each match gives the offset to pass to read_file.",
+			Description: "Find lines containing some text, ignoring case. Each match gives an offset for read_file.",
 			Params: []toolkit.Param{
-				{Name: "query", Kind: "string", Required: true, Description: "A word or short phrase to find."},
-				{Name: "path", Kind: "string", Description: "Folder or file to search. Omit to search every available folder."},
+				{Name: "query", Kind: "string", Required: true, Description: "A word or short phrase."},
+				{Name: "path", Kind: "string", Description: "Folder or file. Omit for all."},
 			},
 			Timeout: 20 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.searchFiles,
 		},

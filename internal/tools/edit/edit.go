@@ -35,24 +35,22 @@ type writer struct{ guard *fsguard.Guard }
 func Tools(guard *fsguard.Guard) []toolkit.Tool {
 	w := writer{guard}
 	context := func(a agent.Agent) string { return fsguard.FolderList(a.WritePaths) }
-	path := toolkit.Param{Name: "path", Kind: "string", Required: true, Description: "File such as \"drafts/note.md\"."}
+	path := toolkit.Param{Name: "path", Kind: "string", Required: true, Description: "Such as \"drafts/note.md\"."}
 	tools := []toolkit.Tool{
 		{
 			Name: "write_file", Version: "1", Needs: toolkit.NeedsWrite,
-			Description: "Create a text file, or replace all of its contents. The user must approve each change. " +
-				"The folder it goes in must already exist.",
+			Description: "Create a text file, or replace all of it. Its folder must exist.",
 			Params: []toolkit.Param{path,
-				{Name: "content", Kind: "string", Required: true, Description: "The complete new contents of the file."}},
+				{Name: "content", Kind: "string", Required: true, Description: "Complete new contents."}},
 			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput,
 			Run: w.writeFile, Preview: w.previewWrite,
 		},
 		{
 			Name: "edit_file", Version: "1", Needs: toolkit.NeedsWrite,
-			Description: "Change part of a text file by replacing one piece of text with another. " +
-				"The user must approve each change.",
+			Description: "Replace one piece of text in a file.",
 			Params: []toolkit.Param{path,
-				{Name: "old_text", Kind: "string", Required: true, Description: "Exact text to replace; it must appear once."},
-				{Name: "new_text", Kind: "string", Required: true, Description: "What to put in its place."}},
+				{Name: "old_text", Kind: "string", Required: true, Description: "Exact text; must appear once."},
+				{Name: "new_text", Kind: "string", Required: true, Description: "Its replacement."}},
 			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput,
 			Run: w.writeFile, Preview: w.previewWrite,
 		},

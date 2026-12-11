@@ -56,23 +56,23 @@ func Tools(guard *fsguard.Guard, trash *Trash) []toolkit.Tool {
 	tools := []toolkit.Tool{
 		{
 			Name: "make_folder", Version: "1",
-			Description: "Create an empty folder inside an available folder. The folder it goes in must already exist.",
-			Params:      []toolkit.Param{text("path", "New folder such as \"drafts/reports\".")},
+			Description: "Create an empty folder. Its parent must exist.",
+			Params:      []toolkit.Param{text("path", "Such as \"drafts/reports\".")},
 			Run:         o.makeFolder, Preview: o.previewFolder,
 		},
 		{
 			Name: "move_file", Version: "1",
-			Description: "Move or rename one file. It never replaces an existing file.",
+			Description: "Move or rename one file. Never replaces a file.",
 			Params: []toolkit.Param{
-				text("from", "File to move, such as \"drafts/note.md\"."),
-				text("to", "Its new path including the file name, such as \"drafts/old/note.md\"."),
+				text("from", "Such as \"drafts/note.md\"."),
+				text("to", "New path with file name."),
 			},
 			Run: o.moveFile, Preview: o.previewMove,
 		},
 		{
 			Name: "trash_file", Version: "1",
-			Description: "Move one file to the Trash, where the user can recover it.",
-			Params:      []toolkit.Param{text("path", "File such as \"drafts/note.md\".")},
+			Description: "Move one file to the Trash.",
+			Params:      []toolkit.Param{text("path", "Such as \"drafts/note.md\".")},
 			Run:         o.trashFile, Preview: o.previewTrash,
 		},
 	}

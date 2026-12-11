@@ -116,8 +116,8 @@ func (r runner) tool() toolkit.Tool {
 			}
 			return " Commands: " + strings.Join(names, ", ") + "."
 		},
-		Description: "Run one of the user's prepared commands, such as tests. The user must approve each run.",
-		Params:      []toolkit.Param{{Name: "name", Kind: "string", Required: true, Description: "Which command to run."}},
+		Description: "Run one of the user's prepared commands, such as tests.",
+		Params:      []toolkit.Param{{Name: "name", Kind: "string", Required: true}},
 		Timeout:     commandTimeout, MaxOutput: toolkit.MaxOutput,
 		Preview: func(a agent.Agent, args toolkit.Args) (string, string, error) {
 			c, err := findCommand(a, args)

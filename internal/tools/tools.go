@@ -174,8 +174,7 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 		}
 		if t.NeedsApproval(a) {
 			// Otherwise models ask in their reply and never call the tool.
-			description += " Call it directly: the user is asked to approve before anything happens, " +
-				"so do not ask for confirmation yourself."
+			description += " Call it directly; the user approves before anything happens."
 		}
 		out = append(out, inference.ToolDefinition{Name: t.Name, Description: description, Parameters: schema})
 	}

@@ -137,8 +137,8 @@ func (c *Client) tool() toolkit.Tool {
 		Context:     func(a agent.Agent) string { return " Allowed sites: " + strings.Join(a.Options.Hosts, ", ") + "." },
 		Description: "Read a web page as text.",
 		Params: []toolkit.Param{
-			{Name: "url", Kind: "string", Required: true, Description: "An https address."},
-			{Name: "offset", Kind: "integer", Description: "Byte position in the page text to start from."},
+			{Name: "url", Kind: "string", Required: true, Description: "https only."},
+			{Name: "offset", Kind: "integer", Description: "Starting byte; default 0."},
 		},
 		Timeout: 25 * time.Second, MaxOutput: toolkit.MaxOutput, Run: c.fetch,
 		Preview: func(a agent.Agent, args toolkit.Args) (string, string, error) {

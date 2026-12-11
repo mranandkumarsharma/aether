@@ -37,8 +37,8 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Name: "git_log", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
 			Description: "List recent commits of a repository.",
 			Params: []toolkit.Param{
-				{Name: "path", Kind: "string", Required: true, Description: "The repository's folder name."},
-				{Name: "limit", Kind: "integer", Description: "How many commits, up to 50."},
+				{Name: "path", Kind: "string", Required: true, Description: "Folder name."},
+				{Name: "limit", Kind: "integer", Description: "Up to 50."},
 			},
 			Timeout: 20 * time.Second, MaxOutput: toolkit.MaxOutput, Run: h.gitLog,
 		},
@@ -46,8 +46,8 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Name: "git_show", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
 			Description: "Show what one commit changed.",
 			Params: []toolkit.Param{
-				{Name: "path", Kind: "string", Required: true, Description: "The repository's folder name."},
-				{Name: "commit", Kind: "string", Required: true, Description: "A commit ID from git_log."},
+				{Name: "path", Kind: "string", Required: true, Description: "Folder name."},
+				{Name: "commit", Kind: "string", Required: true, Description: "ID from git_log."},
 			},
 			Timeout: 20 * time.Second, MaxOutput: toolkit.MaxOutput, Run: h.gitShow,
 		},

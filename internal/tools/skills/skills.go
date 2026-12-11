@@ -115,8 +115,8 @@ func loadSkill() toolkit.Tool {
 	return toolkit.Tool{
 		Name: "load_skill", Version: "1", ReadOnly: true, Needs: toolkit.NeedsSkills,
 		Context:     func(a agent.Agent) string { return " Skills: " + skillList(a.Options.SkillsDir) + "." },
-		Description: "Load instructions for a kind of task. Load the matching skill before doing that task.",
-		Params:      []toolkit.Param{{Name: "name", Kind: "string", Required: true, Description: "The skill's name."}},
+		Description: "Load instructions for a task. Do this before the task.",
+		Params:      []toolkit.Param{{Name: "name", Kind: "string", Required: true}},
 		Timeout:     10 * time.Second, MaxOutput: maxSkillBytes,
 		Run: func(_ context.Context, a agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
 			name, _ := args["name"].(string)

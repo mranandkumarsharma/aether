@@ -55,18 +55,21 @@ func result(i ToolInvocation) string {
 	return i.Output
 }
 
-// dropped picks the older results that do not fit in budget bytes. The newest
-// result is always kept.
+// dropped picks the older results to leave out so that arguments and results
+// fit in budget bytes. The newest result is always kept, and so is any result
+// shorter than the note that would replace it.
 func (h history) dropped(budget int) map[string]bool {
 	out := make(map[string]bool)
 	used := 0
 	for n := len(h.invocations) - 1; n >= 0; n-- {
-		size := len(result(h.invocations[n]))
-		if used > 0 && used+size > budget {
-			out[h.invocations[n].ID] = true
-			continue
+		i := h.invocations[n]
+		// Arguments are always sent, since the call itself stays in the history.
+		size := len(result(i))
+		if used > 0 && used+len(i.Arguments)+size > budget && size > len(droppedResult) {
+			out[i.ID] = true
+			size = len(droppedResult)
 		}
-		used += size
+		used += len(i.Arguments) + size
 	}
 	return out
 }
@@ -167,7 +170,7 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 	resp, err := provider.Generate(callCtx, inference.GenerateRequest{
 		Model:        model,
 		Instructions: a.Instructions,
-		Messages:     h.messages(x.Input, e.limits.MaxToolContext),
+		Messages:     h.messages(x.Input, e.limits.toolContext(providerName)),
 		Tools:        e.tools.Definitions(a),
 	})
 	// Shutdown or cancellation: leave the persisted state untouched.

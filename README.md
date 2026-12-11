@@ -291,8 +291,9 @@ and `skills_dir=`.
 -   `search_files` matches plain text, not meaning. It returns up to 20 lines and
     skips files over 2 MiB.
 
-Free plans limit tokens per minute, so only the most recent tool results
-(12 KiB, set with `-max-tool-context`) are sent back to the model. Searching
+Free plans limit tokens per minute, so only the most recent tool results are
+sent back to the model: 12 KiB of arguments and results with Groq and 32 KiB
+with Gemini. `-max-tool-context` sets one size for both. Searching
 works well on large files; questions that need a whole large file at once,
 such as summarising it, do not.
 
@@ -304,7 +305,7 @@ such as summarising it, do not.
 | `AETHER_ADDR`     | `127.0.0.1:7878`, the dashboard's address (loopback IPs only) |
 | `-max-concurrent` | `3`               |
 | `-max-duration`   | `10m`             |
-| `-max-tool-context` | `12288` bytes   |
+| `-max-tool-context` | Groq `12288`, Gemini `32768` bytes |
 
 An execution is also limited to 15 model calls and 30 tool calls.
 

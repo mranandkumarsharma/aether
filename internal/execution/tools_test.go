@@ -20,6 +20,7 @@ type fixture struct {
 	store  *sqlite.Store
 	engine *execution.Engine
 	x      execution.Execution
+	notes  string
 }
 
 // withFiles builds an agent that may read a folder "notes" containing a.txt.
@@ -66,7 +67,7 @@ func withFiles(t *testing.T, p providerFunc, runtime func(execution.Tools) execu
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{store, engine, x}
+	return fixture{store, engine, x, notes}
 }
 
 func call(name, args string) inference.GenerateResponse {
@@ -141,8 +142,13 @@ func TestOldToolResultsAreNotResent(t *testing.T) {
 		return inference.GenerateResponse{Text: "done"}, nil
 	})
 	limits := execution.DefaultLimits()
-	limits.MaxToolContext = 50 // Room for two 23-byte results.
+	// Room for two calls: each has 22 bytes of arguments and a 223-byte result.
+	limits.MaxToolContext = 600
 	f := withFiles(t, p, nil, limits, "read_file")
+	long := strings.Repeat("x", 200) + "the secret word is pear"
+	if err := os.WriteFile(filepath.Join(f.notes, "a.txt"), []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.engine.Run(context.Background(), f.x.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +164,51 @@ func TestOldToolResultsAreNotResent(t *testing.T) {
 	}
 	if stored := f.invocations(t)[0].Output; !strings.Contains(stored, "pear") {
 		t.Fatalf("stored output = %q", stored)
+	}
+}
+
+// Arguments are sent again too, so they use up the budget; a short result is
+// kept, since the note replacing it would be longer.
+func TestArgumentsCountTowardsHistory(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	for provider, wantKept := range map[string]bool{"test": false, "roomy": true} {
+		var last []inference.Message
+		var n int
+		p := providerFunc(func(_ context.Context, req inference.GenerateRequest) (inference.GenerateResponse, error) {
+			switch n++; n {
+			case 1:
+				return call("read_file", `{"path":"notes/a.txt"}`), nil
+			case 2: // A long argument, with a short error as its result.
+				r := call("read_file", `{"path":"notes/`+strings.Repeat("y", 600)+`"}`)
+				r.ToolCalls[0].ID = "call_2"
+				return r, nil
+			}
+			last = req.Messages
+			return inference.GenerateResponse{Text: "done"}, nil
+		})
+		limits := execution.DefaultLimits()
+		limits.MaxToolContext = 600
+		if provider == "test" {
+			limits.ProviderToolContext = nil
+		} else {
+			limits.ProviderToolContext = map[string]int{"test": 4000}
+		}
+		f := withFiles(t, p, nil, limits, "read_file")
+		if err := os.WriteFile(filepath.Join(f.notes, "a.txt"), []byte(long), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.engine.Run(context.Background(), f.x.ID); err != nil {
+			t.Fatal(err)
+		}
+		var results []string
+		for _, m := range last {
+			if m.Role == inference.RoleTool {
+				results = append(results, m.Text)
+			}
+		}
+		if len(results) != 2 || (results[0] == long) != wantKept || strings.Contains(results[1], "removed") {
+			t.Errorf("budget for %s: results sent = %.60q", provider, results)
+		}
 	}
 }
 

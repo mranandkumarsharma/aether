@@ -44,8 +44,14 @@ func run(log *slog.Logger) error {
 	limits := execution.DefaultLimits()
 	flag.DurationVar(&limits.MaxDuration, "max-duration", limits.MaxDuration, "maximum duration of one execution")
 	flag.IntVar(&limits.MaxToolContext, "max-tool-context", limits.MaxToolContext,
-		"bytes of tool results sent back to the model")
+		"bytes of tool history sent back to the model, for every provider")
 	flag.Parse()
+	// A budget given on the command line applies to every provider.
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "max-tool-context" {
+			limits.ProviderToolContext = nil
+		}
+	})
 	if *maxConcurrent < 1 || limits.MaxDuration <= 0 || limits.MaxToolContext <= 0 {
 		return errors.New("-max-concurrent, -max-duration, and -max-tool-context must be positive")
 	}

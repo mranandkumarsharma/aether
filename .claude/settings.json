@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./bin/**)",
+      "Read(./**/*.db)",
+      "Read(./**/*.db-wal)",
+      "Read(./**/*.db-shm)",
+      "Read(./**/__pycache__/**)",
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  }
+}

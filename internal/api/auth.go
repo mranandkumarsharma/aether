@@ -22,7 +22,7 @@ func (s *Server) authenticate(token, browser, admin *http.ServeMux) http.Handler
 			privileged, valid = s.Sessions.Check(session)
 		}
 		if !valid || !fromDashboard(r) {
-			s.fail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
+			s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
 			return
 		}
 		allowed := browser
@@ -30,7 +30,7 @@ func (s *Server) authenticate(token, browser, admin *http.ServeMux) http.Handler
 			allowed = admin
 		}
 		if _, pattern := allowed.Handler(r); pattern == "" {
-			s.fail(w, http.StatusForbidden, "forbidden", "this dashboard session may not do that; run: aether ui -admin")
+			s.reply().fail(w, http.StatusForbidden, "forbidden", "this dashboard session may not do that; run: aether ui -admin")
 			return
 		}
 		allowed.ServeHTTP(w, r)
@@ -46,32 +46,32 @@ func fromDashboard(r *http.Request) bool {
 
 func (s *Server) newCode(w http.ResponseWriter, r *http.Request) {
 	if s.Sessions == nil {
-		s.fail(w, http.StatusNotFound, "not_found", "the dashboard is not available")
+		s.reply().fail(w, http.StatusNotFound, "not_found", "the dashboard is not available")
 		return
 	}
 	var req UICodeRequest
-	if r.ContentLength != 0 && !s.decode(w, r, &req) {
+	if r.ContentLength != 0 && !s.reply().decode(w, r, &req) {
 		return
 	}
 	code := s.Sessions.NewCode(req.Admin)
-	s.respond(w, http.StatusCreated, UICode{Code: code, URL: "http://" + s.Address + "/ui/#code=" + code})
+	s.reply().respond(w, http.StatusCreated, UICode{Code: code, URL: "http://" + s.Address + "/ui/#code=" + code})
 }
 
 // newSession needs no token: the code is the credential, and works once.
 func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 	var req UICode
 	if !fromDashboard(r) {
-		s.fail(w, http.StatusForbidden, "forbidden", "not a dashboard request")
+		s.reply().fail(w, http.StatusForbidden, "forbidden", "not a dashboard request")
 		return
 	}
-	if !s.decode(w, r, &req) {
+	if !s.reply().decode(w, r, &req) {
 		return
 	}
 	session, ok := s.Sessions.Redeem(req.Code)
 	if !ok {
-		s.fail(w, http.StatusUnauthorized, "unauthorized", "that code is no longer valid; run: aether ui")
+		s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "that code is no longer valid; run: aether ui")
 		return
 	}
 	admin, _ := s.Sessions.Check(session)
-	s.respond(w, http.StatusCreated, UISession{Session: session, Admin: admin})
+	s.reply().respond(w, http.StatusCreated, UISession{Session: session, Admin: admin})
 }

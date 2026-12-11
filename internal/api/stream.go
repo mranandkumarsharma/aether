@@ -20,18 +20,18 @@ const (
 // streamEvents sends events as Server-Sent Events until the execution stops
 // advancing. It reads the journal, so a client can resume with Last-Event-ID
 // after any interruption, including a daemon restart.
-func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, id string, after int64) {
+func (h *runAPI) streamEvents(w http.ResponseWriter, r *http.Request, id string, after int64) {
 	if v := r.Header.Get("Last-Event-ID"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
-			s.fail(w, http.StatusBadRequest, "invalid_request", "Last-Event-ID must be a non-negative integer")
+			h.fail(w, http.StatusBadRequest, "invalid_request", "Last-Event-ID must be a non-negative integer")
 			return
 		}
 		after = n
 	}
-	defer s.streams.Add(-1)
-	if s.streams.Add(1) > maxStreams {
-		s.fail(w, http.StatusTooManyRequests, "too_many_streams", "too many open event streams")
+	defer h.streams.Add(-1)
+	if h.streams.Add(1) > maxStreams {
+		h.fail(w, http.StatusTooManyRequests, "too_many_streams", "too many open event streams")
 		return
 	}
 
@@ -54,11 +54,11 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, id string,
 	for {
 		// State is read first: if it is final, the events that follow are all
 		// there will be.
-		x, err := s.Store.GetExecution(r.Context(), id)
+		x, err := h.store.GetExecution(r.Context(), id)
 		if err != nil {
 			return
 		}
-		events, err := s.Store.ListEvents(r.Context(), id, after, maxEventsPage)
+		events, err := h.store.ListEvents(r.Context(), id, after, maxEventsPage)
 		if err != nil {
 			return
 		}
@@ -85,7 +85,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, id string,
 		select {
 		case <-r.Context().Done():
 			return
-		case <-s.Stop:
+		case <-h.stop:
 			return
 		case <-poll.C:
 		}

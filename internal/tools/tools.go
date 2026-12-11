@@ -353,6 +353,20 @@ func CodeDirs(a agent.Agent) []string {
 	return append(out, python.CodeDirs(a)...)
 }
 
+// CheckWriteAccess keeps every agent's write folders apart from every agent's
+// tool code: a's own, and everything between a and the others.
+func (r *Runtime) CheckWriteAccess(a agent.Agent, others []agent.Agent) error {
+	var writes, code []string
+	for _, o := range others {
+		writes = append(writes, o.WritePaths...)
+		code = append(code, CodeDirs(o)...)
+	}
+	if err := Overlaps(a.WritePaths, append(code, CodeDirs(a)...)); err != nil {
+		return err
+	}
+	return Overlaps(writes, CodeDirs(a))
+}
+
 // Overlaps returns an error if any write folder holds, or lies inside, code.
 func Overlaps(writePaths, codeDirs []string) error {
 	for _, w := range writePaths {

@@ -6,23 +6,53 @@ import (
 	"strings"
 
 	"aether/internal/agent"
-	"aether/internal/tools"
+	"aether/internal/memory"
+	"aether/internal/registry"
 )
 
-func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
+// agentStore is what the agent endpoints read and remove.
+type agentStore interface {
+	GetAgent(ctx context.Context, id string) (agent.Agent, error)
+	ListAgents(ctx context.Context) ([]agent.Agent, error)
+	RemoveAgent(ctx context.Context, id string) error
+	Memories(ctx context.Context, agentName, query string, limit int) ([]memory.Memory, error)
+	DeleteMemory(ctx context.Context, id string) error
+}
+
+// agentAPI serves agents and their memories. Registering goes through the
+// registry, which holds the rules.
+type agentAPI struct {
+	replier
+	store    agentStore
+	registry *registry.Registry
+}
+
+func (h *agentAPI) routes() []route {
+	return []route{
+		{"POST /v1/agents", h.create, false},
+		{"PUT /v1/agents", h.create, false},
+		{"GET /v1/agents", h.list, true},
+		{"GET /v1/agents/{id}", h.get, true},
+		{"DELETE /v1/agents/{id}", h.remove, false},
+		{"GET /v1/agents/{id}/memories", h.listMemories, true},
+		{"DELETE /v1/memories/{id}", h.deleteMemory, false},
+	}
+}
+
+func (h *agentAPI) create(w http.ResponseWriter, r *http.Request) {
 	var req CreateAgentRequest
-	if !s.decode(w, r, &req) {
+	if !h.decode(w, r, &req) {
 		return
 	}
 	// Python tools are code files; registering them stays with the SDK.
 	if len(req.PythonTools) > 0 && strings.HasPrefix(r.Header.Get("Authorization"), "Aether-Session ") {
-		s.fail(w, http.StatusForbidden, "forbidden", "register Python tools with the SDK")
+		h.fail(w, http.StatusForbidden, "forbidden", "register Python tools with the SDK")
 		return
 	}
 	expandAgentPaths(&req)
 	a, err := agent.New(req.Name, req.Instructions, req.Model)
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	a.Tools = append(a.Tools, req.Tools...)
@@ -33,114 +63,70 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	if len(req.MCPTools) > 0 {
 		_ = http.NewResponseController(w).SetWriteDeadline(slowDeadline())
 	}
-	// PrepareMCP replaces any grants the client sent with its own.
-	if err := s.Tools.PrepareMCP(r.Context(), &a, req.MCPTools); err != nil {
-		s.error(w, err)
-		return
-	}
-	if err := s.Tools.Prepare(&a); err != nil {
-		s.error(w, err)
-		return
-	}
-	s.agents.Lock()
-	defer s.agents.Unlock()
-	if err := s.checkCodeIsNotWritable(r.Context(), a); err != nil {
-		s.error(w, err)
-		return
-	}
-	provider, _, err := a.ModelRef()
-	if err == nil {
-		_, err = s.Providers.Get(provider)
-	}
-	status := http.StatusCreated
-	switch {
-	case err != nil:
-	case r.Method == http.MethodPut:
-		var stored agent.Agent
-		if stored, err = s.Store.PutAgent(r.Context(), a); err == nil && stored.ID != a.ID {
-			status = http.StatusOK
-		}
-		a = stored
-	default:
-		err = s.Store.CreateAgent(r.Context(), a)
-	}
+	stored, created, err := h.registry.Register(r.Context(), a, req.MCPTools, r.Method == http.MethodPut)
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
-	s.respond(w, status, toAgent(a))
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	h.respond(w, status, toAgent(stored))
 }
 
-// checkCodeIsNotWritable keeps every agent's write folders apart from every
-// agent's tool code.
-func (s *Server) checkCodeIsNotWritable(ctx context.Context, a agent.Agent) error {
-	others, err := s.Store.ListAllAgents(ctx)
+func (h *agentAPI) listMemories(w http.ResponseWriter, r *http.Request) {
+	a, err := h.store.GetAgent(r.Context(), r.PathValue("id"))
 	if err != nil {
-		return err
-	}
-	var writes, code []string
-	for _, o := range others {
-		writes = append(writes, o.WritePaths...)
-		code = append(code, tools.CodeDirs(o)...)
-	}
-	if err := tools.Overlaps(a.WritePaths, append(code, tools.CodeDirs(a)...)); err != nil {
-		return err
-	}
-	return tools.Overlaps(writes, tools.CodeDirs(a))
-}
-
-func (s *Server) listMemories(w http.ResponseWriter, r *http.Request) {
-	a, err := s.Store.GetAgent(r.Context(), r.PathValue("id"))
-	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
-	memories, err := s.Store.Memories(r.Context(), a.Name, "", maxEventsPage)
+	memories, err := h.store.Memories(r.Context(), a.Name, "", maxEventsPage)
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	out := MemoryList{Memories: make([]Memory, 0, len(memories))}
 	for _, m := range memories {
 		out.Memories = append(out.Memories, Memory{ID: m.ID, Text: m.Text, CreatedAt: m.CreatedAt})
 	}
-	s.respond(w, http.StatusOK, out)
+	h.respond(w, http.StatusOK, out)
 }
 
-func (s *Server) deleteMemory(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.DeleteMemory(r.Context(), r.PathValue("id")); err != nil {
-		s.error(w, err)
+func (h *agentAPI) deleteMemory(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.DeleteMemory(r.Context(), r.PathValue("id")); err != nil {
+		h.error(w, err)
 		return
 	}
-	s.respond(w, http.StatusOK, map[string]string{"status": "deleted"})
+	h.respond(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-func (s *Server) removeAgent(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.RemoveAgent(r.Context(), r.PathValue("id")); err != nil {
-		s.error(w, err)
+func (h *agentAPI) remove(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.RemoveAgent(r.Context(), r.PathValue("id")); err != nil {
+		h.error(w, err)
 		return
 	}
-	s.respond(w, http.StatusOK, map[string]string{"status": "removed"})
+	h.respond(w, http.StatusOK, map[string]string{"status": "removed"})
 }
 
-func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
-	agents, err := s.Store.ListAgents(r.Context())
+func (h *agentAPI) list(w http.ResponseWriter, r *http.Request) {
+	agents, err := h.store.ListAgents(r.Context())
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	out := AgentList{Agents: make([]Agent, 0, len(agents))}
 	for _, a := range agents {
 		out.Agents = append(out.Agents, toAgent(a))
 	}
-	s.respond(w, http.StatusOK, out)
+	h.respond(w, http.StatusOK, out)
 }
 
-func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
-	a, err := s.Store.GetAgent(r.Context(), r.PathValue("id"))
+func (h *agentAPI) get(w http.ResponseWriter, r *http.Request) {
+	a, err := h.store.GetAgent(r.Context(), r.PathValue("id"))
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
-	s.respond(w, http.StatusOK, toAgent(a))
+	h.respond(w, http.StatusOK, toAgent(a))
 }

@@ -59,6 +59,41 @@ type StepDecisionRequest struct {
 	Decision string `json:"decision"`
 }
 
+// workflowStore is what the workflow endpoints need, beyond what running one
+// already requires.
+type workflowStore interface {
+	workflow.Store
+	workflow.Agents
+	PutWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error)
+	ListWorkflows(ctx context.Context) ([]workflow.Definition, error)
+	IsCurrentWorkflow(ctx context.Context, id string) (bool, error)
+	RemoveWorkflow(ctx context.Context, id string) error
+	CreateRun(ctx context.Context, run workflow.Run, steps []workflow.RunStep) error
+	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
+}
+
+// workflowAPI serves workflow definitions and their runs.
+type workflowAPI struct {
+	replier
+	store     workflowStore
+	scheduler Scheduler
+	// runner is woken when a run can advance.
+	runner interface{ Wake() }
+}
+
+func (h *workflowAPI) routes() []route {
+	return []route{
+		{"PUT /v1/workflows", h.put, false},
+		{"GET /v1/workflows", h.list, true},
+		{"DELETE /v1/workflows/{id}", h.remove, false},
+		{"POST /v1/workflows/{id}/runs", h.startRun, true},
+		{"GET /v1/workflow-runs", h.listRuns, true},
+		{"GET /v1/workflow-runs/{id}", h.getRun, true},
+		{"POST /v1/workflow-runs/{id}/cancel", h.cancelRun, true},
+		{"POST /v1/workflow-runs/{id}/decision", h.decideRun, true},
+	}
+}
+
 func toWorkflow(d workflow.Definition) Workflow {
 	return Workflow{ID: d.ID, Name: d.Name, Version: d.Version, Steps: d.Steps, CreatedAt: d.CreatedAt}
 }
@@ -70,107 +105,107 @@ func toRun(r workflow.Run, name string) WorkflowRun {
 	}
 }
 
-func (s *Server) putWorkflow(w http.ResponseWriter, r *http.Request) {
+func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
 	var req PutWorkflowRequest
-	if !s.decode(w, r, &req) {
+	if !h.decode(w, r, &req) {
 		return
 	}
 	d, err := workflow.New(req.Name, req.Steps)
 	if err == nil {
-		err = workflow.CheckAgents(r.Context(), s.Store, d)
+		err = workflow.CheckAgents(r.Context(), h.store, d)
 	}
 	if err == nil {
-		d, err = s.Store.PutWorkflow(r.Context(), d)
+		d, err = h.store.PutWorkflow(r.Context(), d)
 	}
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
-	s.respond(w, http.StatusOK, toWorkflow(d))
+	h.respond(w, http.StatusOK, toWorkflow(d))
 }
 
-func (s *Server) listWorkflows(w http.ResponseWriter, r *http.Request) {
-	all, err := s.Store.ListWorkflows(r.Context())
+func (h *workflowAPI) list(w http.ResponseWriter, r *http.Request) {
+	all, err := h.store.ListWorkflows(r.Context())
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	out := WorkflowList{Workflows: make([]Workflow, 0, len(all))}
 	for _, d := range all {
 		out.Workflows = append(out.Workflows, toWorkflow(d))
 	}
-	s.respond(w, http.StatusOK, out)
+	h.respond(w, http.StatusOK, out)
 }
 
-func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
+func (h *workflowAPI) startRun(w http.ResponseWriter, r *http.Request) {
 	var req CreateExecutionRequest
-	if !s.decode(w, r, &req) {
+	if !h.decode(w, r, &req) {
 		return
 	}
-	d, err := s.Store.GetWorkflow(r.Context(), r.PathValue("id"))
+	d, err := h.store.GetWorkflow(r.Context(), r.PathValue("id"))
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
-	if current, err := s.Store.IsCurrentWorkflow(r.Context(), d.ID); err != nil {
-		s.error(w, err)
+	if current, err := h.store.IsCurrentWorkflow(r.Context(), d.ID); err != nil {
+		h.error(w, err)
 		return
 	} else if !current {
-		s.fail(w, http.StatusConflict, "conflict", "that version of the workflow has been replaced")
+		h.fail(w, http.StatusConflict, "conflict", "that version of the workflow has been replaced")
 		return
 	}
-	active, err := s.Store.ActiveRuns(r.Context())
+	active, err := h.store.ActiveRuns(r.Context())
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	if len(active) >= maxQueued {
-		s.fail(w, http.StatusTooManyRequests, "queue_full", "too many workflows are running")
+		h.fail(w, http.StatusTooManyRequests, "queue_full", "too many workflows are running")
 		return
 	}
-	run, steps, err := workflow.Start(r.Context(), s.Store, d, req.Input)
+	run, steps, err := workflow.Start(r.Context(), h.store, d, req.Input)
 	if err == nil {
-		err = s.Store.CreateRun(r.Context(), run, steps)
+		err = h.store.CreateRun(r.Context(), run, steps)
 	}
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
-	s.Workflows.Wake()
-	s.respond(w, http.StatusAccepted, toRun(run, d.Name))
+	h.runner.Wake()
+	h.respond(w, http.StatusAccepted, toRun(run, d.Name))
 }
 
-func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
-	runs, err := s.Store.ListRuns(r.Context(), recentLimit)
+func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
+	runs, err := h.store.ListRuns(r.Context(), recentLimit)
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	out := WorkflowRunList{Runs: make([]WorkflowRun, 0, len(runs))}
 	names := make(map[string]string)
 	for _, run := range runs {
 		if names[run.WorkflowID] == "" {
-			d, err := s.Store.GetWorkflow(r.Context(), run.WorkflowID)
+			d, err := h.store.GetWorkflow(r.Context(), run.WorkflowID)
 			if err != nil {
-				s.error(w, err)
+				h.error(w, err)
 				return
 			}
 			names[run.WorkflowID] = d.Name
 		}
 		out.Runs = append(out.Runs, toRun(run, names[run.WorkflowID]))
 	}
-	s.respond(w, http.StatusOK, out)
+	h.respond(w, http.StatusOK, out)
 }
 
-func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, id string) {
-	run, steps, err := s.Store.GetRun(r.Context(), id)
+func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string) {
+	run, steps, err := h.store.GetRun(r.Context(), id)
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
-	d, err := s.Store.GetWorkflow(r.Context(), run.WorkflowID)
+	d, err := h.store.GetWorkflow(r.Context(), run.WorkflowID)
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	out := toRun(run, d.Name)
@@ -180,60 +215,61 @@ func (s *Server) writeRun(w http.ResponseWriter, r *http.Request, id string) {
 			ExecutionID: st.ExecutionID, Prompt: st.Prompt, Output: st.Output,
 		}
 		if st.State == workflow.StepRunning {
-			x, err := s.Store.GetExecution(r.Context(), st.ExecutionID)
+			x, err := h.store.GetExecution(r.Context(), st.ExecutionID)
 			if err != nil {
-				s.error(w, err)
+				h.error(w, err)
 				return
 			}
 			step.ExecutionState = string(x.State)
 		}
 		out.Steps = append(out.Steps, step)
 	}
-	s.respond(w, http.StatusOK, out)
+	h.respond(w, http.StatusOK, out)
 }
 
-func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
-	s.writeRun(w, r, r.PathValue("id"))
+func (h *workflowAPI) getRun(w http.ResponseWriter, r *http.Request) {
+	h.writeRun(w, r, r.PathValue("id"))
 }
 
-func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
+func (h *workflowAPI) cancelRun(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	executionID, err := s.Store.CancelRun(r.Context(), id)
+	executionID, err := h.store.CancelRun(r.Context(), id)
 	if err != nil {
-		s.error(w, err)
+		h.error(w, err)
 		return
 	}
 	if executionID != "" {
 		// Already cancelled in the store; this stops work in progress, even if
 		// the client has gone.
-		if _, err := s.Scheduler.Cancel(context.WithoutCancel(r.Context()), executionID); err != nil {
-			s.Log.Debug("cancel workflow step", "execution_id", executionID, "error", err)
+		if _, err := h.scheduler.Cancel(context.WithoutCancel(r.Context()), executionID); err != nil {
+			h.log.Debug("cancel workflow step", "execution_id", executionID, "error", err)
 		}
 	}
-	s.writeRun(w, r, id)
+	h.writeRun(w, r, id)
 }
 
-func (s *Server) decideRun(w http.ResponseWriter, r *http.Request) {
+func (h *workflowAPI) decideRun(w http.ResponseWriter, r *http.Request) {
 	var req StepDecisionRequest
-	if !s.decode(w, r, &req) {
+	if !h.decode(w, r, &req) {
 		return
 	}
 	if req.Decision != "approve" && req.Decision != "deny" {
-		s.fail(w, http.StatusBadRequest, "invalid_request", `decision must be "approve" or "deny"`)
+		h.fail(w, http.StatusBadRequest, "invalid_request", `decision must be "approve" or "deny"`)
 		return
 	}
 	id := r.PathValue("id")
-	if err := workflow.Decide(r.Context(), s.Store, id, req.Step, req.Decision == "approve"); err != nil {
-		s.error(w, err)
+	if err := workflow.Decide(r.Context(), h.store, id, req.Step, req.Decision == "approve"); err != nil {
+		h.error(w, err)
 		return
 	}
-	s.Workflows.Wake()
-	s.writeRun(w, r, id)
+	h.runner.Wake()
+	h.writeRun(w, r, id)
 }
-func (s *Server) removeWorkflow(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.RemoveWorkflow(r.Context(), r.PathValue("id")); err != nil {
-		s.error(w, err)
+
+func (h *workflowAPI) remove(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.RemoveWorkflow(r.Context(), r.PathValue("id")); err != nil {
+		h.error(w, err)
 		return
 	}
-	s.respond(w, http.StatusOK, map[string]string{"status": "removed"})
+	h.respond(w, http.StatusOK, map[string]string{"status": "removed"})
 }

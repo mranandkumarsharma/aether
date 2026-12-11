@@ -65,8 +65,11 @@ var modules = map[string]string{
 	"internal/tools/web":     "agent execution tools/toolkit",
 	"internal/worker":        "",
 
-	// Delivery.
-	"internal/api": "agent execution inference mcp memory security tools ui workflow",
+	// Rules that apply however a request arrives.
+	"internal/registry": "agent inference",
+
+	// Delivery. It reaches tools and storage only through its own interfaces.
+	"internal/api": "agent execution inference mcp memory registry security ui workflow",
 	"internal/ui":  "",
 }
 

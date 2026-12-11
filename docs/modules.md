@@ -10,6 +10,7 @@ cannot silently go out of date in the direction that matters.
 cmd/aetherd  (the only place that picks concrete implementations)
     |
     +-- api, ui              delivery over the socket and the web page
+    +-- registry             the rules for registering an agent
     +-- scheduler, workflow  decide what runs next
     +-- execution            the agent loop; sees only interfaces
     +-- inference/*          model providers, behind ModelProvider
@@ -25,6 +26,7 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | Package (`internal/`) | Responsibility |
 |---|---|
 | `agent` | Agent definition and its grants |
+| `registry` | Every rule an agent passes before it is stored |
 | `execution` | Agent loop, state transitions, approvals, recovery |
 | `scheduler` | Running queued executions with bounded concurrency |
 | `workflow` | Fixed sequential steps above executions |
@@ -40,14 +42,36 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | `tools/python`, `mcptool` | The user's Python functions and MCP servers |
 | `mcp` | MCP client protocol |
 | `worker` | One supervised Python process |
-| `storage/sqlite` | Persistence |
+| `storage/sqlite` | Persistence, one type per area |
 | `memory` | Remembered facts, as a type |
-| `api` | HTTP handlers and wire types |
+| `api` | HTTP handlers and wire types, one type per feature |
 | `ui` | Web page assets and browser sessions |
 | `security` | Token, socket, and credential rules |
 | `config`, `id`, `text` | Settings, identifiers, safe display of text |
 
 The CLI is `cmd/aether`, split by the thing each command acts on.
+
+## Inside the API
+
+Each feature is its own type, holding only the interface it needs, so code for
+one feature cannot reach another's data.
+
+| File (`internal/api/`) | Type | May use |
+|---|---|---|
+| `agents.go` | `agentAPI` | Reading and removing agents; the registry |
+| `executions.go`, `approvals.go`, `stream.go` | `runAPI` | Executions, the engine, the scheduler |
+| `workflows.go` | `workflowAPI` | Workflows and their runs |
+| `connections.go` | `connectionAPI` | MCP servers |
+
+A new endpoint goes in its feature's `routes()`. The `true` or `false` there
+says whether an ordinary dashboard session may call it.
+
+## Inside storage
+
+`sqlite.Store` is `Agents`, `Executions`, `Workflows`, `Memory`, and `Servers`
+over one connection. A new query goes on the type for its area. Writes that
+must happen together use one transaction through the package's helpers, such
+as `createExecution` and `transition`.
 
 ## The web page
 

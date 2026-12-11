@@ -2,8 +2,10 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
+	"aether/internal/registry"
 	"aether/internal/ui"
 )
 
@@ -16,38 +18,18 @@ type route struct {
 	browser bool
 }
 
+// routes gathers every feature's endpoints.
 func (s *Server) routes() []route {
-	return []route{
-		{"POST /v1/agents", s.createAgent, false},
-		{"PUT /v1/agents", s.createAgent, false},
-		{"GET /v1/agents", s.listAgents, true},
-		{"GET /v1/agents/{id}", s.getAgent, true},
-		{"DELETE /v1/agents/{id}", s.removeAgent, false},
-		{"DELETE /v1/workflows/{id}", s.removeWorkflow, false},
-		{"GET /v1/agents/{id}/memories", s.listMemories, true},
-		{"DELETE /v1/memories/{id}", s.deleteMemory, false},
-		{"POST /v1/agents/{id}/executions", s.createExecution, true},
-		{"GET /v1/executions", s.listExecutions, true},
-		{"GET /v1/executions/{id}", s.getExecution, true},
-		{"POST /v1/executions/{id}/cancel", s.cancelExecution, true},
-		{"GET /v1/executions/{id}/events", s.listEvents, true},
-		{"GET /v1/executions/{id}/tool-invocations", s.listInvocations, true},
-		{"GET /v1/executions/{id}/approvals", s.listApprovals, true},
-		{"POST /v1/approvals/{id}/decision", s.decide, true},
-		{"POST /v1/tool-invocations/{id}/reconcile", s.reconcile, true},
-		{"POST /v1/ui/codes", s.newCode, false},
-		{"PUT /v1/mcp/servers", s.putServer, false},
-		{"GET /v1/mcp/servers", s.listServers, false},
-		{"DELETE /v1/mcp/servers/{name}", s.deleteServer, false},
-		{"GET /v1/mcp/servers/{name}/tools", s.serverTools, false},
-		{"PUT /v1/workflows", s.putWorkflow, false},
-		{"GET /v1/workflows", s.listWorkflows, true},
-		{"POST /v1/workflows/{id}/runs", s.startRun, true},
-		{"GET /v1/workflow-runs", s.listRuns, true},
-		{"GET /v1/workflow-runs/{id}", s.getRun, true},
-		{"POST /v1/workflow-runs/{id}/cancel", s.cancelRun, true},
-		{"POST /v1/workflow-runs/{id}/decision", s.decideRun, true},
-	}
+	s.build.Do(func() {
+		reply := s.reply()
+		agents := &agentAPI{replier: reply, store: s.Store, registry: registry.New(s.Store, s.Tools, s.Providers)}
+		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop}
+		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows}
+		connections := &connectionAPI{replier: reply, store: s.Store, tools: s.Tools}
+		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
+			[]route{{"POST /v1/ui/codes", s.newCode, false}})
+	})
+	return s.table
 }
 
 // NetworkHandler serves the TCP port, for the dashboard. The installation
@@ -56,7 +38,7 @@ func (s *Server) NetworkHandler() http.Handler {
 	all := s.Handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			s.fail(w, http.StatusUnauthorized, "unauthorized", "use the daemon's local socket")
+			s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "use the daemon's local socket")
 			return
 		}
 		all.ServeHTTP(w, r)
@@ -79,7 +61,7 @@ func (s *Server) Handler() http.Handler {
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
-		s.respond(w, http.StatusOK, map[string]string{"status": "ok"})
+		s.reply().respond(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	if s.Sessions != nil {
 		root.Handle("GET /ui/", ui.Handler())

@@ -23,6 +23,7 @@ const ABILITIES = [
   { key: "git", label: "See git history", hint: "Commits and changes", tools: ["git_log", "git_show"] },
   { key: "command", label: "Run a command", hint: "Asks you first", tools: ["run_command"] },
   { key: "skills", label: "Use skills", hint: "Your instructions", tools: ["load_skill"] },
+  { key: "notify", label: "Show notifications", hint: "Pops up on your Mac, without asking", tools: ["notify"] },
   { key: "time", label: "Know the date", hint: "And the time", tools: ["current_time"], on: true },
 ];
 const has = (agent, ability) => (ability.own || ability.tools).some((t) => agent.tools.includes(t));

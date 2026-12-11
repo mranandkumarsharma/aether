@@ -273,6 +273,7 @@ and `skills_dir=`.
 | `make_folder`, `trash_file` | `-allow-write DIR` | every call |
 | `move_file` | `-allow-write DIR`, plus a reading tool and `-allow` the folder moved from | every call |
 | `current_time` | nothing | no |
+| `notify` | nothing (macOS only) | no: it shows a notification and changes nothing |
 | `recall`, `recall_runs` | nothing | no |
 | `remember` | nothing | every call |
 | `web_fetch` | `-allow-host HOST` | every call |

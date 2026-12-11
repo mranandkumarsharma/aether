@@ -39,7 +39,7 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | `tools/fsguard` | The filesystem boundary every tool goes through |
 | `tools/files`, `edit`, `git` | Reading, changing, and history of allowed folders |
 | `tools/organize` | Creating folders, moving files, and the Trash |
-| `tools/web`, `command`, `skills`, `recall`, `clock` | The other built-in tools (`web` has `web_fetch` and `http_request`) |
+| `tools/web`, `command`, `skills`, `recall`, `clock`, `notify` | The other built-in tools (`web` has `web_fetch` and `http_request`) |
 | `tools/python`, `mcptool` | The user's Python functions and MCP servers |
 | `mcp` | MCP client protocol |
 | `worker` | One supervised Python process |

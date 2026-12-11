@@ -51,7 +51,7 @@ var modules = map[string]string{
 	// The tool runtime, then one package per kind of tool. Kinds do not import
 	// one another.
 	"internal/tools": "agent execution inference mcp text tools/clock tools/command tools/edit tools/files " +
-		"tools/fsguard tools/git tools/mcptool tools/organize tools/python tools/recall tools/skills tools/toolkit tools/web",
+		"tools/fsguard tools/git tools/mcptool tools/notify tools/organize tools/python tools/recall tools/skills tools/toolkit tools/web",
 	"internal/tools/toolkit":  "agent execution",
 	"internal/tools/fsguard":  "",
 	"internal/tools/clock":    "agent execution tools/toolkit",
@@ -60,6 +60,7 @@ var modules = map[string]string{
 	"internal/tools/files":    "agent execution tools/fsguard tools/toolkit",
 	"internal/tools/git":      "agent execution tools/fsguard tools/toolkit",
 	"internal/tools/mcptool":  "agent execution mcp tools/fsguard tools/toolkit github.com/santhosh-tekuri/jsonschema/v6",
+	"internal/tools/notify":   "agent execution tools/toolkit",
 	"internal/tools/organize": "agent execution tools/fsguard tools/toolkit golang.org/x/sys/unix",
 	"internal/tools/python":   "agent execution tools/fsguard tools/toolkit worker",
 	"internal/tools/recall":   "agent execution tools/toolkit",

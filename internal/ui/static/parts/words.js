@@ -21,6 +21,7 @@ const TOOL_WORDS = {
   recall_runs: "Searched earlier runs", remember: "Save to memory", web_fetch: "Read a web page", http_request: "Send a web request",
   run_command: "Run a command", load_skill: "Loaded a skill", find_files: "Found files", make_folder: "Create a folder",
   move_file: "Move a file", trash_file: "Move a file to the Trash", current_time: "Checked the date",
+  notify: "Showed a notification",
 };
 export const toolWords = (name) => TOOL_WORDS[name] || name.replace("__", " › ");
 

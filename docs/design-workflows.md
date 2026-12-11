@@ -189,6 +189,22 @@ calling an MCP server, or fetching a page needs an agent that was given that
 tool and folder, and asks the person the same way. The tool must be one of the
 agent's tools when the workflow is saved, and again when it runs.
 
+`notify` is a built-in tool that shows a notification on the Mac (`osascript`, on
+macOS only): a `message` of up to 400 characters and a `title` of up to 80. It is
+how a workflow says that something failed when nobody is watching:
+
+```json
+"on_error": [{"id": "tell", "type": "tool", "agent": "notifier", "tool": "notify",
+  "arguments": {"title": "Workflow failed", "message": "{{vars.error_step}}: {{vars.error}}"}}]
+```
+
+It is marked read-only, so it asks nothing and may repeat after a crash: a
+notification changes nothing on the Mac, and an unattended run could not wait for
+an answer. That is a choice, and it has a cost: any agent given the tool can pop up
+text without asking, and a loop can pop up many. Only an agent that was given it
+can, its calls count against the run's limits, and the text is passed to the
+script as arguments, never as part of it, with control characters removed.
+
 `http_request` is a built-in tool for sending data (`POST`, `PUT`, `PATCH`,
 `DELETE`) to a site on the agent's allowed hosts. It follows `web_fetch`'s
 rules, and adds these: every request is approved, with the body shown; headers

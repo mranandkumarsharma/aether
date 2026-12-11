@@ -262,3 +262,16 @@ func TestCurrentTime(t *testing.T) {
 		}
 	}
 }
+
+func TestNotifyIsABuiltInThatNeedsNoApproval(t *testing.T) {
+	e := newEnv(t)
+	a := e.agent(t, agent.Agent{Tools: []string{"notify"}})
+	if _, readOnly, ask, found := e.r.Info(a, "notify"); !found || !readOnly || ask {
+		t.Errorf("notify: found %v, read-only %v, ask %v", found, readOnly, ask)
+	}
+	// An agent that was not given the tool cannot use it.
+	other := e.agent(t, agent.Agent{Tools: []string{"current_time"}})
+	if _, err := e.call(t, other, "notify", `{"message":"hi"}`); err == nil {
+		t.Error("an agent without the tool used it")
+	}
+}

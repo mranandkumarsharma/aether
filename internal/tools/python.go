@@ -106,7 +106,7 @@ func (r *Runtime) prepareCustom(a *agent.Agent) error {
 // CodeDirs are the folders whose contents run as an agent's tools. No agent may
 // have write access to them: it could rewrite the code that runs.
 func CodeDirs(a agent.Agent) []string {
-	var out []string
+	out := protectedDirs(a)
 	for _, c := range a.Custom {
 		out = append(out,
 			filepath.Dir(c.Module),

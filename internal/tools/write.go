@@ -28,17 +28,28 @@ const (
 	absent          = "absent"
 )
 
-func (r *Runtime) writeTool() tool {
-	return tool{
-		name: "write_file", version: "1",
-		description: "Create a text file, or replace all of its contents. The user must approve each change. " +
-			"The folder it goes in must already exist.",
-		params: []param{
-			{name: "path", kind: "string", required: true, description: "File such as \"drafts/note.md\"."},
-			{name: "content", kind: "string", required: true, description: "The complete new contents of the file."},
+func (r *Runtime) writeTools() []tool {
+	path := param{name: "path", kind: "string", required: true, description: "File such as \"drafts/note.md\"."}
+	return []tool{
+		{
+			name: "write_file", version: "1", needs: needsWrite,
+			description: "Create a text file, or replace all of its contents. The user must approve each change. " +
+				"The folder it goes in must already exist.",
+			params: []param{path,
+				{name: "content", kind: "string", required: true, description: "The complete new contents of the file."}},
+			timeout: 10 * time.Second, maxOutput: maxToolOutput,
+			run: r.writeFile, preview: r.previewWrite,
 		},
-		timeout: 10 * time.Second, maxOutput: maxToolOutput,
-		run: r.writeFile, preview: r.previewWrite,
+		{
+			name: "edit_file", version: "1", needs: needsWrite,
+			description: "Change part of a text file by replacing one piece of text with another. " +
+				"The user must approve each change.",
+			params: []param{path,
+				{name: "old_text", kind: "string", required: true, description: "Exact text to replace; it must appear once."},
+				{name: "new_text", kind: "string", required: true, description: "What to put in its place."}},
+			timeout: 10 * time.Second, maxOutput: maxToolOutput,
+			run: r.writeFile, preview: r.previewWrite,
+		},
 	}
 }
 
@@ -73,15 +84,17 @@ func hidden(r rune) bool {
 	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
 }
 
-// target opens a writable location. The caller must close its root.
+// target opens a writable location and works out the file's new contents, from
+// either "content" or an "old_text" replacement. The caller closes its root.
 func (r *Runtime) target(a agent.Agent, args arguments) (target, string, error) {
 	request, _ := args["path"].(string)
-	content, _ := args["content"].(string)
+	content, whole := args["content"].(string)
+	before, _ := args["old_text"].(string)
+	after, _ := args["new_text"].(string)
+	unsafe := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsFunc(s, hidden) }
 	var t target
 	switch {
-	case len(content) > maxWriteBytes:
-		return t, "", fmt.Errorf("content must be at most %d bytes", maxWriteBytes)
-	case !utf8.ValidString(content) || strings.ContainsFunc(content, hidden):
+	case unsafe(content) || unsafe(after):
 		return t, "", errors.New("content must be plain text without control or text-direction characters")
 	case strings.ContainsFunc(request, func(c rune) bool { return c == '\n' || c == '\t' || hidden(c) }):
 		return t, "", errors.New("path contains characters that are not allowed")
@@ -94,9 +107,24 @@ func (r *Runtime) target(a agent.Agent, args arguments) (target, string, error) 
 		return t, "", err
 	}
 	t = target{root: root, name: name, shown: request, mode: 0o644}
-	if err := t.load(); err != nil {
+	fail := func(err error) (target, string, error) {
 		root.Close()
 		return target{}, "", err
+	}
+	if err := t.load(); err != nil {
+		return fail(err)
+	}
+	if !whole {
+		switch {
+		case !t.exists:
+			return fail(errors.New("there is no file to edit"))
+		case before == "" || strings.Count(string(t.old), before) != 1:
+			return fail(errors.New("old_text must appear exactly once in the file"))
+		}
+		content = strings.Replace(string(t.old), before, after, 1)
+	}
+	if len(content) > maxReplaceBytes || (whole && len(content) > maxWriteBytes) {
+		return fail(fmt.Errorf("content must be at most %d bytes", maxWriteBytes))
 	}
 	return t, content, nil
 }
@@ -208,6 +236,9 @@ func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
 	if err != nil || t.readOnly {
 		return ""
 	}
+	if before, ok := args["old_text"].(string); ok {
+		return r.observeEdit(a, args, before)
+	}
 	target, content, err := r.target(a, args)
 	if err != nil {
 		return "the file cannot be inspected: " + err.Error()
@@ -220,6 +251,30 @@ func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
 		return "the file currently has the requested contents"
 	default:
 		return "the file does not have the requested contents"
+	}
+}
+
+// observeEdit looks for the old and new text, since a finished edit can no
+// longer be recomputed from the old text.
+func (r *Runtime) observeEdit(a agent.Agent, args arguments, before string) string {
+	request, _ := args["path"].(string)
+	after, _ := args["new_text"].(string)
+	root, name, err := r.openIn(a.WritePaths, request, false)
+	if err != nil {
+		return "the file cannot be inspected: " + err.Error()
+	}
+	defer root.Close()
+	t := target{root: root, name: name}
+	if err := t.load(); err != nil || !t.exists {
+		return "the file cannot be inspected"
+	}
+	switch old := string(t.old); {
+	case strings.Contains(old, after) && !strings.Contains(old, before):
+		return "the file appears to contain the edit"
+	case strings.Contains(old, before):
+		return "the file still contains the old text"
+	default:
+		return "the file contains neither the old nor the new text"
 	}
 }
 

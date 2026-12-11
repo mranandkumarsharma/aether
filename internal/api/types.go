@@ -20,6 +20,7 @@ type CreateAgentRequest struct {
 	// PythonTools are functions the daemon runs in worker processes. Their
 	// module_hash is ignored and computed by the daemon.
 	PythonTools []agent.CustomTool `json:"python_tools,omitempty"`
+	agent.Options
 }
 
 type Agent struct {
@@ -32,11 +33,22 @@ type Agent struct {
 	AllowedPaths []string           `json:"allowed_paths"`
 	WritePaths   []string           `json:"write_paths"`
 	PythonTools  []agent.CustomTool `json:"python_tools"`
-	CreatedAt    time.Time          `json:"created_at"`
+	agent.Options
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type AgentList struct {
 	Agents []Agent `json:"agents"`
+}
+
+type Memory struct {
+	ID        string    `json:"id"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type MemoryList struct {
+	Memories []Memory `json:"memories"`
 }
 
 type ExecutionList struct {
@@ -131,7 +143,7 @@ func toAgent(a agent.Agent) Agent {
 	return Agent{
 		ID: a.ID, Name: a.Name, Version: a.Version,
 		Instructions: a.Instructions, Model: a.Model, Tools: a.Tools,
-		AllowedPaths: a.AllowedPaths, WritePaths: a.WritePaths, PythonTools: a.Custom,
+		AllowedPaths: a.AllowedPaths, WritePaths: a.WritePaths, PythonTools: a.Custom, Options: a.Options,
 		CreatedAt: a.CreatedAt,
 	}
 }

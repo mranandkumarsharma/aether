@@ -18,6 +18,7 @@ import (
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/inference"
+	"aether/internal/storage/sqlite"
 	"aether/internal/tools"
 )
 
@@ -39,6 +40,8 @@ type Store interface {
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
 	ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]execution.Event, error)
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
+	Memories(ctx context.Context, agentName, query string, limit int) ([]sqlite.Memory, error)
+	DeleteMemory(ctx context.Context, id string) error
 	ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error)
 }
 
@@ -80,6 +83,8 @@ func (s *Server) Handler() http.Handler {
 	private.HandleFunc("POST /v1/agents", s.createAgent)
 	private.HandleFunc("PUT /v1/agents", s.createAgent)
 	private.HandleFunc("GET /v1/executions", s.listExecutions)
+	private.HandleFunc("GET /v1/agents/{id}/memories", s.listMemories)
+	private.HandleFunc("DELETE /v1/memories/{id}", s.deleteMemory)
 	private.HandleFunc("GET /v1/agents", s.listAgents)
 	private.HandleFunc("GET /v1/agents/{id}", s.getAgent)
 	private.HandleFunc("POST /v1/agents/{id}/executions", s.createExecution)
@@ -125,6 +130,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	a.AllowedPaths = append(a.AllowedPaths, req.AllowedPaths...)
 	a.WritePaths = append(a.WritePaths, req.WritePaths...)
 	a.Custom = append(a.Custom, req.PythonTools...)
+	a.Options = req.Options
 	if err := s.Tools.Prepare(&a); err != nil {
 		s.error(w, err)
 		return
@@ -174,6 +180,32 @@ func (s *Server) checkCodeIsNotWritable(ctx context.Context, a agent.Agent) erro
 		return err
 	}
 	return tools.Overlaps(writes, tools.CodeDirs(a))
+}
+
+func (s *Server) listMemories(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Store.GetAgent(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	memories, err := s.Store.Memories(r.Context(), a.Name, "", maxEventsPage)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	out := MemoryList{Memories: make([]Memory, 0, len(memories))}
+	for _, m := range memories {
+		out.Memories = append(out.Memories, Memory{ID: m.ID, Text: m.Text, CreatedAt: m.CreatedAt})
+	}
+	s.respond(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteMemory(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.DeleteMemory(r.Context(), r.PathValue("id")); err != nil {
+		s.error(w, err)
+		return
+	}
+	s.respond(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func (s *Server) listExecutions(w http.ResponseWriter, r *http.Request) {
@@ -395,7 +427,8 @@ func (s *Server) error(w http.ResponseWriter, err error) {
 	case errors.Is(err, agent.ErrInvalid), errors.Is(err, inference.ErrUnknownProvider):
 		s.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, agent.ErrNotFound), errors.Is(err, execution.ErrNotFound),
-		errors.Is(err, execution.ErrApprovalNotFound), errors.Is(err, execution.ErrToolNotFound):
+		errors.Is(err, execution.ErrApprovalNotFound), errors.Is(err, execution.ErrToolNotFound),
+		errors.Is(err, sqlite.ErrMemoryNotFound):
 		s.fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, agent.ErrExists), errors.Is(err, execution.ErrConflict):
 		s.fail(w, http.StatusConflict, "conflict", err.Error())

@@ -85,7 +85,7 @@ func run(log *slog.Logger) error {
 		"groq":   groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
 		"gemini": gemini.New(security.ProviderKey("GEMINI_API_KEY", "aether-gemini")),
 	}
-	toolRuntime, err := tools.New(cfg.Home)
+	toolRuntime, err := tools.New(cfg.Home, store)
 	if err != nil {
 		return err
 	}

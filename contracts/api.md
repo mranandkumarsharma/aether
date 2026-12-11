@@ -17,6 +17,8 @@ Every endpoint except `GET /v1/health` requires
 | `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?, python_tools?}` | `201` Agent |
 | `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
 | `GET /v1/executions`                 |                                   | `200` `{executions}`, newest 50 |
+| `GET /v1/agents/{id}/memories`       |                                   | `200` `{memories}`  |
+| `DELETE /v1/memories/{id}`           |                                   | `200`               |
 | `GET /v1/agents`                     |                                   | `200` `{agents}`    |
 | `GET /v1/agents/{id}`                |                                   | `200` Agent         |
 | `POST /v1/agents/{id}/executions`    | `{input}`                         | `202` Execution     |
@@ -42,6 +44,11 @@ Every endpoint except `GET /v1/health` requires
     description?, required}` with type `string`, `integer`, `number`, or
     `boolean`. Paths are absolute. The daemon adds `module_hash` and lists the
     tool in `tools`.
+-   Further built-in tools: `edit_file` (needs `write_paths`), `git_log` and
+    `git_show` (`allowed_paths`), `recall`, `remember`, `web_fetch`
+    (`allowed_hosts`), `run_command` (`commands` as `[{name, argv}]` and
+    `command_dir`), and `load_skill` (`skills_dir`). `argv[0]` is an absolute
+    path. A setting no tool uses is rejected.
 -   `PUT` replaces nothing: a changed definition is a new agent with a new
     `id` and the next `version`. Earlier executions keep theirs.
 -   At most 100 executions may be queued; further ones get `429 queue_full`.

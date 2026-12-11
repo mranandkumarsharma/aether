@@ -53,7 +53,7 @@ func newWriter(t *testing.T) writer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	runtime, err := tools.New(data)
+	runtime, err := tools.New(data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

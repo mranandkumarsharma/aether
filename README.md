@@ -158,6 +158,42 @@ in `RECOVERY_REQUIRED`:
 
 A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 
+## Skills
+
+Give an agent skills with `-tools`, plus the setting each one needs. Python:
+the same names in `tools=`, with `allow_hosts=`, `commands=`, `command_dir=`,
+and `skills_dir=`.
+
+| Skill | Needs | Approval |
+| ----- | ----- | -------- |
+| `list_files`, `read_file`, `search_files` | `-allow DIR` | no |
+| `git_log`, `git_show` | `-allow DIR` (the repository root) | no |
+| `write_file`, `edit_file` | `-allow-write DIR` | every call |
+| `recall` | nothing | no |
+| `remember` | nothing | every call |
+| `web_fetch` | `-allow-host HOST` | if the agent has other tools |
+| `run_command` | `-command NAME="..." -command-dir DIR` | every call |
+| `load_skill` | `-skills DIR` | no |
+
+```bash
+./bin/aether agent create -name dev -model groq:openai/gpt-oss-120b \
+    -tools git_log,git_show,recall,remember,load_skill,run_command \
+    -allow . -skills ./examples/skills \
+    -command test="go test ./..." -command-dir .
+```
+
+-   **Memory** belongs to the agent's name. See and delete it with
+    `aether memory list NAME` and `aether memory forget ID`. `recall` also
+    searches that agent's completed runs.
+-   **web_fetch** reads only the listed hosts over https, never addresses on
+    your machine or network. The site sees the address requested.
+-   **run_command** runs your command exactly as written, with no shell; the
+    model only picks which. It is not sandboxed. No agent may have write access
+    to the command folder, so one cannot write code and then run it.
+-   **Skill packs** are folders `<name>/SKILL.md`. Their text becomes
+    instructions to the model, so use only packs you trust.
+-   Agents cannot write to skill or command folders.
+
 ## File tools
 
 -   `list_files`, `read_file`, and `search_files` only reach folders given with `-allow`. The
@@ -212,7 +248,7 @@ uv run --no-project --python 3.12 --with pytest \
 -   Each execution starts a new session; earlier runs are not carried over.
 -   Model replies arrive whole; only execution events are streamed.
 -   `run` still polls; use `execution watch` to follow events.
--   No built-in tool can delete files or run commands.
+-   No built-in tool can delete files or run commands you did not write.
 -   macOS only. Not security reviewed, there is no installer, and the database
     is not encrypted.
 -   Approvals do not expire.

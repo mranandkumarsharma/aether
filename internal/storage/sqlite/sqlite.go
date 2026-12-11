@@ -129,13 +129,13 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 
 type row interface{ Scan(...any) error }
 
-const agentColumns = `id, name, version, instructions, model, tools, allowed_paths, write_paths, python_tools, created_at`
+const agentColumns = `id, name, version, instructions, model, tools, allowed_paths, write_paths, python_tools, options, created_at`
 
 func scanAgent(r row) (agent.Agent, error) {
 	var a agent.Agent
 	var created int64
-	var tools, paths, writes, custom string
-	if err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Instructions, &a.Model, &tools, &paths, &writes, &custom, &created); err != nil {
+	var tools, paths, writes, custom, options string
+	if err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Instructions, &a.Model, &tools, &paths, &writes, &custom, &options, &created); err != nil {
 		return a, err
 	}
 	a.CreatedAt = fromNanos(created)
@@ -145,6 +145,7 @@ func scanAgent(r row) (agent.Agent, error) {
 		json.Unmarshal([]byte(paths), &a.AllowedPaths),
 		json.Unmarshal([]byte(writes), &a.WritePaths),
 		json.Unmarshal([]byte(custom), &a.Custom),
+		json.Unmarshal([]byte(options), &a.Options),
 	); err != nil {
 		return a, fmt.Errorf("decode agent permissions: %w", err)
 	}
@@ -156,8 +157,8 @@ type executor interface {
 }
 
 func insertAgent(ctx context.Context, db executor, a agent.Agent) error {
-	var encoded [4]string
-	for i, v := range []any{a.Tools, a.AllowedPaths, a.WritePaths, a.Custom} {
+	var encoded [5]string
+	for i, v := range []any{a.Tools, a.AllowedPaths, a.WritePaths, a.Custom, a.Options} {
 		data, err := json.Marshal(v)
 		if err != nil {
 			return fmt.Errorf("encode agent: %w", err)
@@ -165,9 +166,9 @@ func insertAgent(ctx context.Context, db executor, a agent.Agent) error {
 		encoded[i] = string(data)
 	}
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Name, a.Version, a.Instructions, a.Model,
-		encoded[0], encoded[1], encoded[2], encoded[3], a.CreatedAt.UnixNano())
+		encoded[0], encoded[1], encoded[2], encoded[3], encoded[4], a.CreatedAt.UnixNano())
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: agents.name") {
 		return fmt.Errorf("%w: %q", agent.ErrExists, a.Name)
 	}

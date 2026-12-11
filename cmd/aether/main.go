@@ -13,12 +13,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
 
+	"aether/internal/agent"
 	"aether/internal/api"
 	"aether/internal/config"
 	"aether/internal/security"
@@ -27,9 +29,12 @@ import (
 const usage = `usage:
   aether agent create -name NAME -model PROVIDER:MODEL [-instructions TEXT]
                       [-tools list_files,read_file,search_files,write_file]
-                      [-allow DIR ...] [-allow-write DIR ...]
+                      [-allow DIR ...] [-allow-write DIR ...] [-allow-host HOST ...]
+                      [-command NAME="PROG ARGS" -command-dir DIR] [-skills DIR]
   aether agent list
   aether run AGENT_NAME INPUT
+  aether memory list AGENT_NAME
+  aether memory forget MEMORY_ID
   aether execution list
   aether execution inspect EXECUTION_ID
   aether execution watch EXECUTION_ID
@@ -130,6 +135,10 @@ func run(ctx context.Context, args []string) error {
 		return listAgents(ctx)
 	case len(args) == 3 && args[0] == "run":
 		return runAgent(ctx, args[1], args[2])
+	case command == "memory list" && len(args) == 3:
+		return listMemories(ctx, args[2])
+	case command == "memory forget" && len(args) == 3:
+		return forgetMemory(ctx, args[2])
 	case command == "execution list" && len(args) == 2:
 		return listExecutions(ctx)
 	case command == "execution inspect" && len(args) == 3:
@@ -167,6 +176,35 @@ func createAgent(ctx context.Context, args []string) error {
 	flags.Func("allow-write", "directory write_file may change, with approval (repeatable)", func(v string) error {
 		dir, err := filepath.Abs(v)
 		req.WritePaths = append(req.WritePaths, dir)
+		return err
+	})
+	flags.Func("allow-host", "site web_fetch may read (repeatable)", func(v string) error {
+		req.Hosts = append(req.Hosts, v)
+		return nil
+	})
+	flags.Func("command", "NAME=\"program args\" that run_command may run (repeatable)", func(v string) error {
+		name, line, ok := strings.Cut(v, "=")
+		argv := strings.Fields(line)
+		if !ok || len(argv) == 0 {
+			return errors.New(`use NAME="program args"`)
+		}
+		// Resolved with this shell's PATH, which the daemon may not share.
+		program, err := exec.LookPath(argv[0])
+		if err != nil {
+			return err
+		}
+		if argv[0], err = filepath.Abs(program); err != nil {
+			return err
+		}
+		req.Commands = append(req.Commands, agent.Command{Name: name, Argv: argv})
+		return nil
+	})
+	flags.Func("command-dir", "folder the commands run in", func(v string) (err error) {
+		req.CommandDir, err = filepath.Abs(v)
+		return err
+	})
+	flags.Func("skills", "folder of skill packs for load_skill", func(v string) (err error) {
+		req.SkillsDir, err = filepath.Abs(v)
 		return err
 	})
 	if err := flags.Parse(args); err != nil {
@@ -257,6 +295,47 @@ func runAgent(ctx context.Context, name, input string) error {
 			return fmt.Errorf("check execution %s: %w", x.ID, err)
 		}
 	}
+}
+
+func agentID(ctx context.Context, c *client, name string) (string, error) {
+	var list api.AgentList
+	if err := c.do(ctx, http.MethodGet, "/v1/agents", nil, &list); err != nil {
+		return "", err
+	}
+	for _, a := range list.Agents {
+		if a.Name == name {
+			return a.ID, nil
+		}
+	}
+	return "", fmt.Errorf("no agent named %q", name)
+}
+
+func listMemories(ctx context.Context, name string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	id, err := agentID(ctx, c, name)
+	if err != nil {
+		return err
+	}
+	var list api.MemoryList
+	if err := c.do(ctx, http.MethodGet, "/v1/agents/"+url.PathEscape(id)+"/memories", nil, &list); err != nil {
+		return err
+	}
+	for _, m := range list.Memories {
+		fmt.Printf("%s  %s  %s\n", m.ID, m.CreatedAt.Local().Format("01-02 15:04"), printable(m.Text))
+	}
+	return nil
+}
+
+func forgetMemory(ctx context.Context, id string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var out map[string]string
+	return c.do(ctx, http.MethodDelete, "/v1/memories/"+url.PathEscape(id), nil, &out)
 }
 
 func listExecutions(ctx context.Context) error {

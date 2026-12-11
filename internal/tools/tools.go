@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,7 +38,11 @@ type tool struct {
 	timeout   time.Duration
 	maxOutput int
 	run       func(ctx context.Context, a agent.Agent, args arguments, c execution.Call) (string, error)
-	// preview is required for tools that are not read-only.
+	// needs is what the agent must be given to use this tool.
+	needs int
+	// ask requires approval for a read-only tool in some configurations.
+	ask func(a agent.Agent) bool
+	// preview is required for tools that need approval.
 	preview func(a agent.Agent, args arguments) (summary, precondition string, err error)
 }
 
@@ -50,19 +55,27 @@ type Runtime struct {
 	protected string
 	// workers bounds the Python processes running at once.
 	workers chan struct{}
+	memory  Memory
+	web     *http.Client
+}
+
+// needsApproval reports whether each call must be approved by a person.
+func (t tool) needsApproval(a agent.Agent) bool {
+	return !t.readOnly || (t.ask != nil && t.ask(a))
 }
 
 var _ execution.Tools = (*Runtime)(nil)
 
 // New returns a runtime with the built-in file tools. protected is Aether's
 // data directory, which must exist.
-func New(protected string) (*Runtime, error) {
+func New(protected string, memory Memory) (*Runtime, error) {
 	resolved, err := resolveDir(protected)
 	if err != nil {
 		return nil, fmt.Errorf("resolve data directory: %w", err)
 	}
-	r := &Runtime{protected: resolved, workers: make(chan struct{}, maxWorkers)}
-	r.tools = append(r.fileTools(), r.writeTool())
+	r := &Runtime{protected: resolved, workers: make(chan struct{}, maxWorkers), memory: memory, web: webClient()}
+	r.tools = slices.Concat(r.fileTools(), r.writeTools(), r.memoryTools(), r.gitTools(),
+		[]tool{r.webTool(), r.commandTool(), r.skillTool()})
 	return r, nil
 }
 
@@ -103,23 +116,8 @@ func (r *Runtime) Prepare(a *agent.Agent) error {
 		}
 		seen[name] = true
 	}
-	reads, writes := false, false
-	for _, name := range a.Tools {
-		// Only built-in tools are given folders.
-		t, builtin := r.find(name)
-		switch {
-		case !builtin:
-		case t.readOnly:
-			reads = true
-		default:
-			writes = true
-		}
-	}
-	if reads != (len(a.AllowedPaths) > 0) {
-		return fmt.Errorf("%w: tools that read files and allowed paths must be given together", agent.ErrInvalid)
-	}
-	if writes != (len(a.WritePaths) > 0) {
-		return fmt.Errorf("%w: write_file and write paths must be given together", agent.ErrInvalid)
+	if err := r.prepareOptions(a); err != nil {
+		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
 	}
 	readable, err := r.allowedRoots(a.AllowedPaths)
 	if err != nil {
@@ -168,23 +166,32 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 		if err != nil {
 			continue // Unreachable: the schema holds only strings and slices.
 		}
-		// Only folder names are sent, not their location on this machine.
-		folders := a.AllowedPaths
-		if !t.readOnly {
-			folders = a.WritePaths
-		}
 		description := t.description
-		if _, builtin := r.find(name); builtin {
-			description += " Available folders: " + strings.Join(rootNames(folders), ", ") + "."
+		switch t.needs {
+		// Only folder names are sent, not their location on this machine.
+		case needsRead:
+			description += " Available folders: " + strings.Join(rootNames(a.AllowedPaths), ", ") + "."
+		case needsWrite:
+			description += " Available folders: " + strings.Join(rootNames(a.WritePaths), ", ") + "."
+		case needsHosts:
+			description += " Allowed sites: " + strings.Join(a.Options.Hosts, ", ") + "."
+		case needsCommands:
+			var names []string
+			for _, c := range a.Options.Commands {
+				names = append(names, c.Name)
+			}
+			description += " Commands: " + strings.Join(names, ", ") + "."
+		case needsSkills:
+			description += " Skills: " + skillList(a.Options.SkillsDir) + "."
 		}
 		out = append(out, inference.ToolDefinition{Name: t.name, Description: description, Parameters: schema})
 	}
 	return out
 }
 
-func (r *Runtime) Info(a agent.Agent, name string) (string, bool, bool) {
+func (r *Runtime) Info(a agent.Agent, name string) (string, bool, bool, bool) {
 	t, ok := r.lookup(a, name)
-	return t.version, t.readOnly, ok
+	return t.version, t.readOnly, ok && t.needsApproval(a), ok
 }
 
 func (r *Runtime) Permitted(a agent.Agent, name string) bool {
@@ -286,8 +293,8 @@ func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (
 	if err != nil {
 		return "", err
 	}
-	// Fail closed: a change needs the precondition its approval recorded.
-	if !t.readOnly && c.Precondition == "" {
+	// Fail closed: an approved call carries the precondition it recorded.
+	if t.needsApproval(a) && c.Precondition == "" {
 		return "", errors.New("this call was not approved")
 	}
 	if err := ctx.Err(); err != nil {

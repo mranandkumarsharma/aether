@@ -34,7 +34,7 @@ func newHandler(t *testing.T) http.Handler {
 	}
 	t.Cleanup(func() { store.Close() })
 	providers := inference.Registry{"fake": fake.Provider{}}
-	runtime, err := tools.New(t.TempDir())
+	runtime, err := tools.New(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

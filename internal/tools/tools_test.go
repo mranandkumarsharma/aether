@@ -46,7 +46,7 @@ func setup(t *testing.T) (*Runtime, agent.Agent, string) {
 	if err := syscall.Mkfifo(filepath.Join(notes, "pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(filepath.Join(base, "data"))
+	r, err := New(filepath.Join(base, "data"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

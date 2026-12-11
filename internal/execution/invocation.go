@@ -82,9 +82,10 @@ type Call struct {
 // permissions and validation itself, whatever was checked before.
 type Tools interface {
 	Definitions(a agent.Agent) []inference.ToolDefinition
-	// Info describes a registered tool. One that is not read-only needs
-	// approval before every call.
-	Info(a agent.Agent, name string) (version string, readOnly bool, ok bool)
+	// Info describes a registered tool. readOnly calls may be repeated after a
+	// crash. needsApproval calls wait for a person; it is true for every tool
+	// that is not read-only.
+	Info(a agent.Agent, name string) (version string, readOnly, needsApproval, ok bool)
 	Permitted(a agent.Agent, name string) bool
 	Validate(a agent.Agent, name, arguments string) error
 	// Preview describes the change a call would make, for approval.

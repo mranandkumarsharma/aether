@@ -37,14 +37,14 @@ const (
 func (r *Runtime) fileTools() []tool {
 	return []tool{
 		{
-			name: "list_files", version: "1", readOnly: true,
+			name: "list_files", version: "1", readOnly: true, needs: needsRead,
 			description: "List the files in a folder.",
 			params: []param{{name: "path", kind: "string",
 				description: "Folder such as \"docs\" or \"docs/guides\". Omit to list the available folders."}},
 			timeout: 10 * time.Second, maxOutput: maxToolOutput, run: r.listFiles,
 		},
 		{
-			name: "read_file", version: "1", readOnly: true,
+			name: "read_file", version: "1", readOnly: true, needs: needsRead,
 			description: "Read part of a text file.",
 			params: []param{
 				{name: "path", kind: "string", required: true, description: "File such as \"docs/readme.md\"."},
@@ -53,7 +53,7 @@ func (r *Runtime) fileTools() []tool {
 			timeout: 10 * time.Second, maxOutput: maxToolOutput, run: r.readFile,
 		},
 		{
-			name: "search_files", version: "1", readOnly: true,
+			name: "search_files", version: "1", readOnly: true, needs: needsRead,
 			description: "Find lines containing some text, ignoring case. Use this to locate information in large files. " +
 				"Each match gives the offset to pass to read_file.",
 			params: []param{

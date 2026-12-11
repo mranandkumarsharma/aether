@@ -316,7 +316,7 @@ func (e *Engine) newInvocations(a agent.Agent, executionID string, iteration int
 			return nil, errors.New("model returned an oversized tool call")
 		}
 		// An unregistered tool is never treated as safe to repeat.
-		version, readOnly, _ := e.tools.Info(a, call.Name)
+		version, readOnly, _, _ := e.tools.Info(a, call.Name)
 		out = append(out, ToolInvocation{
 			ID: id.New("tool"), ExecutionID: executionID, CallID: call.ID,
 			Iteration: iteration, Ordinal: n, Name: call.Name, Version: version,
@@ -369,6 +369,10 @@ func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvo
 		return err
 	}
 
+	// A call needs approval if it changed something, or the runtime says so.
+	_, _, ask, _ := e.tools.Info(a, i.Name)
+	ask = ask || !i.ReadOnly
+
 	if state == InvocationRequested {
 		if !e.tools.Permitted(a, i.Name) {
 			return false, move(ctx, InvocationDenied, "", "this agent is not allowed to use that tool")
@@ -376,7 +380,7 @@ func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvo
 		if err := e.tools.Validate(a, i.Name, i.Arguments); err != nil {
 			return false, move(ctx, InvocationFailed, "", err.Error())
 		}
-		if !i.ReadOnly {
+		if ask {
 			summary, precondition, err := e.tools.Preview(callCtx, a, i.Name, i.Arguments)
 			if err != nil && ctx.Err() != nil {
 				return false, ctx.Err()
@@ -392,7 +396,7 @@ func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvo
 	}
 
 	call := Call{InvocationID: i.ID, Name: i.Name, Arguments: i.Arguments}
-	if !i.ReadOnly {
+	if ask {
 		// Checked here as well as at decision time, so nothing else can
 		// authorize a change.
 		approval, found, err := e.store.ApprovalFor(ctx, i.ID)

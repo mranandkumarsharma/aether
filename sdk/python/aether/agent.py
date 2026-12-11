@@ -4,6 +4,7 @@ import dataclasses
 import inspect
 import os
 import pathlib
+import shutil
 import sys
 import time
 import urllib.parse
@@ -17,7 +18,20 @@ from .errors import (
     RecoveryRequired,
 )
 
-BUILTIN_TOOLS = ("list_files", "read_file", "search_files", "write_file")
+BUILTIN_TOOLS = (
+    "list_files",
+    "read_file",
+    "search_files",
+    "write_file",
+    "edit_file",
+    "git_log",
+    "git_show",
+    "recall",
+    "remember",
+    "web_fetch",
+    "run_command",
+    "load_skill",
+)
 _SDK_PATH = str(pathlib.Path(__file__).resolve().parent.parent)
 _POLL_SECONDS = 0.2
 
@@ -119,13 +133,42 @@ class Agent:
     `if __name__ == "__main__":`.
     """
 
-    def __init__(self, name, model, tools=(), instructions="", allow=(), allow_write=(), client=None):
+    def __init__(
+        self,
+        name,
+        model,
+        tools=(),
+        instructions="",
+        allow=(),
+        allow_write=(),
+        allow_hosts=(),
+        commands=None,
+        command_dir=None,
+        skills_dir=None,
+        client=None,
+    ):
+        """commands maps a name to a list such as ["go", "test", "./..."]."""
         self.name = name
         self.model = model
         self.instructions = instructions
         self._client = client
         self._allow = [os.path.abspath(p) for p in allow]
         self._allow_write = [os.path.abspath(p) for p in allow_write]
+        self._options = {}
+        if allow_hosts:
+            self._options["allowed_hosts"] = list(allow_hosts)
+        if commands:
+            resolved = []
+            for command_name, argv in commands.items():
+                program = shutil.which(argv[0])
+                if not program:
+                    raise ValueError(f"command {command_name!r}: {argv[0]!r} was not found")
+                resolved.append({"name": command_name, "argv": [os.path.abspath(program), *argv[1:]]})
+            self._options["commands"] = resolved
+        if command_dir:
+            self._options["command_dir"] = os.path.abspath(command_dir)
+        if skills_dir:
+            self._options["skills_dir"] = os.path.abspath(skills_dir)
         self._builtins = []
         self._functions = []
         for item in tools:
@@ -161,6 +204,7 @@ class Agent:
             "allowed_paths": self._allow,
             "write_paths": self._allow_write,
             "python_tools": python_tools,
+            **self._options,
         }
 
     def register(self):

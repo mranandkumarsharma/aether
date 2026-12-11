@@ -1,0 +1,188 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"aether/internal/agent"
+	"aether/internal/execution"
+)
+
+const (
+	maxPageBytes = 1 << 20
+	pageChunk    = 6 << 10
+)
+
+// cgnat is shared address space that is not reachable from the public internet.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// public reports whether an address is on the public internet.
+func public(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() &&
+		!addr.IsLinkLocalUnicast() && !cgnat.Contains(addr)
+}
+
+// webClient connects only to public addresses. The address is checked at the
+// moment of connecting, so a name that changes its answer cannot get through.
+func webClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				host, port, err := net.SplitHostPort(address)
+				if err != nil {
+					return nil, err
+				}
+				ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+				if err != nil {
+					return nil, err
+				}
+				for _, ip := range ips {
+					if !public(ip) {
+						return nil, errors.New("address is not on the public internet")
+					}
+				}
+				if len(ips) == 0 {
+					return nil, errors.New("host has no address")
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+			},
+		},
+	}
+}
+
+// allowedURL accepts only https URLs on a listed host and the standard port.
+func allowedURL(a agent.Agent, u *url.URL) error {
+	switch {
+	case u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443"):
+		return errors.New("only plain https addresses are allowed")
+	case !slices.Contains(a.Options.Hosts, strings.ToLower(u.Hostname())):
+		return fmt.Errorf("allowed sites are: %s", strings.Join(a.Options.Hosts, ", "))
+	}
+	return nil
+}
+
+func parseURL(a agent.Agent, args arguments) (*url.URL, error) {
+	raw, _ := args["url"].(string)
+	if len(raw) > 2048 || strings.ContainsFunc(raw, hidden) {
+		return nil, errors.New("not a usable address")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, errors.New("not a usable address")
+	}
+	return u, allowedURL(a, u)
+}
+
+// otherTools reports whether the agent can reach anything that could be put
+// into a web address. If so, a person checks each fetch.
+func otherTools(a agent.Agent) bool {
+	return slices.ContainsFunc(a.Tools, func(name string) bool { return name != "web_fetch" })
+}
+
+func (r *Runtime) webTool() tool {
+	return tool{
+		name: "web_fetch", version: "1", readOnly: true, needs: needsHosts, ask: otherTools,
+		description: "Read a web page as text.",
+		params: []param{
+			{name: "url", kind: "string", required: true, description: "An https address."},
+			{name: "offset", kind: "integer", description: "Byte position in the page text to start from."},
+		},
+		timeout: 25 * time.Second, maxOutput: maxToolOutput, run: r.fetch,
+		preview: func(a agent.Agent, args arguments) (string, string, error) {
+			u, err := parseURL(a, args)
+			if err != nil {
+				return "", "", err
+			}
+			return "Fetch web page:\n" + u.String(), "web", nil
+		},
+	}
+}
+
+var (
+	dropped = regexp.MustCompile(`(?is)<(script|style|noscript|svg|head)\b.*?</(script|style|noscript|svg|head)>|<!--.*?-->`)
+	blocks  = regexp.MustCompile(`(?i)</?(p|div|br|li|h[1-6]|tr|section|article)\b[^>]*>`)
+	tags    = regexp.MustCompile(`(?s)<[^>]*>`)
+	spaces  = regexp.MustCompile(`[ \t\r]+`)
+	newline = regexp.MustCompile(`\n\s*\n+`)
+)
+
+func pageText(body string) string {
+	body = dropped.ReplaceAllString(body, " ")
+	body = blocks.ReplaceAllString(body, "\n")
+	body = html.UnescapeString(tags.ReplaceAllString(body, " "))
+	body = spaces.ReplaceAllString(body, " ")
+	return strings.TrimSpace(newline.ReplaceAllString(body, "\n"))
+}
+
+func (r *Runtime) fetch(ctx context.Context, a agent.Agent, args arguments, _ execution.Call) (string, error) {
+	u, err := parseURL(a, args)
+	if err != nil {
+		return "", err
+	}
+	client := *r.web
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 3 {
+			return errors.New("too many redirects")
+		}
+		return allowedURL(a, req.URL)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", errors.New("not a usable address")
+	}
+	req.Header.Set("User-Agent", "aether")
+	res, err := client.Do(req)
+	if err != nil {
+		return "", errors.New("the page could not be fetched")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("the site returned status %d", res.StatusCode)
+	}
+	kind, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if !strings.HasPrefix(kind, "text/") && !strings.HasSuffix(kind, "json") && !strings.HasSuffix(kind, "xml") {
+		return "", errors.New("that address is not a text page")
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxPageBytes))
+	if err != nil {
+		return "", errors.New("the page could not be read")
+	}
+	text := strings.ToValidUTF8(string(data), "")
+	if kind == "text/html" {
+		text = pageText(text)
+	}
+	offset, _ := args["offset"].(int64)
+	if offset < 0 || offset > int64(len(text)) {
+		return "", fmt.Errorf("offset must be between 0 and %d", len(text))
+	}
+	for offset < int64(len(text)) && !utf8.RuneStart(text[offset]) {
+		offset++
+	}
+	rest := text[offset:]
+	chunk := truncate(rest, pageChunk)
+	if len(chunk) < len(rest) {
+		chunk += fmt.Sprintf("\n[%d bytes remain; use offset %d to continue]",
+			len(rest)-len(chunk), offset+int64(len(chunk)))
+	}
+	return chunk, nil
+}

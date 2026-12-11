@@ -42,7 +42,7 @@ func withFiles(t *testing.T, p providerFunc, runtime func(execution.Tools) execu
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	files, err := tools.New(data)
+	files, err := tools.New(data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

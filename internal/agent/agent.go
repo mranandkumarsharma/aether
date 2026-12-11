@@ -45,6 +45,23 @@ type CustomTool struct {
 	ModuleHash string `json:"module_hash"`
 }
 
+// Command is a program the user allows an agent to run, with fixed arguments.
+type Command struct {
+	Name string `json:"name"`
+	// Argv starts with the absolute path of the program.
+	Argv []string `json:"argv"`
+}
+
+// Options configures tools that need more than folders. Every field is a
+// grant made by the user.
+type Options struct {
+	// Hosts are the only sites web_fetch may read.
+	Hosts      []string  `json:"allowed_hosts,omitempty"`
+	Commands   []Command `json:"commands,omitempty"`
+	CommandDir string    `json:"command_dir,omitempty"`
+	SkillsDir  string    `json:"skills_dir,omitempty"`
+}
+
 // Agent is an immutable agent definition.
 type Agent struct {
 	ID           string
@@ -62,6 +79,7 @@ type Agent struct {
 	WritePaths []string
 	// Custom describes the Python tools among Tools.
 	Custom    []CustomTool
+	Options   Options
 	CreatedAt time.Time
 }
 

@@ -320,3 +320,41 @@ func TestSettingsMustMatchTools(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteAccessRefusalsNameTheAgent(t *testing.T) {
+	e := newEnv(t)
+	shared, other := filepath.Join(e.base, "shared"), filepath.Join(e.base, "other")
+	write(t, filepath.Join(shared, "f"), "x")
+	write(t, filepath.Join(other, "f"), "x")
+	runs := func(dir string) agent.Agent {
+		return agent.Agent{Name: "runner", ID: "agent_r", Tools: []string{"run_command"},
+			Options: agent.Options{CommandDir: dir, Commands: []agent.Command{{Name: "c", Argv: []string{"/bin/sh"}}}}}
+	}
+	writes := func(name, id, dir string) agent.Agent {
+		return agent.Agent{Name: name, ID: id, WritePaths: []string{dir}}
+	}
+	cases := []struct {
+		name   string
+		a      agent.Agent
+		others []agent.Agent
+		want   string // Empty means allowed.
+	}{
+		{"a current writer", runs(shared), []agent.Agent{writes("scribe", "agent_s", shared)}, `the agent "scribe" may write`},
+		{"a removed writer", runs(shared), []agent.Agent{writes("scribe~agent_s", "agent_s", shared)}, `the removed agent "scribe" may write`},
+		{"an earlier version of another agent", runs(shared), []agent.Agent{
+			writes("scribe~agent_s1", "agent_s1", shared), writes("scribe", "agent_s2", other)}, `an earlier version of the agent "scribe"`},
+		{"an earlier version of itself", runs(shared), []agent.Agent{writes("runner~agent_old", "agent_old", shared)}, "an earlier version of this agent"},
+		{"a writer registered over a runner", writes("scribe", "agent_s", shared), []agent.Agent{
+			func() agent.Agent { r := runs(shared); r.Name = "runner~agent_r"; return r }()}, `holds tool code of the removed agent "runner"`},
+		{"folders that do not meet", runs(shared), []agent.Agent{writes("scribe", "agent_s", other)}, ""},
+	}
+	for _, c := range cases {
+		err := e.r.CheckWriteAccess(c.a, c.others)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: refused: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || !errors.Is(err, agent.ErrInvalid)):
+			t.Errorf("%s: err = %v, want it to say %q", c.name, err, c.want)
+		}
+	}
+}

@@ -366,27 +366,58 @@ func CodeDirs(a agent.Agent) []string {
 }
 
 // CheckWriteAccess keeps every agent's write folders apart from every agent's
-// tool code: a's own, and everything between a and the others.
+// tool code, a's own included. The others are every agent ever registered, even
+// removed or replaced ones: a folder an agent could once write to may hold files
+// it wrote, which must never be run.
 func (r *Runtime) CheckWriteAccess(a agent.Agent, others []agent.Agent) error {
-	var writes, code []string
+	if w, c, found := overlap(a.WritePaths, CodeDirs(a)); found {
+		return fmt.Errorf("%w: write folder %q overlaps tool code in %q", agent.ErrInvalid, w, c)
+	}
 	for _, o := range others {
-		writes = append(writes, o.WritePaths...)
-		code = append(code, CodeDirs(o)...)
+		who := describe(o, a, others)
+		if w, c, found := overlap(a.WritePaths, CodeDirs(o)); found {
+			return fmt.Errorf("%w: write folder %q holds tool code of %s, in %q", agent.ErrInvalid, w, who, c)
+		}
+		if w, c, found := overlap(o.WritePaths, CodeDirs(a)); found {
+			return fmt.Errorf("%w: %s may write to %q, which holds code this agent would run (%q); "+
+				"Aether never runs code from a folder an agent could write to, so use another folder",
+				agent.ErrInvalid, who, w, c)
+		}
 	}
-	if err := Overlaps(a.WritePaths, append(code, CodeDirs(a)...)); err != nil {
-		return err
+	return nil
+}
+
+// describe names an agent for a message. A version that is no longer current
+// is stored under name~id.
+func describe(o, registering agent.Agent, all []agent.Agent) string {
+	name, old := strings.CutSuffix(o.Name, "~"+o.ID)
+	switch {
+	case !old:
+		return fmt.Sprintf("the agent %q", o.Name)
+	case name == registering.Name:
+		return "an earlier version of this agent"
+	case slices.ContainsFunc(all, func(other agent.Agent) bool { return other.Name == name }):
+		return fmt.Sprintf("an earlier version of the agent %q", name)
 	}
-	return Overlaps(writes, CodeDirs(a))
+	return fmt.Sprintf("the removed agent %q", name)
+}
+
+// overlap finds a write folder that holds, or lies inside, a code folder.
+func overlap(writePaths, codeDirs []string) (write, code string, found bool) {
+	for _, w := range writePaths {
+		for _, c := range codeDirs {
+			if fsguard.Within(c, w) || fsguard.Within(w, c) {
+				return w, c, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // Overlaps returns an error if any write folder holds, or lies inside, code.
 func Overlaps(writePaths, codeDirs []string) error {
-	for _, w := range writePaths {
-		for _, c := range codeDirs {
-			if fsguard.Within(c, w) || fsguard.Within(w, c) {
-				return fmt.Errorf("%w: write folder %q overlaps tool code in %q", agent.ErrInvalid, w, c)
-			}
-		}
+	if w, c, found := overlap(writePaths, codeDirs); found {
+		return fmt.Errorf("%w: write folder %q overlaps tool code in %q", agent.ErrInvalid, w, c)
 	}
 	return nil
 }

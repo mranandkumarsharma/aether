@@ -242,8 +242,16 @@ def check(url, work):
         last = page.locator(".step.agent").last
         last.get_by_label("Agent", exact=True).select_option("echoer")
         last.locator("textarea").first.fill("it says: {{steps.tool1.output}}")
+        page.get_by_role("button", name="+ Add a timer").click()
+        timer = page.locator(".triggers .timer")
+        timer.locator("input[type=text]").first.fill("45m")
+        timer.get_by_label("Switched on").check()
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        triggers = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
+            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].triggers""")
+        assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True}], triggers
+        expect(page.locator("#list")).to_contain_text("⏰")
         page.get_by_placeholder("Input for this run").fill("go")
         page.get_by_role("button", name="Run workflow").click()
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")

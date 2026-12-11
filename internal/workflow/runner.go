@@ -46,6 +46,14 @@ type Store interface {
 	// Advance applies a move. It returns ErrConflict if the run has changed
 	// since the move was worked out, and then nothing was written.
 	Advance(ctx context.Context, a Advance) error
+	// The timers of workflows.
+	ListWorkflows(ctx context.Context) ([]Definition, error)
+	CreateRun(ctx context.Context, run Run) error
+	Timer(ctx context.Context, key string) (Timer, bool, error)
+	StartTimer(ctx context.Context, key string, next time.Time) error
+	ClaimTimer(ctx context.Context, key string, due, next time.Time) (bool, error)
+	NoteTimerRun(ctx context.Context, key, runID string) error
+	Agents
 	// CancelRun atomically cancels a run and its running step's execution,
 	// whose ID it returns.
 	CancelRun(ctx context.Context, runID string) (string, error)
@@ -67,7 +75,13 @@ type Runner struct {
 	wake     chan struct{}
 	// now is the time; tests replace it.
 	now func() time.Time
+	// checked is when timers were last looked at.
+	checked time.Time
 }
+
+// timerCheck is how often timers are looked at, which is often enough for
+// timers that fire at most once a minute.
+const timerCheck = 5 * time.Second
 
 func NewRunner(store Store, starter Starter, wakeWork func(), log *slog.Logger) *Runner {
 	return &Runner{store: store, starter: starter, wakeWork: wakeWork, log: log, wake: make(chan struct{}, 1), now: time.Now}
@@ -103,11 +117,14 @@ func (r *Runner) Run(ctx context.Context) {
 
 // Tick advances every active run as far as it can without waiting.
 func (r *Runner) Tick(ctx context.Context) error {
+	var failures []error
+	if err := r.fireTimers(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	runs, err := r.store.ActiveRuns(ctx)
 	if err != nil {
-		return err
+		return errors.Join(append(failures, err)...)
 	}
-	var failures []error
 	for _, run := range runs {
 		// A conflict means someone cancelled or decided in the meantime.
 		if err := r.advance(ctx, run.ID); err != nil && !errors.Is(err, ErrConflict) {
@@ -314,4 +331,68 @@ func StartRun(ctx context.Context, agents Agents, d Definition, input string) (R
 		ID: id.New("run"), WorkflowID: d.ID, State: RunRunning, Input: input, CreatedAt: now, UpdatedAt: now,
 		Engine: Compile(d).Initial(pinned),
 	}, nil
+}
+
+// fireTimers starts a run for each enabled timer that is due.
+//
+// A timer that was off, or new, begins counting from now. One due while its
+// last run is still going waits for the next time. A start is claimed before it
+// is made, so a crash can lose a start but never repeat one.
+func (r *Runner) fireTimers(ctx context.Context) error {
+	now := r.now().UTC()
+	if now.Sub(r.checked) < timerCheck {
+		return nil
+	}
+	r.checked = now
+	defs, err := r.store.ListWorkflows(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, d := range defs {
+		for _, t := range d.Triggers {
+			if t.Type != TriggerTimer || !t.Enabled {
+				continue
+			}
+			if err := r.fire(ctx, d, t, now); err != nil {
+				failures = append(failures, fmt.Errorf("timer %s of %s: %w", t.ID, d.Name, err))
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (r *Runner) fire(ctx context.Context, d Definition, t Trigger, now time.Time) error {
+	key := TimerKey(d.Name, t.ID)
+	next := now.Add(t.Interval())
+	timer, found, err := r.store.Timer(ctx, key)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return r.store.StartTimer(ctx, key, next)
+	}
+	if now.Before(timer.Next) {
+		return nil
+	}
+	won, err := r.store.ClaimTimer(ctx, key, timer.Next, next)
+	if err != nil || !won {
+		return err
+	}
+	if timer.LastRun != "" {
+		last, _, err := r.store.GetRun(ctx, timer.LastRun)
+		if err == nil && !last.State.Terminal() {
+			r.log.Info("a timer waits for its last run", "workflow", d.Name, "run", last.ID)
+			return nil
+		}
+	}
+	run, err := StartRun(ctx, r.store, d, t.RunInput())
+	if err != nil {
+		return err
+	}
+	if err := r.store.CreateRun(ctx, run); err != nil {
+		return err
+	}
+	r.log.Info("a timer started a run", "workflow", d.Name, "run", run.ID)
+	return r.store.NoteTimerRun(ctx, key, run.ID)
 }

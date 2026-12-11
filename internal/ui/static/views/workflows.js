@@ -7,7 +7,7 @@ import { act, decision, detail, draw, folding, list, refresh } from "../core/pag
 import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
-import { addStep, editorContext, stepList } from "../parts/step-editor.js";
+import { addStep, editorContext, stepList, triggerEditor } from "../parts/step-editor.js";
 import { fromDefinition, newStep, toDefinition } from "../parts/workflow-model.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
@@ -17,7 +17,8 @@ let draft = null;
 function newDraft(key, definition) {
   const steps = definition ? definition.steps.map(fromDefinition) : [newStep("agent", "task1")];
   if (!definition) steps[0].input = "{{input}}";
-  return { key, id: definition ? definition.id : "", name: definition ? definition.name : "", steps, version: 0 };
+  const triggers = (definition ? definition.triggers : []).map((t) => ({ input: "", enabled: false, ...t }));
+  return { key, id: definition ? definition.id : "", name: definition ? definition.name : "", steps, triggers, version: 0 };
 }
 
 function changed() {
@@ -56,7 +57,13 @@ function editor(agentList, nodeKinds) {
   const notice = el("span", { class: "notice" }, draft.saved);
   const save = button("Save workflow", { class: "primary", disabled: !isAdmin() });
   act(save, async () => {
-    const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), steps: draft.steps.map(toDefinition) });
+    const triggers = draft.triggers.map((t) => {
+      const out = { id: t.id, type: t.type, every: t.every.trim() };
+      if (t.input) out.input = t.input;
+      if (t.enabled) out.enabled = true;
+      return out;
+    });
+    const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), steps: draft.steps.map(toDefinition), triggers });
     // Kept on the draft, since saving redraws the page.
     draft = newDraft(saved.id, saved);
     draft.saved = "Saved, version " + saved.version;
@@ -76,6 +83,7 @@ function editor(agentList, nodeKinds) {
     draft.id && startBox(draft.id),
     !agentList.length && el("div", { class: "card attention" }, "Create an agent first, on the Agents page."),
     field("Name", name),
+    triggerEditor(context),
     el("h3", {}, "Steps"),
     stepList(context, draft.steps, 1),
     addStep(context, draft.steps),
@@ -134,7 +142,8 @@ export async function showWorkflows(id) {
     workflows.length ? el("div", { class: "listhead" }, "Saved") : null,
     ...workflows.map((w) =>
       el("a", { class: "item" + (w.id === id ? " on" : ""), href: "#workflows/" + w.id },
-        el("div", { class: "title" }, w.name), el("div", { class: "meta" }, w.steps.map((s) => s.id).join(" → ")))),
+        el("div", { class: "title" }, w.name + (w.triggers.some((t) => t.enabled) ? "  ⏰" : "")),
+        el("div", { class: "meta" }, w.steps.map((s) => s.id).join(" → ")))),
     runs.length ? el("div", { class: "listhead" }, "Runs") : null,
     ...runs.map((r) =>
       el("a", { class: "item" + (r.id === id ? " on" : ""), href: "#workflows/" + r.id },

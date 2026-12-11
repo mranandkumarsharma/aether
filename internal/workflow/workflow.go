@@ -91,6 +91,7 @@ type Definition struct {
 	Name      string
 	Version   int
 	Steps     []Step
+	Triggers  []Trigger
 	CreatedAt time.Time
 }
 

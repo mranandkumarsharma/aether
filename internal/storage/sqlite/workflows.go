@@ -13,14 +13,17 @@ import (
 	"aether/internal/workflow"
 )
 
-const workflowColumns = `id, name, version, steps, created_at`
+const workflowColumns = `id, name, version, steps, triggers, created_at`
 
 func scanWorkflow(r row) (workflow.Definition, error) {
 	var d workflow.Definition
-	var steps string
+	var steps, triggers string
 	var created int64
-	if err := r.Scan(&d.ID, &d.Name, &d.Version, &steps, &created); err != nil {
+	if err := r.Scan(&d.ID, &d.Name, &d.Version, &steps, &triggers, &created); err != nil {
 		return d, err
+	}
+	if err := json.Unmarshal([]byte(triggers), &d.Triggers); err != nil {
+		return d, fmt.Errorf("decode workflow triggers: %w", err)
 	}
 	d.Name, _, _ = strings.Cut(d.Name, "~")
 	d.CreatedAt = fromNanos(created)
@@ -37,6 +40,10 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 	if err != nil {
 		return d, fmt.Errorf("encode workflow: %w", err)
 	}
+	triggers, err := json.Marshal(append([]workflow.Trigger{}, d.Triggers...))
+	if err != nil {
+		return d, fmt.Errorf("encode workflow: %w", err)
+	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		current, err := scanWorkflow(tx.QueryRowContext(ctx,
 			`SELECT `+workflowColumns+` FROM workflows WHERE name = ?`, d.Name))
@@ -49,7 +56,11 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 			if err != nil {
 				return fmt.Errorf("encode workflow: %w", err)
 			}
-			if string(old) == string(steps) {
+			oldTriggers, err := json.Marshal(append([]workflow.Trigger{}, current.Triggers...))
+			if err != nil {
+				return fmt.Errorf("encode workflow: %w", err)
+			}
+			if string(old) == string(steps) && string(oldTriggers) == string(triggers) {
 				d = current
 				return nil
 			}
@@ -59,8 +70,8 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 				return fmt.Errorf("retire workflow version: %w", err)
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO workflows (`+workflowColumns+`) VALUES (?, ?, ?, ?, ?)`,
-			d.ID, d.Name, d.Version, string(steps), d.CreatedAt.UnixNano())
+		_, err = tx.ExecContext(ctx, `INSERT INTO workflows (`+workflowColumns+`) VALUES (?, ?, ?, ?, ?, ?)`,
+			d.ID, d.Name, d.Version, string(steps), string(triggers), d.CreatedAt.UnixNano())
 		if err != nil {
 			return fmt.Errorf("insert workflow: %w", err)
 		}
@@ -318,4 +329,49 @@ func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
 		}
 		return nil
 	})
+}
+
+// Timer returns when a timer fires next and the run it last started.
+func (s *Workflows) Timer(ctx context.Context, key string) (workflow.Timer, bool, error) {
+	t := workflow.Timer{Key: key}
+	var next int64
+	err := s.db.QueryRowContext(ctx, `SELECT next_at, last_run_id FROM workflow_timers WHERE key = ?`, key).Scan(&next, &t.LastRun)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, false, nil
+	}
+	if err != nil {
+		return t, false, fmt.Errorf("read timer: %w", err)
+	}
+	t.Next = fromNanos(next)
+	return t, true, nil
+}
+
+// StartTimer begins a timer, unless it has begun.
+func (s *Workflows) StartTimer(ctx context.Context, key string, next time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_timers (key, next_at) VALUES (?, ?)`, key, next.UnixNano())
+	if err != nil {
+		return fmt.Errorf("start timer: %w", err)
+	}
+	return nil
+}
+
+// ClaimTimer moves a timer on to its next time, if it is still due as it was
+// when read. Only one of several callers wins, and that one starts the run.
+func (s *Workflows) ClaimTimer(ctx context.Context, key string, due, next time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE workflow_timers SET next_at = ? WHERE key = ? AND next_at = ?`,
+		next.UnixNano(), key, due.UnixNano())
+	if err != nil {
+		return false, fmt.Errorf("claim timer: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// NoteTimerRun records the run a timer started.
+func (s *Workflows) NoteTimerRun(ctx context.Context, key, runID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE workflow_timers SET last_run_id = ? WHERE key = ?`, runID, key)
+	if err != nil {
+		return fmt.Errorf("record timer run: %w", err)
+	}
+	return nil
 }

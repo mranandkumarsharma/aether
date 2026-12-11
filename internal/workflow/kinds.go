@@ -23,6 +23,8 @@ type Kind struct {
 }
 
 var kinds = []Kind{
+	{TriggerManual, CategoryTrigger, "By hand", "Start a run from the page, the command line, or the API. Every workflow can be."},
+	{TriggerTimer, CategoryTrigger, "Timer", "Start a run every so often while Aether is running. Switched off until you turn it on."},
 	{StepAgent, CategoryAction, "Run an agent", "Give an agent a task. Its answer is {{steps.ID.output}}."},
 	{StepTool, CategoryAction, "Run a tool", "Run one tool of an agent with fixed arguments and no model. The agent's permissions and approvals apply."},
 	{StepSetVariable, CategoryControl, "Set a variable", "Keep a value for later steps, as {{vars.NAME}}."},
@@ -39,9 +41,12 @@ var kinds = []Kind{
 // Kinds lists every step type.
 func Kinds() []Kind { return append([]Kind(nil), kinds...) }
 
+// TriggerManual is how every workflow can be started. It is not set up.
+const TriggerManual StepType = "manual"
+
 func known(t StepType) bool {
 	for _, k := range kinds {
-		if k.Type == t {
+		if k.Type == t && k.Category != CategoryTrigger {
 			return true
 		}
 	}

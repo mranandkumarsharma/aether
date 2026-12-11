@@ -528,3 +528,184 @@ func TestToolStepNeedsAToolTheAgentHas(t *testing.T) {
 		t.Fatalf("a tool the agent lacks was accepted: %v", err)
 	}
 }
+
+// put stores a workflow without starting it.
+func (e *env) put(t *testing.T, triggers []workflow.Trigger, steps ...workflow.Step) workflow.Definition {
+	t.Helper()
+	d, err := workflow.New("timed", steps, triggers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err = e.store.PutWorkflow(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (e *env) runs(t *testing.T) []workflow.Run {
+	t.Helper()
+	runs, err := e.store.ListRuns(context.Background(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runs
+}
+
+func every(d string, enabled bool) []workflow.Trigger {
+	return []workflow.Trigger{{ID: "hourly", Type: workflow.TriggerTimer, Every: d, Enabled: enabled}}
+}
+
+func TestTimerFiresWhenDue(t *testing.T) {
+	e := newEnv(t)
+	e.put(t, every("1h", true), agentStep("a", "echo", "{{input}}"))
+	tick := func(after time.Duration) []workflow.Run {
+		e.pass(after)
+		if err := e.runner.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return e.runs(t)
+	}
+	// A timer begins counting when it is first seen.
+	if runs := tick(0); len(runs) != 0 {
+		t.Fatalf("started at once: %d runs", len(runs))
+	}
+	if runs := tick(59 * time.Minute); len(runs) != 0 {
+		t.Fatalf("started early: %d runs", len(runs))
+	}
+	runs := tick(2 * time.Minute)
+	if len(runs) != 1 || runs[0].Input != "scheduled run" {
+		t.Fatalf("runs = %+v", runs)
+	}
+	// Looking again, at the same moment or soon after, starts nothing more.
+	for _, d := range []time.Duration{0, 10 * time.Second, 20 * time.Minute} {
+		if got := tick(d); len(got) != 1 {
+			t.Fatalf("after %s there were %d runs", d, len(got))
+		}
+	}
+	e.drive(t, runs[0].ID)
+	if got := tick(time.Hour); len(got) != 2 {
+		t.Fatalf("the next hour started %d runs in all", len(got))
+	}
+}
+
+func TestTimerRulesOfOperation(t *testing.T) {
+	ctx := context.Background()
+	t.Run("switched off", func(t *testing.T) {
+		e := newEnv(t)
+		e.put(t, every("1h", false), agentStep("a", "echo", "x"))
+		for range 3 {
+			e.pass(2 * time.Hour)
+			if err := e.runner.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := len(e.runs(t)); n != 0 {
+			t.Fatalf("%d runs from a timer that is off", n)
+		}
+	})
+	t.Run("a missed time is not made up", func(t *testing.T) {
+		e := newEnv(t)
+		e.put(t, every("1h", true), agentStep("a", "echo", "x"))
+		e.runner.Tick(ctx)
+		// Aether was off for ten hours.
+		e.pass(10 * time.Hour)
+		e.runner = e.newRunner()
+		e.runner.Tick(ctx)
+		e.pass(time.Minute)
+		e.runner.Tick(ctx)
+		if n := len(e.runs(t)); n != 1 {
+			t.Fatalf("%d runs after ten hours off", n)
+		}
+	})
+	t.Run("waits for the last run", func(t *testing.T) {
+		e := newEnv(t)
+		ask := workflow.Step{ID: "ask", Type: workflow.StepApproval, Message: "ok?"}
+		e.put(t, every("1h", true), ask)
+		e.runner.Tick(ctx)
+		e.pass(time.Hour)
+		e.runner.Tick(ctx)
+		first := e.runs(t)
+		e.drive(t, first[0].ID)
+		// An hour later it is still waiting for a person, so nothing piles up.
+		e.pass(time.Hour)
+		e.runner.Tick(ctx)
+		if n := len(e.runs(t)); n != 1 {
+			t.Fatalf("%d runs while the last was waiting", n)
+		}
+		if err := workflow.Decide(ctx, e.store, first[0].ID, "ask", true); err != nil {
+			t.Fatal(err)
+		}
+		e.drive(t, first[0].ID)
+		e.pass(time.Hour)
+		e.runner.Tick(ctx)
+		if n := len(e.runs(t)); n != 2 {
+			t.Fatalf("%d runs once the last had finished", n)
+		}
+	})
+	t.Run("two runners start one run", func(t *testing.T) {
+		e := newEnv(t)
+		e.put(t, every("1h", true), agentStep("a", "echo", "x"))
+		other := e.newRunner()
+		e.runner.Tick(ctx)
+		other.Tick(ctx)
+		e.pass(time.Hour + time.Second)
+		var wg sync.WaitGroup
+		for _, r := range []*workflow.Runner{e.runner, other, e.newRunner()} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r.Tick(ctx)
+			}()
+		}
+		wg.Wait()
+		if n := len(e.runs(t)); n != 1 {
+			t.Fatalf("%d runs started", n)
+		}
+	})
+	t.Run("a new version keeps its schedule", func(t *testing.T) {
+		e := newEnv(t)
+		e.put(t, every("1h", true), agentStep("a", "echo", "one"))
+		e.runner.Tick(ctx)
+		e.pass(50 * time.Minute)
+		d := e.put(t, every("1h", true), agentStep("a", "echo", "two"))
+		if d.Version != 2 {
+			t.Fatalf("version = %d", d.Version)
+		}
+		e.pass(11 * time.Minute)
+		e.runner.Tick(ctx)
+		runs := e.runs(t)
+		if len(runs) != 1 || runs[0].WorkflowID != d.ID {
+			t.Fatalf("runs = %+v, want one of the new version %s", runs, d.ID)
+		}
+	})
+	t.Run("a custom input", func(t *testing.T) {
+		e := newEnv(t)
+		e.put(t, []workflow.Trigger{{ID: "t", Type: workflow.TriggerTimer, Every: "1m", Enabled: true, Input: "morning check"}},
+			agentStep("a", "echo", "{{input}}"))
+		e.runner.Tick(ctx)
+		e.pass(time.Minute)
+		e.runner.Tick(ctx)
+		if runs := e.runs(t); len(runs) != 1 || runs[0].Input != "morning check" {
+			t.Fatalf("runs = %+v", runs)
+		}
+	})
+}
+
+func TestTriggersAreChecked(t *testing.T) {
+	step := []workflow.Step{agentStep("a", "echo", "x")}
+	for name, triggers := range map[string][]workflow.Trigger{
+		"too often":    {{ID: "t", Type: "timer", Every: "10s"}},
+		"too rarely":   {{ID: "t", Type: "timer", Every: "400h"}},
+		"not a time":   {{ID: "t", Type: "timer", Every: "often"}},
+		"no interval":  {{ID: "t", Type: "timer"}},
+		"unknown kind": {{ID: "t", Type: "webhook", Every: "1h"}},
+		"bad id":       {{ID: "a b", Type: "timer", Every: "1h"}},
+		"repeated id":  {{ID: "t", Type: "timer", Every: "1h"}, {ID: "t", Type: "timer", Every: "2h"}},
+		"too many":     {{ID: "a", Type: "timer", Every: "1h"}, {ID: "b", Type: "timer", Every: "1h"}, {ID: "c", Type: "timer", Every: "1h"}, {ID: "d", Type: "timer", Every: "1h"}, {ID: "e", Type: "timer", Every: "1h"}, {ID: "f", Type: "timer", Every: "1h"}},
+		"a long input": {{ID: "t", Type: "timer", Every: "1h", Input: strings.Repeat("x", 5000)}},
+	} {
+		if _, err := workflow.New("flow", step, triggers...); !errors.Is(err, workflow.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

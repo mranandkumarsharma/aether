@@ -105,9 +105,12 @@ func TestEveryKindIsDescribed(t *testing.T) {
 			t.Errorf("kind %+v is incomplete or repeated", k)
 		}
 		seen[k.Type] = true
-		if _, found := fields[k.Type]; !found {
+		if _, found := fields[k.Type]; !found && k.Category != CategoryTrigger {
 			t.Errorf("%s has no list of fields", k.Type)
 		}
+	}
+	if !seen[TriggerManual] || !seen[TriggerTimer] {
+		t.Error("the triggers are not described")
 	}
 	for stepType := range fields {
 		if !seen[stepType] {

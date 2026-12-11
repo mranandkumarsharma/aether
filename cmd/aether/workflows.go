@@ -138,6 +138,29 @@ func where(step api.WorkflowStep) string {
 	return step.ID + " (" + step.Block + ")"
 }
 
+// listWorkflows prints each workflow with its timers.
+func listWorkflows(ctx context.Context) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.WorkflowList
+	if err := c.do(ctx, http.MethodGet, "/v1/workflows", nil, &list); err != nil {
+		return err
+	}
+	for _, d := range list.Workflows {
+		fmt.Printf("%s  version %d  %d steps\n", printable(d.Name), d.Version, len(d.Steps))
+		for _, t := range d.Triggers {
+			state := "off"
+			if t.Enabled {
+				state = "on"
+			}
+			fmt.Printf("  %s %s every %s (%s)\n", printable(t.ID), printable(t.Type), printable(t.Every), state)
+		}
+	}
+	return nil
+}
+
 // listNodes prints the kinds of step a workflow may use.
 func listNodes(ctx context.Context) error {
 	c, err := newClient()

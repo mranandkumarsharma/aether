@@ -195,3 +195,31 @@ export function stepList(ctx, steps, minimum = 0) {
 export function editorContext(draft, agents, kinds, changed) {
   return { draft, agents, kinds, changed, scopes: scopes(draft.steps) };
 }
+
+const MAX_TIMERS = 5;
+
+// triggerEditor is the part of the builder that says when a workflow starts by
+// itself. Starting it by hand always works, so only timers are set up.
+export function triggerEditor(ctx) {
+  const timers = ctx.draft.triggers;
+  return el("div", { class: "card triggers" },
+    el("h2", {}, "When it runs"),
+    el("p", { class: "muted" }, "You can always start it by hand. A timer starts it by itself, only while Aether is running: " +
+      "runs missed while it was off are not made up, and it waits while its last run is still going."),
+    timers.map((timer, i) => {
+      const enabled = el("input", { type: "checkbox", checked: timer.enabled, "aria-label": "Switched on" });
+      enabled.addEventListener("change", () => { timer.enabled = enabled.checked; });
+      return el("div", { class: "timer" },
+        el("div", { class: "two" },
+          field("Every, such as 30m or 6h", bound(textBox("1h"), timer, "every")),
+          field("Input for each run", bound(textBox("scheduled run"), timer, "input"))),
+        el("label", { class: "inline" }, enabled, "Switched on"),
+        button("Remove timer", { class: "quiet danger", onclick: () => { timers.splice(i, 1); ctx.changed(); } }));
+    }),
+    timers.length < MAX_TIMERS && button("+ Add a timer", { onclick: () => {
+      let n = 1;
+      while (timers.some((t) => t.id === "timer" + n)) n++;
+      timers.push({ id: "timer" + n, type: "timer", every: "1h", input: "", enabled: false });
+      ctx.changed();
+    } }));
+}

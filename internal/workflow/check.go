@@ -108,7 +108,7 @@ func present(s *Step) []string {
 }
 
 // New validates a definition.
-func New(workflowName string, steps []Step) (Definition, error) {
+func New(workflowName string, steps []Step, triggers ...Trigger) (Definition, error) {
 	if !name.MatchString(workflowName) {
 		return Definition{}, fmt.Errorf("%w: name must be 1-64 letters, digits, '-' or '_'", ErrInvalid)
 	}
@@ -119,8 +119,11 @@ func New(workflowName string, steps []Step) (Definition, error) {
 	if err := sc.block(steps, 1); err != nil {
 		return Definition{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	if err := checkTriggers(triggers); err != nil {
+		return Definition{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	return Definition{
-		ID: id.New("wf"), Name: workflowName, Version: 1, Steps: steps, CreatedAt: time.Now().UTC(),
+		ID: id.New("wf"), Name: workflowName, Version: 1, Steps: steps, Triggers: triggers, CreatedAt: time.Now().UTC(),
 	}, nil
 }
 

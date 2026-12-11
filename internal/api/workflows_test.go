@@ -154,3 +154,36 @@ func TestNestedWorkflowsAndNodeKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestTriggersAreSavedAndChecked(t *testing.T) {
+	h := newHandler(t)
+	call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`)
+	steps := `"steps":[{"id":"a","type":"agent","agent":"e","input":"{{input}}"}]`
+	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"t",`+steps+`,"triggers":[{"id":"hourly","type":"timer","every":"1h","enabled":true}]}`), http.StatusOK)
+	if len(flow.Triggers) != 1 || !flow.Triggers[0].Enabled || flow.Version != 1 {
+		t.Fatalf("workflow = %+v", flow)
+	}
+	// Changing only a trigger makes a new version; saving the same again does not.
+	again := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"t",`+steps+`,"triggers":[{"id":"hourly","type":"timer","every":"2h"}]}`), http.StatusOK)
+	same := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"t",`+steps+`,"triggers":[{"id":"hourly","type":"timer","every":"2h"}]}`), http.StatusOK)
+	if again.Version != 2 || same.Version != 2 || same.ID != again.ID || again.Triggers[0].Enabled {
+		t.Fatalf("versions %d then %d", again.Version, same.Version)
+	}
+	// None is an empty list, not null.
+	none := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret", `{"name":"u",`+steps+`}`), http.StatusOK)
+	if none.Triggers == nil {
+		t.Error("triggers came back as null")
+	}
+	for body, want := range map[string]string{
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"timer","every":"5s"}]}`:   "every must be",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"webhook","every":"1h"}]}`: "type must be timer",
+	} {
+		rec := call(h, "PUT", "/v1/workflows", "secret", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+}

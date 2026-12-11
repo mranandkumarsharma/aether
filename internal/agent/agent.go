@@ -100,6 +100,9 @@ type Agent struct {
 	Custom    []CustomTool
 	Options   Options
 	CreatedAt time.Time
+	// Retired is set when an agent is read from storage and it is a version that
+	// has been replaced or removed. Retired versions can still finish their runs.
+	Retired bool
 }
 
 // New validates the definition and returns version 1 of an agent.

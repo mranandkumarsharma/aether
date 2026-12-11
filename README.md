@@ -266,6 +266,9 @@ and `skills_dir=`.
     that exists is refused. Trashed files go to your Mac's Trash, where you can
     recover them; "Put Back" is not offered for them. Whole folders, and files
     on another disk, cannot be moved or trashed.
+-   **MCP servers** are started when a run first uses them and kept for that
+    run, so each of its calls does not pay the start-up cost. A run's servers
+    are never shared with another run, and are stopped after a minute unused.
 -   **Memory** belongs to the agent's name. See and delete it with
     `aether memory list NAME` and `aether memory forget ID`. `recall` returns
     only facts you approved; `recall_runs` searches earlier runs, whose text
@@ -274,7 +277,9 @@ and `skills_dir=`.
     your machine or network. The site sees the address requested.
 -   **run_command** runs your command exactly as written, with no shell; the
     model only picks which. It is not sandboxed. No agent may have write access
-    to the command folder, so one cannot write code and then run it.
+    to the command folder, so one cannot write code and then run it. This
+    includes removed and replaced agents, whose earlier writes may still be
+    there; the error names the agent, and the answer is to use another folder.
 -   **Skill packs** are folders `<name>/SKILL.md`. Their text becomes
     instructions to the model, so use only packs you trust.
 -   Agents cannot write to skill or command folders.

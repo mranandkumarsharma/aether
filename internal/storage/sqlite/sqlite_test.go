@@ -108,6 +108,48 @@ func TestFrequentQueriesUseIndexes(t *testing.T) {
 	}
 }
 
+func TestRetiredVersionsAreMarked(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "aether.db"))
+	first, err := agent.New("a", "one", "fake:echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := agent.New("a", "two", "fake:echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := agent.New("b", "x", "fake:echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []agent.Agent{first, gone} {
+		if err := s.CreateAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.PutAgent(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveAgent(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ListAllAgents(ctx)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("agents = %d, %v", len(all), err)
+	}
+	for _, a := range all {
+		// The first version of "a" was replaced, and "b" was removed.
+		if want := a.Instructions != "two"; a.Retired != want || (a.Name != "a" && a.Name != "b") {
+			t.Errorf("%s %q: retired = %v", a.Name, a.Instructions, a.Retired)
+		}
+	}
+	current, err := s.ListAgents(ctx)
+	if err != nil || len(current) != 1 || current[0].Retired {
+		t.Fatalf("current = %+v, %v", current, err)
+	}
+}
+
 func TestDuplicateAgentName(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "aether.db"))
 	a, _ := seed(t, s)

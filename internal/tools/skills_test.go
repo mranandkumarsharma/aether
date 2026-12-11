@@ -333,6 +333,10 @@ func TestWriteAccessRefusalsNameTheAgent(t *testing.T) {
 	writes := func(name, id, dir string) agent.Agent {
 		return agent.Agent{Name: name, ID: id, WritePaths: []string{dir}}
 	}
+	retired := func(a agent.Agent) agent.Agent {
+		a.Retired = true
+		return a
+	}
 	cases := []struct {
 		name   string
 		a      agent.Agent
@@ -340,12 +344,12 @@ func TestWriteAccessRefusalsNameTheAgent(t *testing.T) {
 		want   string // Empty means allowed.
 	}{
 		{"a current writer", runs(shared), []agent.Agent{writes("scribe", "agent_s", shared)}, `the agent "scribe" may write`},
-		{"a removed writer", runs(shared), []agent.Agent{writes("scribe~agent_s", "agent_s", shared)}, `the removed agent "scribe" may write`},
+		{"a removed writer", runs(shared), []agent.Agent{retired(writes("scribe", "agent_s", shared))}, `the removed agent "scribe" may write`},
 		{"an earlier version of another agent", runs(shared), []agent.Agent{
-			writes("scribe~agent_s1", "agent_s1", shared), writes("scribe", "agent_s2", other)}, `an earlier version of the agent "scribe"`},
-		{"an earlier version of itself", runs(shared), []agent.Agent{writes("runner~agent_old", "agent_old", shared)}, "an earlier version of this agent"},
+			retired(writes("scribe", "agent_s1", shared)), writes("scribe", "agent_s2", other)}, `an earlier version of the agent "scribe"`},
+		{"an earlier version of itself", runs(shared), []agent.Agent{retired(writes("runner", "agent_old", shared))}, "an earlier version of this agent"},
 		{"a writer registered over a runner", writes("scribe", "agent_s", shared), []agent.Agent{
-			func() agent.Agent { r := runs(shared); r.Name = "runner~agent_r"; return r }()}, `holds tool code of the removed agent "runner"`},
+			retired(runs(shared))}, `holds tool code of the removed agent "runner"`},
 		{"folders that do not meet", runs(shared), []agent.Agent{writes("scribe", "agent_s", other)}, ""},
 	}
 	for _, c := range cases {

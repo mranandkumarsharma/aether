@@ -390,16 +390,15 @@ func (r *Runtime) CheckWriteAccess(a agent.Agent, others []agent.Agent) error {
 // describe names an agent for a message. A version that is no longer current
 // is stored under name~id.
 func describe(o, registering agent.Agent, all []agent.Agent) string {
-	name, old := strings.CutSuffix(o.Name, "~"+o.ID)
 	switch {
-	case !old:
+	case !o.Retired:
 		return fmt.Sprintf("the agent %q", o.Name)
-	case name == registering.Name:
+	case o.Name == registering.Name:
 		return "an earlier version of this agent"
-	case slices.ContainsFunc(all, func(other agent.Agent) bool { return other.Name == name }):
-		return fmt.Sprintf("an earlier version of the agent %q", name)
+	case slices.ContainsFunc(all, func(other agent.Agent) bool { return other.Name == o.Name && !other.Retired }):
+		return fmt.Sprintf("an earlier version of the agent %q", o.Name)
 	}
-	return fmt.Sprintf("the removed agent %q", name)
+	return fmt.Sprintf("the removed agent %q", o.Name)
 }
 
 // overlap finds a write folder that holds, or lies inside, a code folder.

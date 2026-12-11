@@ -24,7 +24,9 @@ func scanAgent(r row) (agent.Agent, error) {
 		return a, err
 	}
 	a.CreatedAt = fromNanos(created)
-	a.Name, _, _ = strings.Cut(a.Name, "~")
+	var retired bool
+	a.Name, _, retired = strings.Cut(a.Name, "~")
+	a.Retired = retired
 	if err := errors.Join(
 		json.Unmarshal([]byte(tools), &a.Tools),
 		json.Unmarshal([]byte(paths), &a.AllowedPaths),

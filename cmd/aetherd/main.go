@@ -1,0 +1,144 @@
+// Command aetherd is the Aether daemon. It supports macOS and Linux.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"aether/internal/api"
+	"aether/internal/config"
+	"aether/internal/execution"
+	"aether/internal/inference"
+	"aether/internal/inference/fake"
+	"aether/internal/inference/groq"
+	"aether/internal/scheduler"
+	"aether/internal/security"
+	"aether/internal/storage/sqlite"
+	"aether/internal/tools"
+)
+
+const shutdownTimeout = 5 * time.Second
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := run(log); err != nil {
+		log.Error("daemon stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	maxConcurrent := flag.Int("max-concurrent", 3, "maximum executions running at once")
+	limits := execution.DefaultLimits()
+	flag.DurationVar(&limits.MaxDuration, "max-duration", limits.MaxDuration, "maximum duration of one execution")
+	flag.Parse()
+	if *maxConcurrent < 1 || limits.MaxDuration <= 0 {
+		return errors.New("-max-concurrent and -max-duration must be positive")
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if err := security.CheckLoopback(cfg.Addr); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
+		return fmt.Errorf("create data directory: %w", err)
+	}
+	// The lock must be held before recovery, which assumes that no other
+	// daemon is running executions from this database.
+	unlock, err := lock(cfg.LockFile())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	token, err := security.LoadOrCreateToken(cfg.TokenFile())
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	store, err := sqlite.Open(ctx, cfg.Database())
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	providers := inference.Registry{
+		"fake": fake.Provider{},
+		"groq": groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
+	}
+	toolRuntime, err := tools.New(cfg.Home)
+	if err != nil {
+		return err
+	}
+	engine := execution.NewEngine(store, providers, toolRuntime, limits)
+	if err := engine.Recover(ctx); err != nil {
+		return err
+	}
+	sched := scheduler.New(engine, store, *maxConcurrent, log)
+
+	listener, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	server := &http.Server{
+		Handler: (&api.Server{
+			Store: store, Engine: engine, Scheduler: sched,
+			Providers: providers, Tools: toolRuntime, Token: token, Log: log,
+		}).Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
+
+	schedulerDone := make(chan struct{})
+	go func() {
+		defer close(schedulerDone)
+		sched.Run(ctx)
+	}()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
+	log.Info("daemon listening", "addr", listener.Addr().String(), "home", cfg.Home)
+
+	select {
+	case err = <-serveErr:
+		err = fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err = server.Shutdown(shutdownCtx); err != nil {
+			err = fmt.Errorf("shut down server: %w", err)
+		}
+	}
+	stop()
+	<-schedulerDone
+	return err
+}
+
+// lock takes an exclusive lock that the kernel releases if the process dies.
+func lock(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("another daemon is using this data directory: %w", err)
+	}
+	return func() { f.Close() }, nil
+}

@@ -1,0 +1,103 @@
+# Aether
+
+A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
+and [docs/architecture.md](docs/architecture.md).
+
+**Status:** step 2. Agents can use Groq models and two read-only file tools.
+
+## Requirements
+
+Go 1.27 or later, on macOS or Linux.
+
+## Run
+
+```bash
+go build -o bin/ ./cmd/...
+./bin/aetherd
+```
+
+In a second terminal:
+
+```bash
+./bin/aether agent create -name demo -model fake:echo
+./bin/aether run demo "hello"
+./bin/aether execution inspect <execution-id>
+```
+
+`run` prints the execution ID first.
+
+To try recovery, create an agent with `-model fake:sleep-20s`, run it, stop the
+daemon while it waits, and start the daemon again. Then inspect the execution.
+
+## Use Groq
+
+Store your API key in the macOS Keychain. Paste the Groq key (it starts with
+`gsk_`) at both prompts; nothing is shown as you paste.
+
+```bash
+security add-generic-password -U -a "$USER" -s aether-groq -w
+```
+
+On Linux, or to override the Keychain, set `GROQ_API_KEY` for the daemon.
+
+Create an agent that may read one folder, then ask it something:
+
+```bash
+./bin/aether agent create -name reader -model groq:openai/gpt-oss-120b \
+    -tools list_files,read_file -allow ./examples/notes
+./bin/aether run reader "What is the code word?"
+```
+
+**Your input, the file names and the file contents the agent reads are sent to
+Groq.** Allow only folders you are willing to share.
+
+## File tools
+
+-   `list_files` and `read_file` only reach folders given with `-allow`. The
+    model sees each folder by its name, not its full path.
+-   Hidden files and folders (such as `.env` and `.git`) and symbolic links are
+    refused. Other files containing secrets are **not** detected.
+-   A folder that contains Aether's data directory cannot be allowed.
+-   Only text files can be read, 6 KiB per call.
+
+Groq's free plan limits tokens per minute, so a question that needs a lot of
+reading pauses while waiting, or fails if the limit is too small for it.
+
+## Fake models
+
+| Model              | Behaviour                    |
+| ------------------ | ---------------------------- |
+| `fake:echo`        | Replies with the input       |
+| `fake:sleep-<dur>` | Waits (e.g. `10s`), then echoes |
+| `fake:fail`        | Fails the request            |
+
+## Configuration
+
+| Setting           | Default           |
+| ----------------- | ----------------- |
+| `AETHER_HOME`     | `~/.aether`       |
+| `AETHER_ADDR`     | `127.0.0.1:7878` (loopback IPs only) |
+| `-max-concurrent` | `3`               |
+| `-max-duration`   | `10m`             |
+
+An execution is also limited to 15 model calls and 30 tool calls.
+
+The data directory holds the database (including inputs and model outputs,
+unencrypted) and the API token. Only your user can read them.
+
+## Test
+
+```bash
+go test -race ./...
+```
+
+`go test -short ./...` skips the end-to-end restart test.
+
+## Current limitations
+
+-   Each execution starts a new session; earlier runs are not carried over.
+-   No event streaming; the CLI polls.
+-   No tool can change anything yet; approvals arrive in step 4.
+-   A run that needs recovery cannot yet be resolved; step 4 adds that.
+-   Agents cannot be updated or deleted, and history is never pruned.
+-   The agent list and the execution queue are not paginated or capped.

@@ -1,0 +1,304 @@
+// Command aether is the CLI client for the Aether daemon.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+
+	"aether/internal/api"
+	"aether/internal/config"
+	"aether/internal/security"
+)
+
+const usage = `usage:
+  aether agent create -name NAME -model PROVIDER:MODEL [-instructions TEXT]
+                      [-tools list_files,read_file -allow DIR ...]
+  aether agent list
+  aether run AGENT_NAME INPUT
+  aether execution inspect EXECUTION_ID
+  aether execution cancel EXECUTION_ID`
+
+const (
+	requestTimeout   = 10 * time.Second
+	pollInterval     = 200 * time.Millisecond
+	maxResponseBytes = 16 << 20
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "aether:", printable(err.Error()))
+		os.Exit(1)
+	}
+}
+
+type client struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+func newClient() (*client, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	// The token must never be sent off this machine.
+	if err := security.CheckLoopback(cfg.Addr); err != nil {
+		return nil, err
+	}
+	token, err := security.ReadToken(cfg.TokenFile())
+	if err != nil {
+		return nil, fmt.Errorf("%w (has aetherd been started?)", err)
+	}
+	return &client{
+		base:  "http://" + cfg.Addr,
+		token: token,
+		http: &http.Client{
+			Timeout:   requestTimeout,
+			Transport: &http.Transport{Proxy: nil},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
+}
+
+func (c *client) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("encode request: %w", err)
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", "application/json")
+
+	res, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("contact daemon: %w", err)
+	}
+	defer res.Body.Close()
+	data := io.LimitReader(res.Body, maxResponseBytes)
+	if res.StatusCode >= 300 {
+		var apiErr api.Error
+		if err := json.NewDecoder(data).Decode(&apiErr); err != nil || apiErr.Error.Message == "" {
+			return fmt.Errorf("daemon returned %s", res.Status)
+		}
+		return errors.New(apiErr.Error.Message)
+	}
+	if err := json.NewDecoder(data).Decode(out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
+}
+
+func run(ctx context.Context, args []string) error {
+	command := strings.Join(args[:min(len(args), 2)], " ")
+	switch {
+	case command == "agent create":
+		return createAgent(ctx, args[2:])
+	case command == "agent list" && len(args) == 2:
+		return listAgents(ctx)
+	case len(args) == 3 && args[0] == "run":
+		return runAgent(ctx, args[1], args[2])
+	case command == "execution inspect" && len(args) == 3:
+		return inspect(ctx, args[2])
+	case command == "execution cancel" && len(args) == 3:
+		return cancelExecution(ctx, args[2])
+	}
+	return errors.New(usage)
+}
+
+func createAgent(ctx context.Context, args []string) error {
+	var req api.CreateAgentRequest
+	flags := flag.NewFlagSet("agent create", flag.ContinueOnError)
+	flags.StringVar(&req.Name, "name", "", "agent name")
+	flags.StringVar(&req.Model, "model", "", "provider:model")
+	flags.StringVar(&req.Instructions, "instructions", "", "system instructions")
+	flags.Func("tools", "comma-separated tools the agent may use", func(v string) error {
+		req.Tools = append(req.Tools, strings.Split(v, ",")...)
+		return nil
+	})
+	flags.Func("allow", "directory the file tools may read (repeatable)", func(v string) error {
+		// The daemon requires absolute paths; resolve against this shell.
+		dir, err := filepath.Abs(v)
+		req.AllowedPaths = append(req.AllowedPaths, dir)
+		return err
+	})
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var a api.Agent
+	if err := c.do(ctx, http.MethodPost, "/v1/agents", req, &a); err != nil {
+		return err
+	}
+	fmt.Println(a.ID)
+	return nil
+}
+
+func listAgents(ctx context.Context) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.AgentList
+	if err := c.do(ctx, http.MethodGet, "/v1/agents", nil, &list); err != nil {
+		return err
+	}
+	for _, a := range list.Agents {
+		fmt.Printf("%s\t%s\t%s\n", a.ID, printable(a.Name), printable(a.Model))
+	}
+	return nil
+}
+
+func runAgent(ctx context.Context, name, input string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.AgentList
+	if err := c.do(ctx, http.MethodGet, "/v1/agents", nil, &list); err != nil {
+		return err
+	}
+	var agentID string
+	for _, a := range list.Agents {
+		if a.Name == name {
+			agentID = a.ID
+		}
+	}
+	if agentID == "" {
+		return fmt.Errorf("no agent named %q", name)
+	}
+
+	var x api.Execution
+	path := "/v1/agents/" + url.PathEscape(agentID) + "/executions"
+	if err := c.do(ctx, http.MethodPost, path, api.CreateExecutionRequest{Input: input}, &x); err != nil {
+		return err
+	}
+	// Printed first so the execution can be found if waiting is interrupted.
+	fmt.Fprintln(os.Stderr, "execution", x.ID)
+
+	path = "/v1/executions/" + url.PathEscape(x.ID)
+	for {
+		switch x.State {
+		case "COMPLETED":
+			fmt.Println(printable(x.Output))
+			return nil
+		case "FAILED", "CANCELLED", "RECOVERY_REQUIRED":
+			return fmt.Errorf("execution %s: %s %s", x.ID, x.State, x.Error)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("stopped waiting; execution %s was not cancelled", x.ID)
+		case <-time.After(pollInterval):
+		}
+		if err := c.do(ctx, http.MethodGet, path, nil, &x); err != nil {
+			return fmt.Errorf("check execution %s: %w", x.ID, err)
+		}
+	}
+}
+
+func inspect(ctx context.Context, executionID string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	path := "/v1/executions/" + url.PathEscape(executionID)
+	var x api.Execution
+	if err := c.do(ctx, http.MethodGet, path, nil, &x); err != nil {
+		return err
+	}
+	var events []api.Event
+	for after := int64(0); ; {
+		var page api.EventList
+		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s/events?after=%d", path, after), nil, &page); err != nil {
+			return err
+		}
+		if len(page.Events) == 0 {
+			break
+		}
+		events = append(events, page.Events...)
+		after = page.Events[len(page.Events)-1].Sequence
+	}
+
+	fmt.Printf("execution %s\nstate     %s\n", x.ID, x.State)
+	if x.Output != "" {
+		fmt.Printf("output    %s\n", printable(x.Output))
+	}
+	if x.Error != "" {
+		fmt.Printf("error     %s\n", printable(x.Error))
+	}
+	var invocations api.ToolInvocationList
+	if err := c.do(ctx, http.MethodGet, path+"/tool-invocations", nil, &invocations); err != nil {
+		return err
+	}
+	if len(invocations.ToolInvocations) > 0 {
+		fmt.Println("tool calls")
+		for _, i := range invocations.ToolInvocations {
+			result := fmt.Sprintf("%d bytes", len(i.Output))
+			if i.Error != "" {
+				result = i.Error
+			}
+			fmt.Printf("  %-10s %s %s  (%s)\n", i.State, printable(i.Name), printable(i.Arguments), printable(result))
+		}
+	}
+	fmt.Println("events")
+	for _, e := range events {
+		fmt.Printf("  %3d  %s  %-28s %s\n", e.Sequence,
+			e.CreatedAt.Local().Format("15:04:05.000"), e.Type, printable(string(e.Payload)))
+	}
+	return nil
+}
+
+func cancelExecution(ctx context.Context, executionID string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var x api.Execution
+	path := "/v1/executions/" + url.PathEscape(executionID) + "/cancel"
+	if err := c.do(ctx, http.MethodPost, path, nil, &x); err != nil {
+		return err
+	}
+	fmt.Println(x.State)
+	return nil
+}
+
+// printable removes control characters, so that untrusted text such as model
+// output cannot send escape sequences to the terminal.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s)
+}

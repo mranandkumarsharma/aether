@@ -1,0 +1,84 @@
+# Aether local API, v1
+
+HTTP and JSON on a loopback address. This describes what is implemented;
+planned endpoints are listed in `docs/architecture.md` section 8.
+
+## Authentication
+
+Every endpoint except `GET /v1/health` requires
+`Authorization: Bearer <token>`. The daemon creates the token on first start in
+`$AETHER_HOME/token`, readable only by its owner.
+
+## Endpoints
+
+| Method and path                      | Request body                      | Success             |
+| ------------------------------------ | --------------------------------- | ------------------- |
+| `GET /v1/health`                     |                                   | `200` `{"status"}`  |
+| `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?}` | `201` Agent |
+| `GET /v1/agents`                     |                                   | `200` `{agents}`    |
+| `GET /v1/agents/{id}`                |                                   | `200` Agent         |
+| `POST /v1/agents/{id}/executions`    | `{input}`                         | `202` Execution     |
+| `GET /v1/executions/{id}`            |                                   | `200` Execution     |
+| `POST /v1/executions/{id}/cancel`    |                                   | `200` Execution     |
+| `GET /v1/executions/{id}/events`     | query `after=<sequence>`          | `200` `{events}`    |
+| `GET /v1/executions/{id}/tool-invocations` |                             | `200` `{tool_invocations}` |
+
+-   `name` is 1-64 letters, digits, `-` or `_`, and unique.
+-   `model` is `provider:model`. Providers: `groq`, `fake`.
+-   `tools` may contain `list_files` and `read_file`. They require
+    `allowed_paths`: up to 10 absolute directories with different, non-hidden
+    names, none containing Aether's data directory.
+-   Request bodies are limited to 1 MiB. Unknown fields are rejected.
+-   An events page holds at most 500 events. Repeat with `after` set to the last
+    sequence received until the page is empty.
+-   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
+    one returns `409`.
+
+## Objects
+
+**Agent:** `id`, `name`, `version`, `instructions`, `model`, `tools`,
+`allowed_paths`, `created_at`.
+
+**Tool invocation:** `id`, `name`, `version`, `arguments` (the model's raw
+text), `state`, `output?`, `error?`, `created_at`, `updated_at`. States are
+listed in `docs/architecture.md` section 6.5.
+
+**Execution:** `id`, `agent_id`, `agent_version`, `session_id`, `state`,
+`input`, `output?`, `error?`, `created_at`, `updated_at`, `started_at?`.
+
+States are listed in `docs/architecture.md` section 7. `COMPLETED`, `FAILED`
+and `CANCELLED` are final.
+
+**Event:** `sequence` (starts at 1 per execution), `type`, `schema_version`,
+`payload`, `created_at`.
+
+## Event types, schema version 1
+
+| Type                          | Payload                                     |
+| ----------------------------- | ------------------------------------------- |
+| `execution.created`           | `{}`                                        |
+| `execution.queued`            | `{}`                                        |
+| `execution.started`           | `{}`                                        |
+| `model.requested`             | `{provider, model}`                         |
+| `model.responded`             | `{text, tool_calls?, finish_reason, usage}`; each tool call is `{id, name, arguments}` |
+| `execution.waiting_for_tool`  | `{}`                                        |
+| `execution.tools_completed`   | `{}`                                        |
+| `tool.requested`, `tool.authorized`, `tool.started`, `tool.succeeded` | `{invocation_id, name}` |
+| `tool.failed`, `tool.denied`, `tool.unknown` | `{invocation_id, name, error}` |
+| `execution.completed`         | `{}`                                        |
+| `execution.failed`            | `{error}`                                   |
+| `execution.cancelled`         | `{}`                                        |
+| `execution.recovered`         | `{interrupted_state}`                       |
+| `execution.recovery_required` | `{interrupted_state}`                       |
+
+`execution.started` appears again when a recovered execution resumes. Clients
+must ignore unknown event types and payload fields.
+
+## Errors
+
+```json
+{"error": {"code": "not_found", "message": "execution not found"}}
+```
+
+Codes: `invalid_request` (400), `unauthorized` (401), `not_found` (404),
+`conflict` (409), `too_large` (413), `internal` (500).

@@ -1,0 +1,92 @@
+// Package inference is the provider-neutral Model Gateway contract. Provider
+// adapters implement it and never execute tools.
+package inference
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+type Role string
+
+const (
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+	// RoleTool carries the result of one tool call back to the model.
+	RoleTool Role = "tool"
+)
+
+type Message struct {
+	Role Role   `json:"role"`
+	Text string `json:"text"`
+	// ToolCalls is set on assistant messages that requested tools.
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	// ToolCallID is set on tool messages.
+	ToolCallID string `json:"tool_call_id,omitempty"`
+}
+
+// ToolDefinition describes a tool the model may propose calling.
+type ToolDefinition struct {
+	Name        string
+	Description string
+	// Parameters is a JSON Schema object.
+	Parameters json.RawMessage
+}
+
+// ToolCall is a tool invocation proposed by a model. It is untrusted input.
+type ToolCall struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Arguments is the model's raw text, which may not be valid JSON.
+	Arguments string `json:"arguments"`
+}
+
+type FinishReason string
+
+const (
+	FinishStop      FinishReason = "stop"
+	FinishToolCalls FinishReason = "tool_calls"
+	FinishLength    FinishReason = "length"
+)
+
+type Usage struct {
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+}
+
+type GenerateRequest struct {
+	Model        string
+	Instructions string
+	Messages     []Message
+	Tools        []ToolDefinition
+}
+
+// GenerateResponse is persisted in the event journal, so changes to its JSON
+// form must stay backward compatible.
+type GenerateResponse struct {
+	Text         string       `json:"text"`
+	ToolCalls    []ToolCall   `json:"tool_calls,omitempty"`
+	FinishReason FinishReason `json:"finish_reason"`
+	Usage        Usage        `json:"usage"`
+}
+
+// ModelProvider generates one model response. Implementations must return
+// promptly when ctx ends.
+type ModelProvider interface {
+	Generate(ctx context.Context, req GenerateRequest) (GenerateResponse, error)
+}
+
+var ErrUnknownProvider = errors.New("unknown model provider")
+
+// Registry looks providers up by name. It is read-only after daemon startup.
+type Registry map[string]ModelProvider
+
+func (r Registry) Get(name string) (ModelProvider, error) {
+	p, ok := r[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownProvider, name)
+	}
+	return p, nil
+}

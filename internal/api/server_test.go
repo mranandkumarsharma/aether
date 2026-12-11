@@ -1,0 +1,129 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aether/internal/execution"
+	"aether/internal/inference"
+	"aether/internal/inference/fake"
+	"aether/internal/storage/sqlite"
+	"aether/internal/tools"
+)
+
+type noopScheduler struct{ engine *execution.Engine }
+
+func (noopScheduler) Wake() {}
+
+func (n noopScheduler) Cancel(ctx context.Context, id string) (execution.Execution, error) {
+	return n.engine.Cancel(ctx, id)
+}
+
+func newHandler(t *testing.T) http.Handler {
+	t.Helper()
+	store, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	providers := inference.Registry{"fake": fake.Provider{}}
+	runtime, err := tools.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := execution.NewEngine(store, providers, runtime, execution.DefaultLimits())
+	return (&Server{
+		Store: store, Engine: engine, Scheduler: noopScheduler{engine},
+		Providers: providers, Tools: runtime, Token: "secret", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}).Handler()
+}
+
+func call(h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAuthentication(t *testing.T) {
+	h := newHandler(t)
+	if rec := call(h, "GET", "/v1/health", "", ""); rec.Code != http.StatusOK {
+		t.Errorf("health = %d", rec.Code)
+	}
+	for _, token := range []string{"", "wrong"} {
+		for _, path := range []string{"/v1/agents", "/v1/executions/x", "/unknown"} {
+			if rec := call(h, "GET", path, token, ""); rec.Code != http.StatusUnauthorized {
+				t.Errorf("GET %s with token %q = %d", path, token, rec.Code)
+			}
+		}
+	}
+}
+
+func TestRequestRejections(t *testing.T) {
+	h := newHandler(t)
+	valid := `{"name":"a","model":"fake:echo"}`
+	if rec := call(h, "POST", "/v1/agents", "secret", valid); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	cases := []struct {
+		name, method, path, body string
+		want                     int
+	}{
+		{"duplicate", "POST", "/v1/agents", valid, 409},
+		{"unknown provider", "POST", "/v1/agents", `{"name":"b","model":"nope:x"}`, 400},
+		{"bad name", "POST", "/v1/agents", `{"name":"../b","model":"fake:echo"}`, 400},
+		{"unknown field", "POST", "/v1/agents", `{"name":"b","model":"fake:echo","extra":1}`, 400},
+		{"unknown tool", "POST", "/v1/agents", `{"name":"b","model":"fake:echo","tools":["shell"],"allowed_paths":["/tmp"]}`, 400},
+		{"tool without path", "POST", "/v1/agents", `{"name":"b","model":"fake:echo","tools":["read_file"]}`, 400},
+		{"whole filesystem", "POST", "/v1/agents", `{"name":"b","model":"fake:echo","tools":["read_file"],"allowed_paths":["/"]}`, 400},
+		{"trailing data", "POST", "/v1/agents", `{"name":"b","model":"fake:echo"}{}`, 400},
+		{"too large", "POST", "/v1/agents", `{"name":"` + strings.Repeat("a", maxBodyBytes) + `"}`, 413},
+		{"missing agent", "POST", "/v1/agents/none/executions", `{"input":"x"}`, 404},
+		{"missing execution", "GET", "/v1/executions/none/events", "", 404},
+		{"bad cursor", "GET", "/v1/executions/none/events?after=-1", "", 400},
+	}
+	for _, c := range cases {
+		if rec := call(h, c.method, c.path, "secret", c.body); rec.Code != c.want {
+			t.Errorf("%s: status = %d, want %d: %.200s", c.name, rec.Code, c.want, rec.Body)
+		}
+	}
+}
+
+func TestExecutionLifecycle(t *testing.T) {
+	h := newHandler(t)
+	var a Agent
+	rec := call(h, "POST", "/v1/agents", "secret", `{"name":"a","model":"fake:echo"}`)
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+	var x Execution
+	rec = call(h, "POST", "/v1/agents/"+a.ID+"/executions", "secret", `{"input":"hi"}`)
+	if err := json.Unmarshal(rec.Body.Bytes(), &x); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusAccepted || x.State != "QUEUED" || x.StartedAt != nil {
+		t.Fatalf("create = %d %+v", rec.Code, x)
+	}
+	rec = call(h, "POST", "/v1/executions/"+x.ID+"/cancel", "secret", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"CANCELLED"`) {
+		t.Fatalf("cancel = %d %s", rec.Code, rec.Body)
+	}
+	var events EventList
+	rec = call(h, "GET", "/v1/executions/"+x.ID+"/events?after=2", "secret", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events.Events) != 1 || events.Events[0].Type != "execution.cancelled" {
+		t.Fatalf("events = %+v", events)
+	}
+}

@@ -1,0 +1,80 @@
+package execution
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"aether/internal/agent"
+	"aether/internal/inference"
+)
+
+type InvocationState string
+
+const (
+	InvocationRequested  InvocationState = "REQUESTED"
+	InvocationAuthorized InvocationState = "AUTHORIZED"
+	InvocationRunning    InvocationState = "RUNNING"
+	InvocationSucceeded  InvocationState = "SUCCEEDED"
+	InvocationFailed     InvocationState = "FAILED"
+	InvocationUnknown    InvocationState = "UNKNOWN"
+	InvocationDenied     InvocationState = "DENIED"
+)
+
+var invocationTransitions = map[InvocationState][]InvocationState{
+	InvocationRequested:  {InvocationAuthorized, InvocationDenied, InvocationFailed},
+	InvocationAuthorized: {InvocationRunning, InvocationFailed},
+	// RUNNING returns to AUTHORIZED only when a read-only call is repeated.
+	InvocationRunning: {InvocationSucceeded, InvocationFailed, InvocationUnknown, InvocationAuthorized},
+}
+
+// CanTransitionInvocation reports whether an invocation may change state.
+func CanTransitionInvocation(from, to InvocationState) bool {
+	return slices.Contains(invocationTransitions[from], to)
+}
+
+// Pending reports whether the invocation still needs to be run.
+func (s InvocationState) Pending() bool {
+	return s == InvocationRequested || s == InvocationAuthorized || s == InvocationRunning
+}
+
+// ToolInvocation is the durable record of one tool call.
+type ToolInvocation struct {
+	ID          string
+	ExecutionID string
+	// CallID is the model provider's identifier for the call.
+	CallID string
+	// Iteration is the model response that proposed it, starting at 1.
+	Iteration int
+	Ordinal   int
+	Name      string
+	Version   string
+	Arguments string
+	ReadOnly  bool
+	State     InvocationState
+	Output    string
+	Error     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type InvocationUpdate struct {
+	ExecutionID  string
+	InvocationID string
+	From         InvocationState
+	To           InvocationState
+	Output       string
+	Error        string
+}
+
+// Tools is the Tool Runtime as the engine uses it. Invoke must enforce
+// permissions and validation itself, whatever was checked before.
+type Tools interface {
+	Definitions(a agent.Agent) []inference.ToolDefinition
+	// Info describes a registered tool.
+	Info(name string) (version string, readOnly bool, ok bool)
+	Permitted(a agent.Agent, name string) bool
+	Validate(name, arguments string) error
+	// Invoke runs a tool. Its error text is shown to the model.
+	Invoke(ctx context.Context, a agent.Agent, name, arguments string) (string, error)
+}

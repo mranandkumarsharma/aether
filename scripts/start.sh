@@ -3,6 +3,16 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# A key variable overrides the Keychain, so a leftover wrong value breaks every
+# request. Groq keys start with gsk_.
+case "${GROQ_API_KEY:-}" in
+    "" | gsk_*) ;;
+    *)
+        echo "Ignoring GROQ_API_KEY from this terminal: it is not a Groq key. Using the Keychain."
+        unset GROQ_API_KEY
+        ;;
+esac
+
 go build -o bin/ ./cmd/...
 ./scripts/default-folders.sh
 

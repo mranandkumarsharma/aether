@@ -89,7 +89,9 @@ func (c *Client) Post(ctx context.Context, path string, header http.Header, key 
 		message := strings.ReplaceAll(parsed.Error.Message, key, "[redacted]")
 		failure := fmt.Errorf("%s: HTTP %d: %s", c.Provider, status, message)
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
-			return nil, fmt.Errorf("%w (check the stored %s API key)", failure, c.Provider)
+			// The variable wins over the Keychain, which is easy to forget.
+			return nil, fmt.Errorf("%w (check the %s API key; %s_API_KEY, if set, overrides the Keychain)",
+				failure, c.Provider, strings.ToUpper(c.Provider))
 		}
 		if attempt >= MaxAttempts {
 			return nil, failure

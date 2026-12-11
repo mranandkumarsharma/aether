@@ -1,6 +1,6 @@
 // Package worker runs one Python tool call in its own supervised process. The
 // protocol is documented in contracts/worker.md. It depends only on the
-// standard library, and supports macOS and Linux.
+// standard library, and supports macOS.
 //
 // A separate process is not a sandbox: the tool can do whatever the user can.
 package worker

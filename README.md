@@ -1,5 +1,7 @@
 # Aether
 
+![CI](https://github.com/mranandkumarsharma/aether/actions/workflows/ci.yml/badge.svg)
+
 A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
 and [docs/architecture.md](docs/architecture.md).
 
@@ -9,7 +11,7 @@ functions. It is not yet production ready; see the limitations below.
 
 ## Requirements
 
-Go 1.27 or later on macOS (Linux is untested). The Python SDK needs Python
+macOS only, with Go 1.27 or later. The Python SDK needs Python
 3.11 or later and has no dependencies.
 
 ## Run
@@ -41,7 +43,7 @@ Store your API key in the macOS Keychain. Paste the Groq key (it starts with
 security add-generic-password -U -a "$USER" -s aether-groq -w
 ```
 
-On Linux, or to override the Keychain, set `GROQ_API_KEY` for the daemon.
+To override the Keychain, set `GROQ_API_KEY` for the daemon.
 
 Create an agent that may read one folder, then ask it something:
 
@@ -211,8 +213,8 @@ uv run --no-project --python 3.12 --with pytest \
 -   Model replies arrive whole; only execution events are streamed.
 -   `run` still polls; use `execution watch` to follow events.
 -   No built-in tool can delete files or run commands.
--   Not tested on Linux, not security reviewed, and there is no installer or
-    CI. The database is not encrypted.
+-   macOS only. Not security reviewed, there is no installer, and the database
+    is not encrypted.
 -   Approvals do not expire.
 -   Agents cannot be updated or deleted, and history is never pruned.
 -   The agent list and the execution queue are not paginated or capped.

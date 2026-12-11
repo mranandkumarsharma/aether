@@ -555,7 +555,8 @@ Decided in step 1:
 Decided in step 2:
 
 -   **Provider credentials:** an environment variable, otherwise the
-    macOS Keychain. Linux has only the environment variable for now.
+    macOS Keychain.
+-   **Platform:** macOS only for now. Linux is not a target.
 -   **File access:** allowed directories are part of the agent definition.
     Hidden names, symbolic links, and Aether's data directory are refused.
 -   **Interrupted tool calls:** a read-only call is repeated after a

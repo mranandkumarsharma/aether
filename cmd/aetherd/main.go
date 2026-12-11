@@ -1,4 +1,4 @@
-// Command aetherd is the Aether daemon. It supports macOS and Linux.
+// Command aetherd is the Aether daemon. It supports macOS.
 package main
 
 import (

@@ -16,7 +16,7 @@ One process per call:
     `AETHER_IN_WORKER=1`.
 -   stdout and stderr are discarded.
 -   At most 5 at once. CPU time is limited to the tool's timeout. Memory is
-    limited (2 GiB) on Linux only.
+    not limited: macOS does not enforce it.
 
 ## Request
 

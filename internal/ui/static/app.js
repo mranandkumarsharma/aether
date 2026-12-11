@@ -148,6 +148,10 @@ function runForm(all) {
     form.signature = signature;
     form.select.replaceChildren(...all.map((a) => el("option", { value: a.id }, a.name + "  (" + a.model + ")")));
   }
+  if (justSaved && all.some((a) => a.id === justSaved)) {
+    form.select.value = justSaved;
+    justSaved = "";
+  }
   return form.node;
 }
 
@@ -485,8 +489,6 @@ async function showWorkflows(id) {
 }
 
 // Create: only an admin session sees this, and the daemon enforces it.
-const TOOLS = ["list_files", "read_file", "search_files", "write_file", "edit_file", "git_log", "git_show",
-  "recall", "recall_runs", "remember", "web_fetch", "run_command", "load_skill"];
 const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
 function field(title, node) {
@@ -495,57 +497,120 @@ function field(title, node) {
 const text = (placeholder) => el("input", { type: "text", placeholder });
 const area = (rows, placeholder) => el("textarea", { rows, placeholder });
 
+// builder is a form whose result, or error, appears beside its button.
 function builder(title, fields, button, work) {
   const notice = el("p", { class: "notice" });
   const submit = el("button", { class: "primary", type: "button" }, button);
   act(submit, async () => {
-    notice.textContent = "";
-    notice.textContent = await work();
-    submit.disabled = false;
+    notice.replaceChildren();
+    notice.className = "notice";
+    try {
+      notice.replaceChildren(...[await work()].flat());
+    } catch (error) {
+      notice.className = "notice error";
+      notice.textContent = error.message;
+      throw error;
+    } finally {
+      submit.disabled = false;
+    }
   });
   const form = el("form", {}, el("h2", {}, title), ...fields, submit, notice);
   form.addEventListener("submit", (event) => event.preventDefault());
   return form;
 }
 
+// Everything is filled in, so that saving works without typing. start.sh
+// creates these folders.
+const FOLDER = "~/Documents/new_folder";
+const SKILLS = "~/Documents/new_folder_skills";
+const COMMANDS = "~/Documents/new_folder_commands";
+const READING = ["list_files", "read_file", "search_files"];
+
+// What an agent can be allowed to do, in plain words.
+const ABILITIES = [
+  { key: "read", label: "Read files", tools: READING, on: true },
+  { key: "write", label: "Create and edit files (asks you first)", tools: [...READING, "write_file", "edit_file"], on: true },
+  { key: "memory", label: "Remember things between runs", tools: ["recall", "recall_runs", "remember"], on: true },
+  { key: "web", label: "Read web pages (asks you first)", tools: ["web_fetch"] },
+  { key: "git", label: "See git history", tools: ["git_log", "git_show"] },
+  { key: "command", label: "Run a command (asks you first)", tools: ["run_command"] },
+  { key: "skills", label: "Use skills", tools: ["load_skill"] },
+];
+
+let justSaved = ""; // The agent to select on the Runs tab.
+
+function filled(node, value) {
+  node.value = value;
+  return node;
+}
+
+// Sites often answer on "www." too, which counts as a separate site.
+const withWww = (hosts) => [...new Set(hosts.flatMap((h) => (h.startsWith("www.") ? [h] : [h, "www." + h])))];
+
 function agentForm() {
-  const name = text("my-agent");
-  const model = el("select", {}, ["groq:openai/gpt-oss-120b", "gemini:gemini-3.5-flash-lite"]
-    .map((m) => el("option", { value: m }, m)));
-  const instructions = area(2, "How the agent should behave (optional)");
-  const boxes = TOOLS.map((tool) => el("input", { type: "checkbox", value: tool }));
-  const read = area(2, "~/Documents/notes");
-  const write = area(2, "~/Documents/drafts");
-  const hosts = area(1, "example.com");
-  const commands = area(2, "tests = go test ./...");
-  const commandDir = text("~/Documents/my-project");
-  const skills = text("~/Documents/skills");
+  const name = filled(text("name"), "assistant");
+  const model = el("select", {},
+    el("option", { value: "groq:openai/gpt-oss-120b" }, "Groq (gpt-oss-120b)"),
+    el("option", { value: "gemini:gemini-3.5-flash-lite" }, "Gemini (3.5 flash-lite)"));
+  const boxes = {};
+  for (const ability of ABILITIES) {
+    boxes[ability.key] = el("input", { type: "checkbox", checked: !!ability.on });
+  }
+
+  const folder = filled(area(2), FOLDER);
+  const hosts = filled(area(2), "example.com");
+  const commands = filled(area(2), "count-words = /bin/sh count.sh");
+  const commandDir = filled(text(""), COMMANDS);
+  const skills = filled(text(""), SKILLS);
+  const instructions = filled(area(2), "Use your tools to answer. Search the files before saying you do not know.");
+  const writeFolder = area(2, "Leave empty to use the folder above");
   const mcp = area(2, "files/read_text_file");
+
+  // A setting shows only when something ticked needs it.
+  const settings = [
+    [field("Folder it works in", folder), ["read", "write", "git"]],
+    [field("Web sites it may read, one per line", hosts), ["web"]],
+    [field("Commands, as name = program arguments", commands), ["command"]],
+    [field("Folder the commands run in", commandDir), ["command"]],
+    [field("Skills folder", skills), ["skills"]],
+  ];
+  const show = () => {
+    for (const [node, keys] of settings) node.hidden = !keys.some((k) => boxes[k].checked);
+  };
+  for (const box of Object.values(boxes)) box.addEventListener("change", show);
+  show();
+
   return builder("New agent", [
-    field("Name", name), field("Model", model), field("Instructions", instructions),
-    el("label", {}, "Tools"),
-    el("div", {}, TOOLS.map((tool, i) => el("label", { class: "check" }, boxes[i], tool))),
-    field("Folders it may read, one per line", read),
-    field("Folders it may change, with your approval", write),
-    field("Web sites for web_fetch", hosts),
-    field("Commands for run_command, as name = program arguments", commands),
-    field("Folder the commands run in", commandDir),
-    field("Skills folder for load_skill", skills),
-    field("MCP tools, as server/tool", mcp),
+    field("Name", name), field("Model", model),
+    el("label", {}, "What it can do"),
+    el("div", {}, ABILITIES.map((a) => el("label", { class: "ability" }, boxes[a.key], a.label))),
+    ...settings.map(([node]) => node),
+    el("details", {}, el("summary", {}, "More options"),
+      field("Instructions", instructions),
+      field("Folders it may change, if different", writeFolder),
+      field("MCP tools, as server/tool", mcp)),
   ], "Save agent", async () => {
+    const has = (key) => boxes[key].checked;
+    const tools = [...new Set(ABILITIES.filter((a) => has(a.key)).flatMap((a) => a.tools))];
+    const folders = lines(folder.value);
+    const changes = lines(writeFolder.value).length ? lines(writeFolder.value) : folders;
+    // Editing a file requires being able to read it.
+    const reads = [...new Set([...folders, ...(has("write") ? changes : [])])];
     const agent = await api("PUT", "/v1/agents", {
-      name: name.value.trim(), model: model.value, instructions: instructions.value,
-      tools: boxes.filter((b) => b.checked).map((b) => b.value),
-      allowed_paths: lines(read.value), write_paths: lines(write.value),
-      allowed_hosts: lines(hosts.value),
-      commands: lines(commands.value).map((line) => {
+      name: name.value.trim(), model: model.value, instructions: instructions.value, tools,
+      allowed_paths: has("read") || has("write") || has("git") ? reads : [],
+      write_paths: has("write") ? changes : [],
+      allowed_hosts: has("web") ? withWww(lines(hosts.value)) : [],
+      commands: !has("command") ? [] : lines(commands.value).map((line) => {
         const at = line.indexOf("=");
         return { name: line.slice(0, at).trim(), argv: line.slice(at + 1).trim().split(/\s+/) };
       }),
-      command_dir: commandDir.value.trim(), skills_dir: skills.value.trim(),
+      command_dir: has("command") ? commandDir.value.trim() : "",
+      skills_dir: has("skills") ? skills.value.trim() : "",
       mcp_tools: lines(mcp.value),
     });
-    return "Saved " + agent.name + " (version " + agent.version + "). Start it from the Runs tab.";
+    justSaved = agent.id;
+    return ["Saved " + agent.name + ". ", el("a", { href: "#runs" }, "Run it now →")];
   });
 }
 
@@ -574,7 +639,7 @@ async function showCreate() {
       act(el("button", {}, "Remove"), () => api("DELETE", "/v1/mcp/servers/" + encodeURIComponent(s.name))))),
   ]);
   // Built once per visit, so typing is never lost.
-  draw(detail, "forms", () => [agentForm(), serverForm()]);
+  draw(detail, "forms", () => [agentForm(), el("details", {}, el("summary", {}, "Add an MCP server (advanced)"), serverForm())]);
 }
 
 const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows, create: showCreate };

@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 go build -o bin/ ./cmd/...
+./scripts/default-folders.sh
 
 open_page() {
     # -admin lets the page create agents, workflows, and MCP servers.

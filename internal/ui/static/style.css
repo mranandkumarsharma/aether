@@ -30,7 +30,10 @@ input { font:inherit; width:100%; margin-bottom:8px; padding:7px; border-radius:
 label { display:block; font-size:12px; color:var(--muted); }
 label.check { display:inline-block; margin:0 14px 6px 0; color:inherit; } label.check input { width:auto; margin:0 5px 0 0; }
 main form { border:1px solid var(--line); border-radius:10px; margin-bottom:20px; max-width:760px; }
-.notice { color:var(--ok); }
+.notice { color:var(--ok); } .notice.error { color:var(--bad); }
+label.ability { display:flex; gap:8px; align-items:center; color:inherit; font-size:14px; margin:3px 0; } label.ability input { width:auto; margin:0; }
+details { max-width:760px; margin:8px 0 14px; } summary { cursor:pointer; color:var(--muted); margin-bottom:8px; }
+[hidden] { display:none !important; }
 .editor { max-width:760px; }
 .steps { max-width:760px; }
 .step { border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; padding:12px 14px; background:var(--bg); }

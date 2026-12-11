@@ -19,6 +19,11 @@ Builds Aether, starts it, and opens the web page, where you can create agents
 and workflows, run them, and approve changes. Press Ctrl-C to stop. It needs a
 model key (see below).
 
+The page's forms are already filled in. On first start it creates
+`~/Documents/new_folder` with a few files for agents to work in, plus
+`new_folder_skills` and `new_folder_commands` beside it. Existing folders are
+left alone.
+
 ## Requirements
 
 macOS only, with Go 1.27 or later. The Python SDK needs Python

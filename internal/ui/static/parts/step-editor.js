@@ -232,17 +232,25 @@ export function triggerEditor(ctx) {
     timers.map((timer, i) => {
       const enabled = el("input", { type: "checkbox", checked: timer.enabled, "aria-label": "Switched on" });
       enabled.addEventListener("change", () => { timer.enabled = enabled.checked; });
+      const kind = el("select", { "aria-label": "How often" },
+        el("option", { value: "every" }, "Every so often"), el("option", { value: "cron" }, "At set times"));
+      kind.value = timer.kind;
+      kind.addEventListener("change", () => { timer.kind = kind.value; ctx.changed(); });
       return el("div", { class: "timer" },
-        el("div", { class: "two" },
-          field("Every, such as 30m or 6h", bound(textBox("1h"), timer, "every")),
-          field("Input for each run", bound(textBox("scheduled run"), timer, "input"))),
+        field("How often", kind),
+        timer.kind === "cron"
+          ? el("div", { class: "two" },
+            field("Minute hour day month weekday, such as 0 9 * * MON-FRI", bound(textBox("0 9 * * MON-FRI"), timer, "cron")),
+            field("Time zone, such as Europe/London (this Mac's if empty)", bound(textBox("this Mac's zone"), timer, "zone")))
+          : field("Every, such as 30m or 6h", bound(textBox("1h"), timer, "every")),
+        field("Input for each run", bound(textBox("scheduled run"), timer, "input")),
         el("label", { class: "inline" }, enabled, "Switched on"),
         button("Remove timer", { class: "quiet danger", onclick: () => { timers.splice(i, 1); ctx.changed(); } }));
     }),
     timers.length < MAX_TIMERS && button("+ Add a timer", { onclick: () => {
       let n = 1;
       while (timers.some((t) => t.id === "timer" + n)) n++;
-      timers.push({ id: "timer" + n, type: "timer", every: "1h", input: "", enabled: false });
+      timers.push({ id: "timer" + n, type: "timer", kind: "every", every: "1h", cron: "", zone: "", input: "", enabled: false });
       ctx.changed();
     } }));
 }

@@ -155,7 +155,14 @@ func listWorkflows(ctx context.Context) error {
 			if t.Enabled {
 				state = "on"
 			}
-			fmt.Printf("  %s %s every %s (%s)\n", printable(t.ID), printable(t.Type), printable(t.Every), state)
+			when := "every " + printable(t.Every)
+			if t.Cron != "" {
+				when = "at " + printable(t.Cron)
+				if t.Zone != "" {
+					when += " " + printable(t.Zone)
+				}
+			}
+			fmt.Printf("  %s %s %s (%s)\n", printable(t.ID), printable(t.Type), when, state)
 		}
 	}
 	return nil

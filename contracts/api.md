@@ -90,8 +90,11 @@ answer. The child run has `parent_run_id`; the step has `child_run_id`, and
 `child_state` while the child is going. Runs nest 3 deep, and cancelling a run
 cancels those it started.
 
-A trigger is `{id, type: "timer", every, input?, enabled?}`; `every` is from
-`1m` to `168h`, and nothing fires until `enabled` is true.
+A trigger is `{id, type: "timer", every | cron, zone?, input?, enabled?}`. Give
+`every`, from `1m` to `168h`, or `cron`, five fields (minute, hour, day of the
+month, month, day of the week) such as `0 9 * * MON-FRI`, with `zone`, a time
+zone name such as `Europe/London`, or the Mac's own zone if absent. Nothing
+fires until `enabled` is true.
 
 A changed definition, triggers included, is stored as a new version with a new
 `id`. Run states: `RUNNING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`,

@@ -26,6 +26,11 @@ type Trigger struct {
 	// was off are not made up, and a timer waits while its last run is still
 	// going.
 	Every string `json:"every,omitempty"`
+	// Cron, instead of Every, names the times a timer fires, such as
+	// "0 9 * * MON-FRI", by the clock of Zone: a name such as Europe/London, or
+	// the Mac's own zone if empty.
+	Cron string `json:"cron,omitempty"`
+	Zone string `json:"zone,omitempty"`
 	// Input is the text each run is given.
 	Input string `json:"input,omitempty"`
 	// Enabled switches the trigger on. Saving a trigger that is off starts
@@ -33,10 +38,33 @@ type Trigger struct {
 	Enabled bool `json:"enabled,omitempty"`
 }
 
-// Interval is how often a timer fires.
-func (t Trigger) Interval() time.Duration {
-	d, _ := time.ParseDuration(t.Every)
-	return d
+// Next is when a timer that is going from the given time fires next. A trigger
+// that passed the check always has one.
+func (t Trigger) Next(from time.Time) time.Time {
+	if t.Cron == "" {
+		d, _ := time.ParseDuration(t.Every)
+		return from.Add(d)
+	}
+	s, err := ParseCron(t.Cron)
+	if err != nil {
+		return from.Add(maxTimerEvery)
+	}
+	at, ok := s.Next(from, t.location())
+	if !ok {
+		return from.Add(maxTimerEvery)
+	}
+	return at
+}
+
+func (t Trigger) location() *time.Location {
+	if t.Zone == "" {
+		return time.Local
+	}
+	loc, err := time.LoadLocation(t.Zone)
+	if err != nil {
+		return time.Local
+	}
+	return loc
 }
 
 // RunInput is the input of a run this trigger starts.
@@ -60,12 +88,44 @@ func checkTriggers(triggers []Trigger) error {
 		if t.Type != TriggerTimer {
 			return fmt.Errorf("trigger %q: type must be %s", t.ID, TriggerTimer)
 		}
-		if d, err := time.ParseDuration(t.Every); err != nil || d < minTimerEvery || d > maxTimerEvery {
-			return fmt.Errorf("trigger %q: every must be from %s to %s, such as 6h", t.ID, minTimerEvery, maxTimerEvery)
+		if err := checkSchedule(t); err != nil {
+			return fmt.Errorf("trigger %q: %w", t.ID, err)
 		}
 		if len(t.Input) > maxTriggerInput {
 			return fmt.Errorf("trigger %q: the input is longer than %d KiB", t.ID, maxTriggerInput>>10)
 		}
+	}
+	return nil
+}
+
+// checkSchedule checks that a timer has one way of saying when: every, or cron.
+func checkSchedule(t Trigger) error {
+	if (t.Every == "") == (t.Cron == "") {
+		return fmt.Errorf("give either every, such as 6h, or cron, such as 0 9 * * MON-FRI")
+	}
+	if t.Cron == "" {
+		if t.Zone != "" {
+			return fmt.Errorf("zone goes with cron, not every")
+		}
+		if d, err := time.ParseDuration(t.Every); err != nil || d < minTimerEvery || d > maxTimerEvery {
+			return fmt.Errorf("every must be from %s to %s, such as 6h", minTimerEvery, maxTimerEvery)
+		}
+		return nil
+	}
+	if len(t.Cron) > 100 || len(t.Zone) > 64 {
+		return fmt.Errorf("cron or zone is too long")
+	}
+	s, err := ParseCron(t.Cron)
+	if err != nil {
+		return err
+	}
+	if t.Zone != "" {
+		if _, err := time.LoadLocation(t.Zone); err != nil {
+			return fmt.Errorf("zone %q is not a time zone name such as Europe/London", t.Zone)
+		}
+	}
+	if _, ok := s.Next(time.Now(), t.location()); !ok {
+		return fmt.Errorf("cron %q names no time in the next %d years", t.Cron, searchYears)
 	}
 	return nil
 }

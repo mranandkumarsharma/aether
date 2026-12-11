@@ -496,7 +496,7 @@ func (r *Runner) fireTimers(ctx context.Context) error {
 
 func (r *Runner) fire(ctx context.Context, d Definition, t Trigger, now time.Time) error {
 	key := TimerKey(d.Name, t.ID)
-	next := now.Add(t.Interval())
+	next := t.Next(now)
 	timer, found, err := r.store.Timer(ctx, key)
 	if err != nil {
 		return err

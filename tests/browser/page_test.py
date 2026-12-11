@@ -248,11 +248,17 @@ def check(url, work):
         timer = page.locator(".triggers .timer")
         timer.locator("input[type=text]").first.fill("45m")
         timer.get_by_label("Switched on").check()
+        page.get_by_role("button", name="+ Add a timer").click()
+        second = page.locator(".triggers .timer").nth(1)
+        second.get_by_label("How often").select_option("cron")
+        second.get_by_placeholder("0 9 * * MON-FRI").fill("0 9 * * MON-FRI")
+        second.get_by_placeholder("this Mac's zone").fill("UTC")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
         triggers = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
             Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].triggers""")
-        assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True}], triggers
+        assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True},
+                            {"id": "timer2", "type": "timer", "cron": "0 9 * * MON-FRI", "zone": "UTC"}], triggers
         retry = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
             Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].steps
             .map((s) => s.retry || null)""")

@@ -3,7 +3,7 @@
 import { button, el, empty, field, heading, textBox, area } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { api, enc, isAdmin } from "../core/api.js";
-import { act, decision, detail, draw, folding, list, refresh } from "../core/page.js";
+import { act, decision, detail, draw, folding, list, refresh, route } from "../core/page.js";
 import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
@@ -17,7 +17,9 @@ let draft = null;
 function newDraft(key, definition) {
   const steps = definition ? definition.steps.map(fromDefinition) : [newStep("agent", "task1")];
   if (!definition) steps[0].input = "{{input}}";
-  const triggers = (definition ? definition.triggers : []).map((t) => ({ input: "", enabled: false, ...t }));
+  const triggers = (definition ? definition.triggers : []).map((t) => ({
+    input: "", enabled: false, every: "", cron: "", zone: "", ...t, kind: t.cron ? "cron" : "every",
+  }));
   return { key, id: definition ? definition.id : "", name: definition ? definition.name : "", steps, triggers, version: 0 };
 }
 
@@ -58,7 +60,13 @@ function editor(agentList, nodeKinds, workflowList) {
   const save = button("Save workflow", { class: "primary", disabled: !isAdmin() });
   act(save, async () => {
     const triggers = draft.triggers.map((t) => {
-      const out = { id: t.id, type: t.type, every: t.every.trim() };
+      const out = { id: t.id, type: t.type };
+      if (t.kind === "cron") {
+        out.cron = t.cron.trim();
+        if (t.zone.trim()) out.zone = t.zone.trim();
+      } else {
+        out.every = t.every.trim();
+      }
       if (t.input) out.input = t.input;
       if (t.enabled) out.enabled = true;
       return out;
@@ -140,6 +148,10 @@ export async function showWorkflows(id) {
   const [{ workflows }, { runs }, agentList] = await Promise.all(
     [api("GET", "/v1/workflows"), api("GET", "/v1/workflow-runs?summary=true"), agents()]);
   if (!kinds) kinds = (await api("GET", "/v1/workflow-nodes")).nodes;
+  // The address may have changed while this was loading, such as when a save
+  // moves from "new" to the saved workflow. What was loaded is then stale, and
+  // using it would replace the draft that the new address shows.
+  if (route().id !== id) return;
   draw(list, [workflows.map((w) => w.id), runs.map((r) => [r.id, r.state, ago(r.created_at)])], () => [
     el("a", { class: "button primary wideb", href: "#workflows/new" }, "+ New workflow"),
     workflows.length ? el("div", { class: "listhead" }, "Saved") : null,

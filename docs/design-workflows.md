@@ -197,8 +197,20 @@ and a request that may have been received but was not answered is `UNKNOWN`.
 
 ## 5. Triggers
 
-Starting by hand needs no setup. A **timer** starts a run every `every` (from a
-minute to a week) with the trigger's `input`.
+Starting by hand needs no setup. A **timer** starts a run with the trigger's
+`input`, either every `every` (from a minute to a week) or at the times of a
+`cron` expression in a `zone`.
+
+A cron expression has five fields: minute, hour, day of the month, month, day of
+the week. Each takes `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or a
+comma list; months and days may be names (`JAN`, `MON`); Sunday is 0 or 7. A day
+of the month and a day of the week that are both given mean either, as in cron;
+if one is `*`, the other decides. There is no `@daily` or seconds field, so
+nothing fires more than once a minute. Times are by the clock of the zone, so
+`0 9 * * *` stays 09:00 through a change to summer time; a time the change skips
+is skipped that day, and one it repeats fires once. An expression with no time in
+the next five years, such as 30 February, is refused. The parser is in
+`internal/workflow/cron.go`, with no new dependency.
 
 -   It does nothing until `enabled` is true. Saving a schedule that is off
     starts nothing.

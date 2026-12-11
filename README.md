@@ -250,7 +250,8 @@ step), and `{{vars.NAME}}`.
 -   A failed step fails the run, or goes to its `on_error` steps. An agent or
     tool step with `retry` is tried again, but only if the failed try changed
     nothing; anything that may have changed something is never repeated.
--   A **timer** starts a run every so often, but only while Aether is running,
+-   A **timer** starts a run every so often, or at cron times such as
+    `0 9 * * MON-FRI` in a time zone, but only while Aether is running,
     and only once it is switched on. It does not catch up on times missed, and
     waits while its last run is going.
 -   Loops stop at 100 passes, a run at 500 steps, and a sleep at 7 days.

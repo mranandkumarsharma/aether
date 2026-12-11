@@ -30,6 +30,7 @@ const usage = `usage:
                       [-allow DIR ...] [-allow-write DIR ...]
   aether agent list
   aether run AGENT_NAME INPUT
+  aether execution list
   aether execution inspect EXECUTION_ID
   aether execution watch EXECUTION_ID
   aether execution cancel EXECUTION_ID
@@ -129,6 +130,8 @@ func run(ctx context.Context, args []string) error {
 		return listAgents(ctx)
 	case len(args) == 3 && args[0] == "run":
 		return runAgent(ctx, args[1], args[2])
+	case command == "execution list" && len(args) == 2:
+		return listExecutions(ctx)
 	case command == "execution inspect" && len(args) == 3:
 		return inspect(ctx, args[2])
 	case command == "execution watch" && len(args) == 3:
@@ -254,6 +257,25 @@ func runAgent(ctx context.Context, name, input string) error {
 			return fmt.Errorf("check execution %s: %w", x.ID, err)
 		}
 	}
+}
+
+func listExecutions(ctx context.Context) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.ExecutionList
+	if err := c.do(ctx, http.MethodGet, "/v1/executions", nil, &list); err != nil {
+		return err
+	}
+	for _, x := range list.Executions {
+		input, _, _ := strings.Cut(x.Input, "\n")
+		if r := []rune(input); len(r) > 60 {
+			input = string(r[:60]) + "..."
+		}
+		fmt.Printf("%s  %s  %-20s %s\n", x.ID, x.CreatedAt.Local().Format("01-02 15:04"), printable(x.State), printable(input))
+	}
+	return nil
 }
 
 func (c *client) approvals(ctx context.Context, executionID string) ([]api.Approval, error) {

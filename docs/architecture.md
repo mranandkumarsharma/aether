@@ -536,20 +536,6 @@ recovery. Do not build workflow features until they are in scope.
 Resolve these before implementation becomes broad. The step in
 parentheses is the latest point at which each must be decided.
 
--   Where custom Python tools run (step 5). Aether manages the agent loop
-    under either option. Until this is decided, only built-in Go tools
-    are used.
-    -   *The developer's script (proposed):* it connects to the daemon
-        and runs tool calls on request. Simpler and matches the example
-        in `product.md`, but the daemon cannot terminate it or limit its
-        resources. Choosing this requires revising section 6.9.
-    -   *A worker supervised by the daemon:* matches section 6.9 and
-        gives more control, but requires loading user code and managing
-        process lifecycle.
--   Exact Python agent contract: runtime-managed loop versus
-    user-defined steps (step 5).
--   If workers are supervised: one process per execution or a worker pool
-    (step 5).
 -   Provider capability negotiation. Both adapters support everything the
     engine uses so far, so decide this when a feature differs.
 -   Event retention and deletion (step 5).
@@ -576,6 +562,20 @@ Decided in step 2:
     restart. Any other becomes `UNKNOWN`.
 -   **Context size:** only the most recent tool results are sent back to
     the model, within a byte limit. The stored history keeps all of them.
+
+Decided in step 5:
+
+-   **Custom tools** run in a process the daemon supervises, one per
+    call, as described in `contracts/worker.md`. Process separation is not
+    a sandbox.
+-   **Agent loop:** managed by Aether. Python supplies tools, not steps.
+-   **Registration:** the SDK sends each tool's schema and file. The
+    daemon pins the file's hash; a changed file needs registering again,
+    which creates a new agent version.
+-   **Tool code is not writable:** no agent's write folders may overlap
+    any agent's tool code, including earlier versions.
+-   **Approval by default:** custom tools need it unless marked
+    read-only.
 
 Decided in step 4:
 

@@ -21,7 +21,7 @@ import (
 
 type param struct {
 	name        string
-	kind        string // "string" or "integer"
+	kind        string // "string", "integer", "number", or "boolean"
 	description string
 	required    bool
 }
@@ -41,13 +41,15 @@ type tool struct {
 	preview func(a agent.Agent, args arguments) (summary, precondition string, err error)
 }
 
-// arguments holds validated values: string or int64.
+// arguments holds validated values: string, int64, float64, or bool.
 type arguments map[string]any
 
 type Runtime struct {
 	tools []tool
 	// protected is a directory no tool may read: Aether's own data.
 	protected string
+	// workers bounds the Python processes running at once.
+	workers chan struct{}
 }
 
 var _ execution.Tools = (*Runtime)(nil)
@@ -59,7 +61,7 @@ func New(protected string) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve data directory: %w", err)
 	}
-	r := &Runtime{protected: resolved}
+	r := &Runtime{protected: resolved, workers: make(chan struct{}, maxWorkers)}
 	r.tools = append(r.fileTools(), r.writeTool())
 	return r, nil
 }
@@ -73,11 +75,27 @@ func (r *Runtime) find(name string) (tool, bool) {
 	return tool{}, false
 }
 
+// lookup finds a tool among the built-ins and the agent's own.
+func (r *Runtime) lookup(a agent.Agent, name string) (tool, bool) {
+	if t, ok := r.find(name); ok {
+		return t, true
+	}
+	for _, c := range a.Custom {
+		if c.Name == name {
+			return r.pythonTool(c), true
+		}
+	}
+	return tool{}, false
+}
+
 // Prepare validates an agent's permissions and canonicalizes its paths.
 func (r *Runtime) Prepare(a *agent.Agent) error {
+	if err := r.prepareCustom(a); err != nil {
+		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
+	}
 	seen := make(map[string]bool)
 	for _, name := range a.Tools {
-		if _, ok := r.find(name); !ok {
+		if _, ok := r.lookup(*a, name); !ok {
 			return fmt.Errorf("%w: unknown tool %q", agent.ErrInvalid, name)
 		}
 		if seen[name] {
@@ -87,9 +105,13 @@ func (r *Runtime) Prepare(a *agent.Agent) error {
 	}
 	reads, writes := false, false
 	for _, name := range a.Tools {
-		if t, _ := r.find(name); t.readOnly {
+		// Only built-in tools are given folders.
+		t, builtin := r.find(name)
+		switch {
+		case !builtin:
+		case t.readOnly:
 			reads = true
-		} else {
+		default:
 			writes = true
 		}
 	}
@@ -123,14 +145,18 @@ func (r *Runtime) Prepare(a *agent.Agent) error {
 func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 	var out []inference.ToolDefinition
 	for _, name := range a.Tools {
-		t, ok := r.find(name)
+		t, ok := r.lookup(a, name)
 		if !ok {
 			continue
 		}
 		properties := map[string]any{}
 		required := []string{}
 		for _, p := range t.params {
-			properties[p.name] = map[string]string{"type": p.kind, "description": p.description}
+			property := map[string]string{"type": p.kind}
+			if p.description != "" {
+				property["description"] = p.description
+			}
+			properties[p.name] = property
 			if p.required {
 				required = append(required, p.name)
 			}
@@ -147,24 +173,27 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 		if !t.readOnly {
 			folders = a.WritePaths
 		}
-		description := t.description + " Available folders: " + strings.Join(rootNames(folders), ", ") + "."
+		description := t.description
+		if _, builtin := r.find(name); builtin {
+			description += " Available folders: " + strings.Join(rootNames(folders), ", ") + "."
+		}
 		out = append(out, inference.ToolDefinition{Name: t.name, Description: description, Parameters: schema})
 	}
 	return out
 }
 
-func (r *Runtime) Info(name string) (string, bool, bool) {
-	t, ok := r.find(name)
+func (r *Runtime) Info(a agent.Agent, name string) (string, bool, bool) {
+	t, ok := r.lookup(a, name)
 	return t.version, t.readOnly, ok
 }
 
 func (r *Runtime) Permitted(a agent.Agent, name string) bool {
-	_, ok := r.find(name)
+	_, ok := r.lookup(a, name)
 	return ok && slices.Contains(a.Tools, name)
 }
 
-func (r *Runtime) Validate(name, raw string) error {
-	t, ok := r.find(name)
+func (r *Runtime) Validate(a agent.Agent, name, raw string) error {
+	t, ok := r.lookup(a, name)
 	if !ok {
 		return fmt.Errorf("unknown tool %q", name)
 	}
@@ -197,6 +226,11 @@ func (t tool) parse(raw string) (arguments, error) {
 				return nil, fmt.Errorf("argument %q is required", p.name)
 			}
 			continue
+		case bool:
+			if p.kind == "boolean" {
+				out[p.name] = v
+				continue
+			}
 		case string:
 			if p.kind == "string" {
 				out[p.name] = v
@@ -204,6 +238,10 @@ func (t tool) parse(raw string) (arguments, error) {
 			}
 		case json.Number:
 			if n, err := v.Int64(); err == nil && p.kind == "integer" {
+				out[p.name] = n
+				continue
+			}
+			if n, err := v.Float64(); err == nil && p.kind == "number" {
 				out[p.name] = n
 				continue
 			}
@@ -221,7 +259,7 @@ func (r *Runtime) check(a agent.Agent, name, raw string) (tool, arguments, error
 	if !r.Permitted(a, name) {
 		return tool{}, nil, errors.New("this agent is not allowed to use that tool")
 	}
-	t, _ := r.find(name)
+	t, _ := r.lookup(a, name)
 	args, err := t.parse(raw)
 	return t, args, err
 }

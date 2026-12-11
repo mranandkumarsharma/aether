@@ -3,12 +3,14 @@
 A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
 and [docs/architecture.md](docs/architecture.md).
 
-**Status:** step 4. Agents can use Groq or Gemini models, read files, and
-write files with your approval.
+**Status:** the MVP steps are built. Agents can use Groq or Gemini models,
+read files, write files with your approval, and call your own Python
+functions. It is not yet production ready; see the limitations below.
 
 ## Requirements
 
-Go 1.27 or later, on macOS or Linux.
+Go 1.27 or later on macOS (Linux is untested). The Python SDK needs Python
+3.11 or later and has no dependencies.
 
 ## Run
 
@@ -51,6 +53,43 @@ Create an agent that may read one folder, then ask it something:
 
 **Your input, the file names and the file contents the agent reads are sent to
 Groq.** Allow only folders you are willing to share.
+
+## Your own tools in Python
+
+With `aetherd` running, from the repository root:
+
+```bash
+PYTHONPATH=sdk/python python3.12 examples/python/notes_assistant.py
+```
+
+```python
+from aether import Agent, tool
+
+@tool(read_only=True)
+def word_count(text: str):
+    """Count the words in a text."""
+    return len(text.split())
+
+agent = Agent(name="counter", model="groq:openai/gpt-oss-120b", tools=[word_count])
+
+if __name__ == "__main__":
+    print(agent.run("How many words are in 'to be or not to be'?").output)
+```
+
+-   Parameters must be typed `str`, `int`, `float`, or `bool`, and the
+    function needs a docstring.
+-   Keep the `__main__` guard: the daemon imports your file to run the tool.
+-   **Each call needs your approval** unless the tool is `read_only=True`.
+    Only mark it so if running it twice is harmless.
+-   Raise `aether.ToolError` when nothing changed. Any other exception from a
+    tool that changes things leaves the outcome unknown, for you to check.
+-   Arguments come from the model: treat them as untrusted.
+-   Each call is a new process with a timeout (`timeout=`, default 30 s).
+    Nothing is kept between calls, and printed output is discarded.
+-   **Your tool is not sandboxed.** It can do anything your user account can.
+-   No agent may have write access to a folder holding tool code, the SDK, or
+    the Python environment.
+-   After changing a tool, run the script again to register it.
 
 ## Use Gemini
 
@@ -149,6 +188,7 @@ such as summarising it, do not.
 | `AETHER_ADDR`     | `127.0.0.1:7878` (loopback IPs only) |
 | `-max-concurrent` | `3`               |
 | `-max-duration`   | `10m`             |
+| `-max-tool-context` | `12288` bytes   |
 
 An execution is also limited to 15 model calls and 30 tool calls.
 
@@ -159,6 +199,8 @@ unencrypted) and the API token. Only your user can read them.
 
 ```bash
 go test -race ./...
+uv run --no-project --python 3.12 --with pytest \
+    python -B -m pytest -p no:cacheprovider -c sdk/python/pyproject.toml sdk/python/tests
 ```
 
 `go test -short ./...` skips the end-to-end restart test.
@@ -168,7 +210,9 @@ go test -race ./...
 -   Each execution starts a new session; earlier runs are not carried over.
 -   Model replies arrive whole; only execution events are streamed.
 -   `run` still polls; use `execution watch` to follow events.
--   No tool can delete files or run commands.
+-   No built-in tool can delete files or run commands.
+-   Not tested on Linux, not security reviewed, and there is no installer or
+    CI. The database is not encrypted.
 -   Approvals do not expire.
 -   Agents cannot be updated or deleted, and history is never pruned.
 -   The agent list and the execution queue are not paginated or capped.

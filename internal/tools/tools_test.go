@@ -171,11 +171,11 @@ func TestArgumentsAndPermission(t *testing.T) {
 	r, a, _ := setup(t)
 	for _, args := range []string{`[]`, `{}`, `{"path":1}`, `{"path":"notes/a.txt","offset":"1"}`,
 		`{"path":"notes/a.txt","offset":1.5}`, `{"path":"notes/a.txt","x":1}`, `{"path":"notes/a.txt"}{}`} {
-		if err := r.Validate("read_file", args); err == nil {
+		if err := r.Validate(a, "read_file", args); err == nil {
 			t.Errorf("accepted %s", args)
 		}
 	}
-	if err := r.Validate("read_file", `{"path":"notes/a.txt","offset":null}`); err != nil {
+	if err := r.Validate(a, "read_file", `{"path":"notes/a.txt","offset":null}`); err != nil {
 		t.Error(err)
 	}
 	a.Tools = []string{"list_files"}

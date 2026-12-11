@@ -22,6 +22,29 @@ const maxInstructionBytes = 64 << 10
 
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
+// Param is one argument of a custom tool.
+type Param struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"` // string, integer, number, or boolean
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required"`
+}
+
+// CustomTool is a Python function the daemon runs in its own process.
+type CustomTool struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Params      []Param `json:"parameters"`
+	// ReadOnly tools run without approval and may be repeated.
+	ReadOnly       bool   `json:"read_only"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+	Python         string `json:"python"`
+	SDKPath        string `json:"sdk_path"`
+	Module         string `json:"module"`
+	// ModuleHash is set at registration. A changed file does not run.
+	ModuleHash string `json:"module_hash"`
+}
+
 // Agent is an immutable agent definition.
 type Agent struct {
 	ID           string
@@ -37,7 +60,9 @@ type Agent struct {
 	// WritePaths are the only directories it may change, and then only with
 	// approval. Read access does not imply write access.
 	WritePaths []string
-	CreatedAt  time.Time
+	// Custom describes the Python tools among Tools.
+	Custom    []CustomTool
+	CreatedAt time.Time
 }
 
 // New validates the definition and returns version 1 of an agent.
@@ -51,6 +76,7 @@ func New(name, instructions, model string) (Agent, error) {
 		Tools:        []string{},
 		AllowedPaths: []string{},
 		WritePaths:   []string{},
+		Custom:       []CustomTool{},
 		CreatedAt:    time.Now().UTC(),
 	}
 	if !namePattern.MatchString(name) {

@@ -129,42 +129,45 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 
 type row interface{ Scan(...any) error }
 
-const agentColumns = `id, name, version, instructions, model, tools, allowed_paths, write_paths, created_at`
+const agentColumns = `id, name, version, instructions, model, tools, allowed_paths, write_paths, python_tools, created_at`
 
 func scanAgent(r row) (agent.Agent, error) {
 	var a agent.Agent
 	var created int64
-	var tools, paths, writes string
-	if err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Instructions, &a.Model, &tools, &paths, &writes, &created); err != nil {
+	var tools, paths, writes, custom string
+	if err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Instructions, &a.Model, &tools, &paths, &writes, &custom, &created); err != nil {
 		return a, err
 	}
 	a.CreatedAt = fromNanos(created)
+	a.Name, _, _ = strings.Cut(a.Name, "~")
 	if err := errors.Join(
 		json.Unmarshal([]byte(tools), &a.Tools),
 		json.Unmarshal([]byte(paths), &a.AllowedPaths),
 		json.Unmarshal([]byte(writes), &a.WritePaths),
+		json.Unmarshal([]byte(custom), &a.Custom),
 	); err != nil {
 		return a, fmt.Errorf("decode agent permissions: %w", err)
 	}
 	return a, nil
 }
 
-func (s *Store) CreateAgent(ctx context.Context, a agent.Agent) error {
-	tools, err := json.Marshal(a.Tools)
-	if err != nil {
-		return fmt.Errorf("encode tools: %w", err)
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertAgent(ctx context.Context, db executor, a agent.Agent) error {
+	var encoded [4]string
+	for i, v := range []any{a.Tools, a.AllowedPaths, a.WritePaths, a.Custom} {
+		data, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Errorf("encode agent: %w", err)
+		}
+		encoded[i] = string(data)
 	}
-	paths, err := json.Marshal(a.AllowedPaths)
-	if err != nil {
-		return fmt.Errorf("encode allowed paths: %w", err)
-	}
-	writes, err := json.Marshal(a.WritePaths)
-	if err != nil {
-		return fmt.Errorf("encode write paths: %w", err)
-	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Name, a.Version, a.Instructions, a.Model, string(tools), string(paths), string(writes), a.CreatedAt.UnixNano())
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Name, a.Version, a.Instructions, a.Model,
+		encoded[0], encoded[1], encoded[2], encoded[3], a.CreatedAt.UnixNano())
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: agents.name") {
 		return fmt.Errorf("%w: %q", agent.ErrExists, a.Name)
 	}
@@ -172,6 +175,77 @@ func (s *Store) CreateAgent(ctx context.Context, a agent.Agent) error {
 		return fmt.Errorf("insert agent: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) CreateAgent(ctx context.Context, a agent.Agent) error {
+	return insertAgent(ctx, s.db, a)
+}
+
+// sameDefinition ignores identity, version, and creation time.
+func sameDefinition(a, b agent.Agent) bool {
+	normalize := func(x agent.Agent) string {
+		x.ID, x.Version, x.CreatedAt = "", 0, time.Time{}
+		data, err := json.Marshal(x)
+		if err != nil {
+			return ""
+		}
+		return string(data)
+	}
+	return normalize(a) == normalize(b)
+}
+
+// PutAgent returns the current agent of this name if its definition is the
+// same, and otherwise stores a as the next version. Earlier versions are kept
+// for the executions that use them.
+func (s *Store) PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error) {
+	out := a
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		current, err := scanAgent(tx.QueryRowContext(ctx,
+			`SELECT `+agentColumns+` FROM agents WHERE name = ?`, a.Name))
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("read agent: %w", err)
+		case sameDefinition(current, a):
+			out = current
+			return nil
+		default:
+			out.Version = current.Version + 1
+			_, err := tx.ExecContext(ctx, `UPDATE agents SET name = name || '~' || version WHERE id = ?`, current.ID)
+			if err != nil {
+				return fmt.Errorf("retire agent version: %w", err)
+			}
+		}
+		return insertAgent(ctx, tx, out)
+	})
+	if err != nil {
+		return agent.Agent{}, err
+	}
+	return out, nil
+}
+
+// ListAllAgents includes replaced versions.
+func (s *Store) ListAllAgents(ctx context.Context) ([]agent.Agent, error) {
+	return s.listAgents(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY name`)
+}
+
+// ListRecentExecutions returns executions, newest first.
+func (s *Store) ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+executionColumns+` FROM executions ORDER BY created_at DESC, id LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list executions: %w", err)
+	}
+	defer rows.Close()
+	var out []execution.Execution
+	for rows.Next() {
+		x, err := scanExecution(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read execution: %w", err)
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetAgent(ctx context.Context, id string) (agent.Agent, error) {
@@ -185,8 +259,13 @@ func (s *Store) GetAgent(ctx context.Context, id string) (agent.Agent, error) {
 	return a, nil
 }
 
+// ListAgents returns the current version of each agent.
 func (s *Store) ListAgents(ctx context.Context) ([]agent.Agent, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY name`)
+	return s.listAgents(ctx, `SELECT `+agentColumns+` FROM agents WHERE name NOT LIKE '%~%' ORDER BY name`)
+}
+
+func (s *Store) listAgents(ctx context.Context, query string) ([]agent.Agent, error) {
+	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}

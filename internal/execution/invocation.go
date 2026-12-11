@@ -84,9 +84,9 @@ type Tools interface {
 	Definitions(a agent.Agent) []inference.ToolDefinition
 	// Info describes a registered tool. One that is not read-only needs
 	// approval before every call.
-	Info(name string) (version string, readOnly bool, ok bool)
+	Info(a agent.Agent, name string) (version string, readOnly bool, ok bool)
 	Permitted(a agent.Agent, name string) bool
-	Validate(name, arguments string) error
+	Validate(a agent.Agent, name, arguments string) error
 	// Preview describes the change a call would make, for approval.
 	Preview(ctx context.Context, a agent.Agent, name, arguments string) (summary, precondition string, err error)
 	// Invoke runs a tool. Its error text is shown to the model. It returns

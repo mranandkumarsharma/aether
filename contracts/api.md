@@ -14,7 +14,9 @@ Every endpoint except `GET /v1/health` requires
 | Method and path                      | Request body                      | Success             |
 | ------------------------------------ | --------------------------------- | ------------------- |
 | `GET /v1/health`                     |                                   | `200` `{"status"}`  |
-| `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?}` | `201` Agent |
+| `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?, python_tools?}` | `201` Agent |
+| `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
+| `GET /v1/executions`                 |                                   | `200` `{executions}`, newest 50 |
 | `GET /v1/agents`                     |                                   | `200` `{agents}`    |
 | `GET /v1/agents/{id}`                |                                   | `200` Agent         |
 | `POST /v1/agents/{id}/executions`    | `{input}`                         | `202` Execution     |
@@ -35,6 +37,14 @@ Every endpoint except `GET /v1/health` requires
 -   A decision applies once. Deciding a settled approval, or reconciling an
     invocation that is not `UNKNOWN`, returns `409`. Neither endpoint runs a
     tool directly; the execution is queued to continue.
+-   Each of `python_tools` is `{name, description, parameters, read_only,
+    timeout_seconds, python, sdk_path, module}`; a parameter is `{name, type,
+    description?, required}` with type `string`, `integer`, `number`, or
+    `boolean`. Paths are absolute. The daemon adds `module_hash` and lists the
+    tool in `tools`.
+-   `PUT` replaces nothing: a changed definition is a new agent with a new
+    `id` and the next `version`. Earlier executions keep theirs.
+-   At most 100 executions may be queued; further ones get `429 queue_full`.
 -   Request bodies are limited to 1 MiB. Unknown fields are rejected.
 -   An events page holds at most 500 events. Repeat with `after` set to the last
     sequence received until the page is empty.
@@ -55,7 +65,7 @@ At most 20 streams may be open; further requests get `429`.
 ## Objects
 
 **Agent:** `id`, `name`, `version`, `instructions`, `model`, `tools`,
-`allowed_paths`, `write_paths`, `created_at`.
+`allowed_paths`, `write_paths`, `python_tools`, `created_at`.
 
 **Approval:** `id`, `execution_id`, `invocation_id`, `tool_name`, `arguments`,
 `summary` (the change, written by Aether), `state` (`PENDING`, `APPROVED`,
@@ -108,4 +118,5 @@ must ignore unknown event types and payload fields.
 
 Codes: `invalid_request` (400), `unauthorized` (401), `not_found` (404),
 `conflict` (409), `too_large` (413), `too_many_streams` (429),
+`queue_full` (429),
 `internal` (500).

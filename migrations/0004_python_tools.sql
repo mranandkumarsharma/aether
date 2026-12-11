@@ -1,0 +1,1 @@
+ALTER TABLE agents ADD COLUMN python_tools TEXT NOT NULL DEFAULT '[]';

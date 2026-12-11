@@ -17,22 +17,30 @@ type CreateAgentRequest struct {
 	Tools        []string `json:"tools,omitempty"`
 	AllowedPaths []string `json:"allowed_paths,omitempty"`
 	WritePaths   []string `json:"write_paths,omitempty"`
+	// PythonTools are functions the daemon runs in worker processes. Their
+	// module_hash is ignored and computed by the daemon.
+	PythonTools []agent.CustomTool `json:"python_tools,omitempty"`
 }
 
 type Agent struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Version      int       `json:"version"`
-	Instructions string    `json:"instructions"`
-	Model        string    `json:"model"`
-	Tools        []string  `json:"tools"`
-	AllowedPaths []string  `json:"allowed_paths"`
-	WritePaths   []string  `json:"write_paths"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string             `json:"id"`
+	Name         string             `json:"name"`
+	Version      int                `json:"version"`
+	Instructions string             `json:"instructions"`
+	Model        string             `json:"model"`
+	Tools        []string           `json:"tools"`
+	AllowedPaths []string           `json:"allowed_paths"`
+	WritePaths   []string           `json:"write_paths"`
+	PythonTools  []agent.CustomTool `json:"python_tools"`
+	CreatedAt    time.Time          `json:"created_at"`
 }
 
 type AgentList struct {
 	Agents []Agent `json:"agents"`
+}
+
+type ExecutionList struct {
+	Executions []Execution `json:"executions"`
 }
 
 type CreateExecutionRequest struct {
@@ -123,7 +131,8 @@ func toAgent(a agent.Agent) Agent {
 	return Agent{
 		ID: a.ID, Name: a.Name, Version: a.Version,
 		Instructions: a.Instructions, Model: a.Model, Tools: a.Tools,
-		AllowedPaths: a.AllowedPaths, WritePaths: a.WritePaths, CreatedAt: a.CreatedAt,
+		AllowedPaths: a.AllowedPaths, WritePaths: a.WritePaths, PythonTools: a.Custom,
+		CreatedAt: a.CreatedAt,
 	}
 }
 

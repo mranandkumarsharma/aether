@@ -12,20 +12,28 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/inference"
+	"aether/internal/tools"
 )
 
 const (
 	maxBodyBytes  = 1 << 20
 	maxEventsPage = 500
+	maxQueued     = 100
+	recentLimit   = 50
 )
 
 type Store interface {
 	CreateAgent(ctx context.Context, a agent.Agent) error
+	PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error)
+	ListAllAgents(ctx context.Context) ([]agent.Agent, error)
+	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
+	ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error)
 	GetAgent(ctx context.Context, id string) (agent.Agent, error)
 	ListAgents(ctx context.Context) ([]agent.Agent, error)
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
@@ -63,11 +71,15 @@ type Server struct {
 	Stop <-chan struct{}
 
 	streams atomic.Int32
+	// agents serializes registration, whose checks span several agents.
+	agents sync.Mutex
 }
 
 func (s *Server) Handler() http.Handler {
 	private := http.NewServeMux()
 	private.HandleFunc("POST /v1/agents", s.createAgent)
+	private.HandleFunc("PUT /v1/agents", s.createAgent)
+	private.HandleFunc("GET /v1/executions", s.listExecutions)
 	private.HandleFunc("GET /v1/agents", s.listAgents)
 	private.HandleFunc("GET /v1/agents/{id}", s.getAgent)
 	private.HandleFunc("POST /v1/agents/{id}/executions", s.createExecution)
@@ -112,7 +124,14 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	a.Tools = append(a.Tools, req.Tools...)
 	a.AllowedPaths = append(a.AllowedPaths, req.AllowedPaths...)
 	a.WritePaths = append(a.WritePaths, req.WritePaths...)
+	a.Custom = append(a.Custom, req.PythonTools...)
 	if err := s.Tools.Prepare(&a); err != nil {
+		s.error(w, err)
+		return
+	}
+	s.agents.Lock()
+	defer s.agents.Unlock()
+	if err := s.checkCodeIsNotWritable(r.Context(), a); err != nil {
 		s.error(w, err)
 		return
 	}
@@ -120,14 +139,54 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_, err = s.Providers.Get(provider)
 	}
-	if err == nil {
+	status := http.StatusCreated
+	switch {
+	case err != nil:
+	case r.Method == http.MethodPut:
+		var stored agent.Agent
+		if stored, err = s.Store.PutAgent(r.Context(), a); err == nil && stored.ID != a.ID {
+			status = http.StatusOK
+		}
+		a = stored
+	default:
 		err = s.Store.CreateAgent(r.Context(), a)
 	}
 	if err != nil {
 		s.error(w, err)
 		return
 	}
-	s.respond(w, http.StatusCreated, toAgent(a))
+	s.respond(w, status, toAgent(a))
+}
+
+// checkCodeIsNotWritable keeps every agent's write folders apart from every
+// agent's tool code.
+func (s *Server) checkCodeIsNotWritable(ctx context.Context, a agent.Agent) error {
+	others, err := s.Store.ListAllAgents(ctx)
+	if err != nil {
+		return err
+	}
+	var writes, code []string
+	for _, o := range others {
+		writes = append(writes, o.WritePaths...)
+		code = append(code, tools.CodeDirs(o)...)
+	}
+	if err := tools.Overlaps(a.WritePaths, append(code, tools.CodeDirs(a)...)); err != nil {
+		return err
+	}
+	return tools.Overlaps(writes, tools.CodeDirs(a))
+}
+
+func (s *Server) listExecutions(w http.ResponseWriter, r *http.Request) {
+	all, err := s.Store.ListRecentExecutions(r.Context(), recentLimit)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	out := ExecutionList{Executions: make([]Execution, 0, len(all))}
+	for _, x := range all {
+		out.Executions = append(out.Executions, toExecution(x))
+	}
+	s.respond(w, http.StatusOK, out)
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +218,15 @@ func (s *Server) createExecution(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Input == "" {
 		s.fail(w, http.StatusBadRequest, "invalid_request", "input is required")
+		return
+	}
+	queued, err := s.Store.ListExecutions(r.Context(), execution.StateQueued)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	if len(queued) >= maxQueued {
+		s.fail(w, http.StatusTooManyRequests, "queue_full", "too many executions are waiting to run")
 		return
 	}
 	x, err := s.Engine.Create(r.Context(), r.PathValue("id"), req.Input)

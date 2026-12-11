@@ -1,0 +1,184 @@
+"""Agents and executions."""
+
+import dataclasses
+import inspect
+import os
+import pathlib
+import sys
+import time
+import urllib.parse
+
+from .client import Client
+from .errors import (
+    AetherError,
+    ApprovalRequired,
+    ExecutionFailed,
+    ExecutionTimeout,
+    RecoveryRequired,
+)
+
+BUILTIN_TOOLS = ("list_files", "read_file", "search_files", "write_file")
+_SDK_PATH = str(pathlib.Path(__file__).resolve().parent.parent)
+_POLL_SECONDS = 0.2
+
+
+@dataclasses.dataclass(frozen=True)
+class Result:
+    output: str
+    execution_id: str
+
+
+def _clean(text):
+    """Removes control characters so untrusted text cannot drive the terminal."""
+    return "".join(c for c in text if c in "\n\t" or c.isprintable())
+
+
+def ask_in_terminal(approval):
+    """Shows a change and asks. Returns None if no clear answer was given."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return None
+    print(f"\n--- {_clean(approval['tool_name'])} wants approval ---", file=sys.stderr)
+    print(_clean(approval["summary"]), file=sys.stderr)
+    print("---\nApprove this change? [y/n] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = sys.stdin.readline().strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    return {"y": True, "yes": True, "n": False, "no": False}.get(answer)
+
+
+class Execution:
+    """One run of an agent."""
+
+    def __init__(self, client, execution_id):
+        self._client = client
+        self.id = execution_id
+        self._path = "/v1/executions/" + urllib.parse.quote(execution_id, safe="")
+
+    def get(self):
+        return self._client.request("GET", self._path)
+
+    def cancel(self):
+        return self._client.request("POST", self._path + "/cancel")
+
+    def events(self, after=0):
+        return self._client.events(self.id, after)
+
+    def tool_calls(self):
+        return self._client.request("GET", self._path + "/tool-invocations")["tool_invocations"]
+
+    def approvals(self):
+        return self._client.request("GET", self._path + "/approvals")["approvals"]
+
+    def decide(self, approval_id, approve):
+        path = "/v1/approvals/" + urllib.parse.quote(approval_id, safe="") + "/decision"
+        return self._client.request("POST", path, {"decision": "approve" if approve else "deny"})
+
+    def wait(self, timeout=600.0, on_approval=ask_in_terminal):
+        """Waits for the result.
+
+        on_approval receives each pending approval and returns True, False, or
+        None to leave it pending, which raises ApprovalRequired.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            execution = self.get()
+            state = execution["state"]
+            if state == "COMPLETED":
+                return Result(execution.get("output", ""), self.id)
+            if state in ("FAILED", "CANCELLED"):
+                raise ExecutionFailed(f"execution {self.id} {state}: {execution.get('error', '')}", self.id)
+            if state == "RECOVERY_REQUIRED":
+                raise RecoveryRequired(
+                    f"the outcome of a change is unknown; run: aether execution inspect {self.id}", self.id
+                )
+            if state == "WAITING_FOR_APPROVAL":
+                for approval in self.approvals():
+                    if approval["state"] != "PENDING":
+                        continue
+                    answer = on_approval(approval) if on_approval else None
+                    # Only a real boolean decides anything.
+                    if answer is not True and answer is not False:
+                        raise ApprovalRequired(
+                            f"waiting for approval; run: aether approval approve {approval['id']} (or deny)",
+                            self.id,
+                            approval,
+                        )
+                    self.decide(approval["id"], answer)
+            if time.monotonic() >= deadline:
+                raise ExecutionTimeout(f"execution {self.id} is still {state}", self.id)
+            time.sleep(_POLL_SECONDS)
+
+
+class Agent:
+    """An agent definition. It is registered with the daemon on first use.
+
+    tools mixes functions decorated with @tool and built-in tool names. The
+    daemon runs a decorated function in its own process, from the file that
+    defines it, so scripts that define tools must guard their entry point with
+    `if __name__ == "__main__":`.
+    """
+
+    def __init__(self, name, model, tools=(), instructions="", allow=(), allow_write=(), client=None):
+        self.name = name
+        self.model = model
+        self.instructions = instructions
+        self._client = client
+        self._allow = [os.path.abspath(p) for p in allow]
+        self._allow_write = [os.path.abspath(p) for p in allow_write]
+        self._builtins = []
+        self._functions = []
+        for item in tools:
+            if isinstance(item, str):
+                if item not in BUILTIN_TOOLS:
+                    raise ValueError(f"unknown built-in tool {item!r}")
+                self._builtins.append(item)
+            elif hasattr(item, "__aether_tool__"):
+                self._functions.append(item)
+            else:
+                raise TypeError("tools must be built-in names or functions decorated with @tool")
+        self._id = None
+
+    def definition(self):
+        python_tools = []
+        for function in self._functions:
+            source = inspect.getsourcefile(function)
+            if not source or not os.path.isfile(source):
+                raise AetherError(f"tool {function.__name__!r} must be defined in a .py file")
+            python_tools.append(
+                dict(
+                    function.__aether_tool__,
+                    module=os.path.realpath(source),
+                    python=sys.executable,
+                    sdk_path=_SDK_PATH,
+                )
+            )
+        return {
+            "name": self.name,
+            "model": self.model,
+            "instructions": self.instructions,
+            "tools": self._builtins,
+            "allowed_paths": self._allow,
+            "write_paths": self._allow_write,
+            "python_tools": python_tools,
+        }
+
+    def register(self):
+        """Creates the agent, or a new version of it if anything changed."""
+        if os.environ.get("AETHER_IN_WORKER"):
+            raise AetherError(
+                "an agent was run while loading a tool; put that code under `if __name__ == \"__main__\":`"
+            )
+        self._client = self._client or Client()
+        self._id = self._client.request("PUT", "/v1/agents", self.definition())["id"]
+        return self._id
+
+    def start(self, input):
+        """Starts an execution and returns without waiting for it."""
+        agent_id = self._id or self.register()
+        path = "/v1/agents/" + urllib.parse.quote(agent_id, safe="") + "/executions"
+        return Execution(self._client, self._client.request("POST", path, {"input": input})["id"])
+
+    def run(self, input, timeout=600.0, on_approval=ask_in_terminal):
+        """Starts an execution and waits for its result."""
+        return self.start(input).wait(timeout=timeout, on_approval=on_approval)

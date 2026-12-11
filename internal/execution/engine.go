@@ -287,7 +287,7 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 		return failed("execution reached its tool call limit")
 	}
 
-	invocations, err := e.newInvocations(x.ID, len(h.responses)+1, resp.ToolCalls)
+	invocations, err := e.newInvocations(a, x.ID, len(h.responses)+1, resp.ToolCalls)
 	if err != nil {
 		return failed(err.Error())
 	}
@@ -303,7 +303,7 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 }
 
 // newInvocations turns untrusted tool calls into records with stable IDs.
-func (e *Engine) newInvocations(executionID string, iteration int, calls []inference.ToolCall) ([]ToolInvocation, error) {
+func (e *Engine) newInvocations(a agent.Agent, executionID string, iteration int, calls []inference.ToolCall) ([]ToolInvocation, error) {
 	now := time.Now().UTC()
 	seen := make(map[string]bool)
 	var out []ToolInvocation
@@ -316,7 +316,7 @@ func (e *Engine) newInvocations(executionID string, iteration int, calls []infer
 			return nil, errors.New("model returned an oversized tool call")
 		}
 		// An unregistered tool is never treated as safe to repeat.
-		version, readOnly, _ := e.tools.Info(call.Name)
+		version, readOnly, _ := e.tools.Info(a, call.Name)
 		out = append(out, ToolInvocation{
 			ID: id.New("tool"), ExecutionID: executionID, CallID: call.ID,
 			Iteration: iteration, Ordinal: n, Name: call.Name, Version: version,
@@ -373,7 +373,7 @@ func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvo
 		if !e.tools.Permitted(a, i.Name) {
 			return false, move(ctx, InvocationDenied, "", "this agent is not allowed to use that tool")
 		}
-		if err := e.tools.Validate(i.Name, i.Arguments); err != nil {
+		if err := e.tools.Validate(a, i.Name, i.Arguments); err != nil {
 			return false, move(ctx, InvocationFailed, "", err.Error())
 		}
 		if !i.ReadOnly {

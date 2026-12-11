@@ -26,9 +26,9 @@ func (f providerFunc) Generate(ctx context.Context, req inference.GenerateReques
 type noTools struct{}
 
 func (noTools) Definitions(agent.Agent) []inference.ToolDefinition { return nil }
-func (noTools) Info(string) (string, bool, bool)                   { return "", false, false }
+func (noTools) Info(agent.Agent, string) (string, bool, bool)      { return "", false, false }
 func (noTools) Permitted(agent.Agent, string) bool                 { return false }
-func (noTools) Validate(string, string) error                      { return nil }
+func (noTools) Validate(agent.Agent, string, string) error         { return nil }
 func (noTools) Preview(context.Context, agent.Agent, string, string) (string, string, error) {
 	return "", "", errors.New("no tools")
 }

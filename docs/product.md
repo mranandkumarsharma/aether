@@ -190,7 +190,7 @@ Illustrative developer experience:
 ``` python
 from aether import Agent, tool
 
-@tool
+@tool(read_only=True)
 def search_notes(query: str):
     """Search the user's permitted notes."""
     ...
@@ -201,9 +201,13 @@ agent = Agent(
     tools=[search_notes],
 )
 
-result = agent.run("Find my notes about the runtime design")
-print(result.output)
+# The daemon imports this file to run the tool, so guard the entry point.
+if __name__ == "__main__":
+    result = agent.run("Find my notes about the runtime design")
+    print(result.output)
 ```
+
+A tool needs approval before each call unless it is marked read-only.
 
 Illustrative CLI:
 
@@ -214,7 +218,8 @@ aether run notes-assistant
 aether execution inspect <execution-id>
 ```
 
-These are proposed APIs, not implemented functionality.
+The Python API above is implemented; `examples/python` has a complete
+script. `aether daemon start` is not: start the daemon with `aetherd`.
 
 ## 9. Build strategy
 

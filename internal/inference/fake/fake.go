@@ -6,6 +6,8 @@
 //	echo         replies "echo: <last message>"
 //	sleep-<dur>  waits for a Go duration (for example sleep-10s), then echoes
 //	fail         returns an error
+//	call-<tool>  calls the tool with the input as its arguments, then replies
+//	             with the result
 package fake
 
 import (
@@ -23,6 +25,9 @@ type Provider struct{}
 func (Provider) Generate(ctx context.Context, req inference.GenerateRequest) (inference.GenerateResponse, error) {
 	var none inference.GenerateResponse
 
+	if name, ok := strings.CutPrefix(req.Model, "call-"); ok {
+		return callTool(name, req), nil
+	}
 	switch {
 	case req.Model == "echo":
 	case req.Model == "fail":
@@ -49,4 +54,15 @@ func (Provider) Generate(ctx context.Context, req inference.GenerateRequest) (in
 		Text:         "echo: " + last,
 		FinishReason: inference.FinishStop,
 	}, nil
+}
+
+func callTool(name string, req inference.GenerateRequest) inference.GenerateResponse {
+	last := req.Messages[len(req.Messages)-1]
+	if last.Role == inference.RoleTool {
+		return inference.GenerateResponse{Text: last.Text, FinishReason: inference.FinishStop}
+	}
+	return inference.GenerateResponse{
+		FinishReason: inference.FinishToolCalls,
+		ToolCalls:    []inference.ToolCall{{ID: "call_1", Name: name, Arguments: last.Text}},
+	}
 }

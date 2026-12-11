@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +124,40 @@ func TestToolLoop(t *testing.T) {
 			}
 			eventTypes(t, f.store, f.x.ID)
 		})
+	}
+}
+
+// Older results are left out of later requests but stay in the history.
+func TestOldToolResultsAreNotResent(t *testing.T) {
+	var last []inference.Message
+	var n int
+	p := providerFunc(func(_ context.Context, req inference.GenerateRequest) (inference.GenerateResponse, error) {
+		if n++; n <= 3 {
+			r := call("read_file", `{"path":"notes/a.txt"}`)
+			r.ToolCalls[0].ID = fmt.Sprintf("call_%d", n)
+			return r, nil
+		}
+		last = req.Messages
+		return inference.GenerateResponse{Text: "done"}, nil
+	})
+	limits := execution.DefaultLimits()
+	limits.MaxToolContext = 50 // Room for two 23-byte results.
+	f := withFiles(t, p, nil, limits, "read_file")
+	if err := f.engine.Run(context.Background(), f.x.ID); err != nil {
+		t.Fatal(err)
+	}
+	var results []string
+	for _, m := range last {
+		if m.Role == inference.RoleTool {
+			results = append(results, m.Text)
+		}
+	}
+	if len(results) != 3 || !strings.Contains(results[0], "removed") ||
+		!strings.Contains(results[1], "pear") || !strings.Contains(results[2], "pear") {
+		t.Fatalf("results sent = %q", results)
+	}
+	if stored := f.invocations(t)[0].Output; !strings.Contains(stored, "pear") {
+		t.Fatalf("stored output = %q", stored)
 	}
 }
 

@@ -508,6 +508,14 @@ The initial target is four weeks, which is tight for this scope. If time
 runs short, move the target date rather than dropping safety or recovery
 work. Security hardening continues beyond the MVP.
 
+### After the MVP: workflows
+
+Workflows, meaning steps defined in advance, are a possible addition once
+the steps above are complete. They are not part of the MVP and are not
+designed yet. The intent is for a workflow to sit above executions: each
+agent step is an ordinary execution with the same permissions, events, and
+recovery. Do not build workflow features until they are in scope.
+
 ## 13. MVP acceptance criteria
 
 1.  An agent can be defined and invoked through the Python SDK.
@@ -567,6 +575,8 @@ Decided in step 2:
     Hidden names, symbolic links, and Aether's data directory are refused.
 -   **Interrupted tool calls:** a read-only call is repeated after a
     restart. Any other becomes `UNKNOWN`.
+-   **Context size:** only the most recent tool results are sent back to
+    the model, within a byte limit. The stored history keeps all of them.
 
 ## 15. Architectural summary
 

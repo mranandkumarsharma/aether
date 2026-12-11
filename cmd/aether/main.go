@@ -25,7 +25,7 @@ import (
 
 const usage = `usage:
   aether agent create -name NAME -model PROVIDER:MODEL [-instructions TEXT]
-                      [-tools list_files,read_file -allow DIR ...]
+                      [-tools list_files,read_file,search_files -allow DIR ...]
   aether agent list
   aether run AGENT_NAME INPUT
   aether execution inspect EXECUTION_ID

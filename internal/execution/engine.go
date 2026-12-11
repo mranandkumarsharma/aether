@@ -22,6 +22,7 @@ const (
 	cancelAttempts   = 10
 
 	deadlineMessage = "execution deadline exceeded"
+	droppedResult   = "[earlier result removed to save space; call the tool again if you still need it]"
 )
 
 // Providers resolves a provider name to a model provider.
@@ -35,11 +36,17 @@ type Limits struct {
 	MaxDuration  time.Duration
 	MaxModelCall int
 	MaxToolCalls int
+	// MaxToolContext is how many bytes of tool results are sent back to the
+	// model. Older results are left out; the stored history is unaffected.
+	MaxToolContext int
 }
 
 // DefaultLimits are conservative starting values.
 func DefaultLimits() Limits {
-	return Limits{MaxDuration: 10 * time.Minute, MaxModelCall: 15, MaxToolCalls: 30}
+	return Limits{
+		MaxDuration: 10 * time.Minute, MaxModelCall: 15, MaxToolCalls: 30,
+		MaxToolContext: 12 << 10,
+	}
 }
 
 type Engine struct {
@@ -135,8 +142,33 @@ func (h history) pending() []ToolInvocation {
 	return out
 }
 
+// result is what the model is told about a finished invocation.
+func result(i ToolInvocation) string {
+	if i.State != InvocationSucceeded {
+		return "error: " + i.Error
+	}
+	return i.Output
+}
+
+// dropped picks the older results that do not fit in budget bytes. The newest
+// result is always kept.
+func (h history) dropped(budget int) map[string]bool {
+	out := make(map[string]bool)
+	used := 0
+	for n := len(h.invocations) - 1; n >= 0; n-- {
+		size := len(result(h.invocations[n]))
+		if used > 0 && used+size > budget {
+			out[h.invocations[n].ID] = true
+			continue
+		}
+		used += size
+	}
+	return out
+}
+
 // messages rebuilds the conversation sent to the model.
-func (h history) messages(input string) []inference.Message {
+func (h history) messages(input string, budget int) []inference.Message {
+	dropped := h.dropped(budget)
 	out := []inference.Message{{Role: inference.RoleUser, Text: input}}
 	for n, resp := range h.responses {
 		out = append(out, inference.Message{
@@ -146,11 +178,11 @@ func (h history) messages(input string) []inference.Message {
 			if i.Iteration != n+1 {
 				continue
 			}
-			result := i.Output
-			if i.State != InvocationSucceeded {
-				result = "error: " + i.Error
+			text := result(i)
+			if dropped[i.ID] {
+				text = droppedResult
 			}
-			out = append(out, inference.Message{Role: inference.RoleTool, Text: result, ToolCallID: i.CallID})
+			out = append(out, inference.Message{Role: inference.RoleTool, Text: text, ToolCallID: i.CallID})
 		}
 	}
 	return out
@@ -229,7 +261,7 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 	resp, err := provider.Generate(callCtx, inference.GenerateRequest{
 		Model:        model,
 		Instructions: a.Instructions,
-		Messages:     h.messages(x.Input),
+		Messages:     h.messages(x.Input, e.limits.MaxToolContext),
 		Tools:        e.tools.Definitions(a),
 	})
 	// Shutdown or cancellation: leave the persisted state untouched.

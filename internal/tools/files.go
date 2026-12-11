@@ -27,6 +27,10 @@ const (
 	maxListed       = 200
 	maxScanned      = 2000
 	maxAllowedPaths = 10
+	maxMatches      = 20
+	maxSnippet      = 200
+	maxSearchedFile = 2 << 20
+	maxQuery        = 200
 )
 
 func (r *Runtime) fileTools() []tool {
@@ -46,6 +50,16 @@ func (r *Runtime) fileTools() []tool {
 				{name: "offset", kind: "integer", description: "Byte position to start from. Defaults to 0."},
 			},
 			timeout: 10 * time.Second, maxOutput: maxToolOutput, run: r.readFile,
+		},
+		{
+			name: "search_files", version: "1", readOnly: true,
+			description: "Find lines containing some text, ignoring case. Use this to locate information in large files. " +
+				"Each match gives the offset to pass to read_file.",
+			params: []param{
+				{name: "query", kind: "string", required: true, description: "A word or short phrase to find."},
+				{name: "path", kind: "string", description: "Folder or file to search. Omit to search every available folder."},
+			},
+			timeout: 20 * time.Second, maxOutput: maxToolOutput, run: r.searchFiles,
 		},
 	}
 }
@@ -263,4 +277,102 @@ func (r *Runtime) readFile(_ context.Context, a agent.Agent, args arguments) (st
 	next := offset + int64(len(data))
 	return fmt.Sprintf("%s\n[%d bytes remain; call read_file with offset %d to continue]",
 		data, info.Size()-next, next), nil
+}
+
+func (r *Runtime) searchFiles(ctx context.Context, a agent.Agent, args arguments) (string, error) {
+	query, _ := args["query"].(string)
+	if query == "" || len(query) > maxQuery {
+		return "", fmt.Errorf("query must be 1 to %d bytes", maxQuery)
+	}
+	targets := rootNames(a.AllowedPaths)
+	if request, _ := args["path"].(string); request != "" && request != "." {
+		targets = []string{request}
+	}
+
+	s := search{query: bytes.ToLower([]byte(query))}
+	for _, target := range targets {
+		if err := r.searchIn(ctx, a, target, &s); err != nil {
+			return "", err
+		}
+	}
+	if len(s.matches) == 0 {
+		s.matches = []string{"[no matches]"}
+	}
+	if s.truncated {
+		s.matches = append(s.matches, "[search stopped early; use a narrower query or path]")
+	}
+	return strings.Join(s.matches, "\n"), nil
+}
+
+type search struct {
+	query     []byte
+	matches   []string
+	files     int
+	truncated bool
+}
+
+// searchIn walks one folder or file, applying the same refusals as read_file.
+func (r *Runtime) searchIn(ctx context.Context, a agent.Agent, target string, s *search) error {
+	root, start, err := r.open(a, target)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	prefix := strings.Split(strings.TrimSuffix(target, "/"), "/")[0]
+
+	return fs.WalkDir(root.FS(), start, func(name string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return nil // An unreadable entry does not fail the whole search.
+		}
+		if name != start && strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		// Symbolic links and named pipes are not regular files.
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if s.files++; s.files > maxScanned || len(s.matches) >= maxMatches {
+			s.truncated = true
+			return fs.SkipAll
+		}
+		s.searchFile(root, name, path.Join(prefix, name))
+		return nil
+	})
+}
+
+func (s *search) searchFile(root *os.Root, name, shown string) {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchedFile {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSearchedFile))
+	if err != nil || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return
+	}
+	offset := 0
+	for line := range bytes.Lines(data) {
+		if at := bytes.Index(bytes.ToLower(line), s.query); at >= 0 {
+			if len(s.matches) >= maxMatches {
+				s.truncated = true
+				return
+			}
+			// Show the part of a long line that holds the match.
+			from := min(max(at-maxSnippet/2, 0), len(line))
+			snippet := strings.ToValidUTF8(string(line[from:min(from+maxSnippet, len(line))]), "")
+			s.matches = append(s.matches,
+				fmt.Sprintf("%s (offset %d): %s", shown, offset, strings.TrimSpace(snippet)))
+		}
+		offset += len(line)
+	}
 }

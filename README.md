@@ -3,7 +3,7 @@
 A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
 and [docs/architecture.md](docs/architecture.md).
 
-**Status:** step 2. Agents can use Groq models and two read-only file tools.
+**Status:** step 2. Agents can use Groq models and three read-only file tools.
 
 ## Requirements
 
@@ -44,7 +44,7 @@ Create an agent that may read one folder, then ask it something:
 
 ```bash
 ./bin/aether agent create -name reader -model groq:openai/gpt-oss-120b \
-    -tools list_files,read_file -allow ./examples/notes
+    -tools list_files,read_file,search_files -allow ./examples/notes
 ./bin/aether run reader "What is the code word?"
 ```
 
@@ -53,15 +53,19 @@ Groq.** Allow only folders you are willing to share.
 
 ## File tools
 
--   `list_files` and `read_file` only reach folders given with `-allow`. The
+-   `list_files`, `read_file`, and `search_files` only reach folders given with `-allow`. The
     model sees each folder by its name, not its full path.
 -   Hidden files and folders (such as `.env` and `.git`) and symbolic links are
     refused. Other files containing secrets are **not** detected.
 -   A folder that contains Aether's data directory cannot be allowed.
 -   Only text files can be read, 6 KiB per call.
+-   `search_files` matches plain text, not meaning. It returns up to 20 lines and
+    skips files over 2 MiB.
 
-Groq's free plan limits tokens per minute, so a question that needs a lot of
-reading pauses while waiting, or fails if the limit is too small for it.
+Groq's free plan limits tokens per minute, so only the most recent tool results
+(12 KiB, set with `-max-tool-context`) are sent back to the model. Searching
+works well on large files; questions that need a whole large file at once,
+such as summarising it, do not.
 
 ## Fake models
 

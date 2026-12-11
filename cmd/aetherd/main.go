@@ -40,9 +40,11 @@ func run(log *slog.Logger) error {
 	maxConcurrent := flag.Int("max-concurrent", 3, "maximum executions running at once")
 	limits := execution.DefaultLimits()
 	flag.DurationVar(&limits.MaxDuration, "max-duration", limits.MaxDuration, "maximum duration of one execution")
+	flag.IntVar(&limits.MaxToolContext, "max-tool-context", limits.MaxToolContext,
+		"bytes of tool results sent back to the model")
 	flag.Parse()
-	if *maxConcurrent < 1 || limits.MaxDuration <= 0 {
-		return errors.New("-max-concurrent and -max-duration must be positive")
+	if *maxConcurrent < 1 || limits.MaxDuration <= 0 || limits.MaxToolContext <= 0 {
+		return errors.New("-max-concurrent, -max-duration, and -max-tool-context must be positive")
 	}
 
 	cfg, err := config.Load()

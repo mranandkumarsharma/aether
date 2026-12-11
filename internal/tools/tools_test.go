@@ -132,6 +132,40 @@ func TestLargeFileIsReadInChunks(t *testing.T) {
 	}
 }
 
+func TestSearch(t *testing.T) {
+	r, a, base := setup(t)
+	a.Tools = append(a.Tools, "search_files")
+	write(t, filepath.Join(a.AllowedPaths[0], "sub", "long.txt"),
+		"first line\n"+strings.Repeat("é", 500)+" Needle here\n")
+
+	out, err := invoke(r, a, "search_files", `{"query":"needle"}`)
+	if err != nil || !strings.HasPrefix(out, "notes/sub/long.txt (offset 11): ") || !strings.Contains(out, "Needle here") {
+		t.Fatalf("search = %q, %v", out, err)
+	}
+	if out, err := invoke(r, a, "search_files", `{"query":"BETA","path":"notes/sub/b.txt"}`); err != nil ||
+		out != "notes/sub/b.txt (offset 0): beta" {
+		t.Fatalf("single file = %q, %v", out, err)
+	}
+	// Hidden files and link targets outside the folder are never searched.
+	for _, q := range []string{"hidden", "outside"} {
+		if out, err := invoke(r, a, "search_files", `{"query":"`+q+`"}`); err != nil || out != "[no matches]" {
+			t.Errorf("search %q = %q, %v", q, out, err)
+		}
+	}
+	for _, args := range []string{`{"query":""}`, `{"query":"a","path":"notes/.env"}`,
+		`{"query":"a","path":"` + base + `"}`, `{"query":"a","path":"notes/dir-link"}`} {
+		if out, err := invoke(r, a, "search_files", args); err == nil {
+			t.Errorf("search %s returned %q", args, out)
+		}
+	}
+
+	write(t, filepath.Join(a.AllowedPaths[0], "many.txt"), strings.Repeat("repeat me\n", 100))
+	out, err = invoke(r, a, "search_files", `{"query":"repeat"}`)
+	if err != nil || strings.Count(out, "(offset ") != maxMatches || !strings.Contains(out, "stopped early") {
+		t.Fatalf("capped search = %q, %v", out, err)
+	}
+}
+
 func TestArgumentsAndPermission(t *testing.T) {
 	r, a, _ := setup(t)
 	for _, args := range []string{`[]`, `{}`, `{"path":1}`, `{"path":"notes/a.txt","offset":"1"}`,

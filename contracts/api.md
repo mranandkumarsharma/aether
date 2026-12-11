@@ -25,7 +25,7 @@ Every endpoint except `GET /v1/health` requires
 
 -   `name` is 1-64 letters, digits, `-` or `_`, and unique.
 -   `model` is `provider:model`. Providers: `groq`, `fake`.
--   `tools` may contain `list_files` and `read_file`. They require
+-   `tools` may contain `list_files`, `read_file`, and `search_files`. They require
     `allowed_paths`: up to 10 absolute directories with different, non-hidden
     names, none containing Aether's data directory.
 -   Request bodies are limited to 1 MiB. Unknown fields are rejected.

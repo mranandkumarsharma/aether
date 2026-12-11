@@ -173,6 +173,7 @@ func (h history) messages(input string, budget int) []inference.Message {
 	for n, resp := range h.responses {
 		out = append(out, inference.Message{
 			Role: inference.RoleAssistant, Text: resp.Text, ToolCalls: resp.ToolCalls,
+			ProviderData: resp.ProviderData,
 		})
 		for _, i := range h.invocations {
 			if i.Iteration != n+1 {
@@ -280,7 +281,7 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 		return failed(deadlineMessage)
 	case err != nil:
 		return failed("model request failed: " + err.Error())
-	case len(resp.Text) > maxOutputBytes:
+	case len(resp.Text)+len(resp.ProviderData) > maxOutputBytes:
 		return failed("model response exceeds the size limit")
 	case len(h.invocations)+len(resp.ToolCalls) > e.limits.MaxToolCalls:
 		return failed("execution reached its tool call limit")

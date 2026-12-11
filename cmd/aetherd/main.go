@@ -19,6 +19,7 @@ import (
 	"aether/internal/execution"
 	"aether/internal/inference"
 	"aether/internal/inference/fake"
+	"aether/internal/inference/gemini"
 	"aether/internal/inference/groq"
 	"aether/internal/scheduler"
 	"aether/internal/security"
@@ -80,8 +81,9 @@ func run(log *slog.Logger) error {
 	defer store.Close()
 
 	providers := inference.Registry{
-		"fake": fake.Provider{},
-		"groq": groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
+		"fake":   fake.Provider{},
+		"groq":   groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
+		"gemini": gemini.New(security.ProviderKey("GEMINI_API_KEY", "aether-gemini")),
 	}
 	toolRuntime, err := tools.New(cfg.Home)
 	if err != nil {
@@ -101,6 +103,8 @@ func run(log *slog.Logger) error {
 		Handler: (&api.Server{
 			Store: store, Engine: engine, Scheduler: sched,
 			Providers: providers, Tools: toolRuntime, Token: token, Log: log,
+			// Event streams end when shutdown begins.
+			Stop: ctx.Done(),
 		}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,

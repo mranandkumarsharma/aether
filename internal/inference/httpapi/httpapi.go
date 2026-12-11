@@ -1,0 +1,148 @@
+// Package httpapi is the HTTP behaviour shared by model provider adapters:
+// bounded responses, no redirects, safe retries, and keys kept out of errors.
+// It depends only on the standard library.
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	maxResponseBytes = 4 << 20
+	// MaxAttempts bounds how often one request is sent.
+	MaxAttempts  = 6
+	maxRetryWait = time.Minute
+	defaultWait  = 10 * time.Second
+)
+
+type Client struct {
+	// Provider names the provider in errors.
+	Provider string
+	BaseURL  string
+	// Wait pauses between attempts; tests replace it.
+	Wait func(context.Context, time.Duration) error
+	// RetryOnce lists provider error codes worth one immediate retry.
+	RetryOnce []string
+	http      *http.Client
+}
+
+func New(provider, baseURL string) *Client {
+	return &Client{
+		Provider: provider,
+		BaseURL:  baseURL,
+		Wait:     sleep,
+		http: &http.Client{
+			Timeout: 2 * time.Minute,
+			// A redirect could carry the key or the request elsewhere.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type apiError struct {
+	Error struct {
+		Message string `json:"message"`
+		Code    any    `json:"code"`
+		Details []struct {
+			RetryDelay string `json:"retryDelay"`
+		} `json:"details"`
+	} `json:"error"`
+}
+
+// Post sends a model request and returns the body of a 200 response. header
+// carries the key, which is removed from any error text.
+//
+// Rate-limited and overloaded requests are retried, which is safe because a
+// model request has no side effects.
+func (c *Client) Post(ctx context.Context, path string, header http.Header, key string, body []byte) ([]byte, error) {
+	retried := false
+	for attempt := 1; ; attempt++ {
+		status, resHeader, data, err := c.send(ctx, path, header, body)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", c.Provider, err)
+		}
+		if status == http.StatusOK {
+			return data, nil
+		}
+
+		var parsed apiError
+		_ = json.Unmarshal(data, &parsed) // A non-JSON body leaves it empty.
+		message := strings.ReplaceAll(parsed.Error.Message, key, "[redacted]")
+		failure := fmt.Errorf("%s: HTTP %d: %s", c.Provider, status, message)
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return nil, fmt.Errorf("%w (check the stored %s API key)", failure, c.Provider)
+		}
+		if attempt >= MaxAttempts {
+			return nil, failure
+		}
+		code, _ := parsed.Error.Code.(string)
+		switch {
+		case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable:
+			delay := retryDelay(resHeader, parsed)
+			if delay > maxRetryWait {
+				return nil, fmt.Errorf("%s: rate limit reached; try again in %s", c.Provider, delay.Round(time.Second))
+			}
+			if err := c.Wait(ctx, delay); err != nil {
+				return nil, fmt.Errorf("%s: waiting to retry: %w", c.Provider, err)
+			}
+		case !retried && slices.Contains(c.RetryOnce, code):
+			retried = true
+		default:
+			return nil, failure
+		}
+	}
+}
+
+// retryDelay reads the Retry-After header, or a retryDelay in the body.
+func retryDelay(h http.Header, e apiError) time.Duration {
+	if seconds, err := strconv.ParseFloat(h.Get("Retry-After"), 64); err == nil && seconds >= 0 {
+		return max(time.Duration(seconds*float64(time.Second)), time.Second)
+	}
+	for _, d := range e.Error.Details {
+		if delay, err := time.ParseDuration(d.RetryDelay); err == nil && delay >= 0 {
+			return max(delay, time.Second)
+		}
+	}
+	return defaultWait
+}
+
+func (c *Client) send(ctx context.Context, path string, header http.Header, body []byte) (int, http.Header, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("build request: %w", err)
+	}
+	req.Header = header.Clone()
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("send request: %w", err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("read response: %w", err)
+	}
+	if len(data) > maxResponseBytes {
+		return 0, nil, nil, errors.New("response is too large")
+	}
+	return res.StatusCode, res.Header, data, nil
+}

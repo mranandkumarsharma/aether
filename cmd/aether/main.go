@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -29,6 +30,7 @@ const usage = `usage:
   aether agent list
   aether run AGENT_NAME INPUT
   aether execution inspect EXECUTION_ID
+  aether execution watch EXECUTION_ID
   aether execution cancel EXECUTION_ID`
 
 const (
@@ -124,6 +126,8 @@ func run(ctx context.Context, args []string) error {
 		return runAgent(ctx, args[1], args[2])
 	case command == "execution inspect" && len(args) == 3:
 		return inspect(ctx, args[2])
+	case command == "execution watch" && len(args) == 3:
+		return watch(ctx, args[2])
 	case command == "execution cancel" && len(args) == 3:
 		return cancelExecution(ctx, args[2])
 	}
@@ -276,6 +280,55 @@ func inspect(ctx context.Context, executionID string) error {
 			e.CreatedAt.Local().Format("15:04:05.000"), e.Type, printable(string(e.Payload)))
 	}
 	return nil
+}
+
+// watch prints events as they happen, until the execution stops advancing.
+func watch(ctx context.Context, executionID string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.base+"/v1/executions/"+url.PathEscape(executionID)+"/events", nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "text/event-stream")
+	// A stream has no overall timeout; interrupting the command ends it.
+	c.http.Timeout = 0
+	res, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("contact daemon: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("daemon returned %s", res.Status)
+	}
+
+	lines := bufio.NewScanner(res.Body)
+	lines.Buffer(nil, maxResponseBytes)
+	var event string
+	for lines.Scan() {
+		name, value, _ := strings.Cut(lines.Text(), ": ")
+		switch {
+		case name == "event":
+			event = value
+		case name == "data" && event == "end":
+			fmt.Println("end", printable(value))
+			return nil
+		case name == "data":
+			var e api.Event
+			if err := json.Unmarshal([]byte(value), &e); err != nil {
+				return fmt.Errorf("decode event: %w", err)
+			}
+			fmt.Printf("%3d  %-28s %s\n", e.Sequence, printable(e.Type), printable(string(e.Payload)))
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return fmt.Errorf("read events: %w", err)
+	}
+	return errors.New("the daemon closed the stream before the execution ended")
 }
 
 func cancelExecution(ctx context.Context, executionID string) error {

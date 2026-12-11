@@ -25,6 +25,8 @@ type Message struct {
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 	// ToolCallID is set on tool messages.
 	ToolCallID string `json:"tool_call_id,omitempty"`
+	// ProviderData is returned unchanged on assistant messages.
+	ProviderData json.RawMessage `json:"provider_data,omitempty"`
 }
 
 // ToolDefinition describes a tool the model may propose calling.
@@ -70,6 +72,9 @@ type GenerateResponse struct {
 	ToolCalls    []ToolCall   `json:"tool_calls,omitempty"`
 	FinishReason FinishReason `json:"finish_reason"`
 	Usage        Usage        `json:"usage"`
+	// ProviderData is opaque state that the same provider needs to continue
+	// the conversation, such as reasoning signatures.
+	ProviderData json.RawMessage `json:"provider_data,omitempty"`
 }
 
 // ModelProvider generates one model response. Implementations must return

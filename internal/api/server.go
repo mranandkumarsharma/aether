@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync/atomic"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
@@ -53,6 +55,10 @@ type Server struct {
 	Tools     Permissions
 	Token     string
 	Log       *slog.Logger
+	// Stop, when closed, ends open event streams.
+	Stop <-chan struct{}
+
+	streams atomic.Int32
 }
 
 func (s *Server) Handler() http.Handler {
@@ -189,6 +195,10 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
+	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		s.streamEvents(w, r, id, after)
+		return
+	}
 	events, err := s.Store.ListEvents(r.Context(), id, after, maxEventsPage)
 	if err != nil {
 		s.error(w, err)
@@ -196,10 +206,7 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	out := EventList{Events: make([]Event, 0, len(events))}
 	for _, e := range events {
-		out.Events = append(out.Events, Event{
-			Sequence: e.Sequence, Type: string(e.Type), SchemaVersion: e.SchemaVersion,
-			Payload: e.Payload, CreatedAt: e.CreatedAt,
-		})
+		out.Events = append(out.Events, toEvent(e))
 	}
 	s.respond(w, http.StatusOK, out)
 }

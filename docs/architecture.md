@@ -145,7 +145,7 @@ whose state exists only in memory.
 Initial adapters, in build order:
 
 1.  Groq, through its OpenAI-compatible API.
-2.  Gemini API.
+2.  Gemini Interactions API, stateless.
 
 OpenAI and Anthropic adapters may follow after the MVP.
 
@@ -550,7 +550,8 @@ parentheses is the latest point at which each must be decided.
     user-defined steps (step 5).
 -   If workers are supervised: one process per execution or a worker pool
     (step 5).
--   Provider capability negotiation (step 3).
+-   Provider capability negotiation. Both adapters support everything the
+    engine uses so far, so decide this when a feature differs.
 -   Approval UX for CLI-only v0.1 (step 4).
 -   Checkpoint serialization format (step 4).
 -   Event retention and deletion (step 5).
@@ -577,6 +578,17 @@ Decided in step 2:
     restart. Any other becomes `UNKNOWN`.
 -   **Context size:** only the most recent tool results are sent back to
     the model, within a byte limit. The stored history keeps all of them.
+
+Decided in step 3:
+
+-   **Provider state:** a provider may return opaque data, such as Gemini's
+    reasoning signatures. Aether stores it with the response, returns it
+    unchanged, and leaves it out of the public API.
+-   **Streaming:** execution events are streamed over SSE by reading the
+    journal. Token-by-token model streaming (`Stream`) is not implemented.
+-   **Shared adapter code:** `internal/inference/httpapi` holds the
+    networking rules, and `internal/inference/inferencetest` the contract
+    every adapter must pass.
 
 ## 15. Architectural summary
 

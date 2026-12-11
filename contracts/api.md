@@ -24,7 +24,7 @@ Every endpoint except `GET /v1/health` requires
 | `GET /v1/executions/{id}/tool-invocations` |                             | `200` `{tool_invocations}` |
 
 -   `name` is 1-64 letters, digits, `-` or `_`, and unique.
--   `model` is `provider:model`. Providers: `groq`, `fake`.
+-   `model` is `provider:model`. Providers: `groq`, `gemini`, `fake`.
 -   `tools` may contain `list_files`, `read_file`, and `search_files`. They require
     `allowed_paths`: up to 10 absolute directories with different, non-hidden
     names, none containing Aether's data directory.
@@ -33,6 +33,17 @@ Every endpoint except `GET /v1/health` requires
     sequence received until the page is empty.
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
     one returns `409`.
+
+## Event stream
+
+`GET /v1/executions/{id}/events` with `Accept: text/event-stream` returns
+Server-Sent Events. Each frame has `id` (the sequence), `event` (the type) and
+`data` (an Event object as JSON). Comment lines are sent while idle.
+
+The stream finishes with `event: end` and `data: {"state": ...}` when the
+execution is completed, failed, cancelled, or needs recovery. A stream that
+closes without it was interrupted: reconnect with `Last-Event-ID` (or `after`).
+At most 20 streams may be open; further requests get `429`.
 
 ## Objects
 
@@ -81,4 +92,5 @@ must ignore unknown event types and payload fields.
 ```
 
 Codes: `invalid_request` (400), `unauthorized` (401), `not_found` (404),
-`conflict` (409), `too_large` (413), `internal` (500).
+`conflict` (409), `too_large` (413), `too_many_streams` (429),
+`internal` (500).

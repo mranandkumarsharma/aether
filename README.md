@@ -3,7 +3,8 @@
 A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
 and [docs/architecture.md](docs/architecture.md).
 
-**Status:** step 2. Agents can use Groq models and three read-only file tools.
+**Status:** step 3. Agents can use Groq or Gemini models and three read-only
+file tools, and their events can be streamed.
 
 ## Requirements
 
@@ -51,6 +52,34 @@ Create an agent that may read one folder, then ask it something:
 **Your input, the file names and the file contents the agent reads are sent to
 Groq.** Allow only folders you are willing to share.
 
+## Use Gemini
+
+Store the key the same way, under `aether-gemini`, or set `GEMINI_API_KEY` for
+the daemon:
+
+```bash
+security add-generic-password -U -a "$USER" -s aether-gemini -w
+```
+
+Then use a Gemini model; nothing else about the agent changes:
+
+```bash
+./bin/aether agent create -name gem -model gemini:gemini-3.5-flash-lite \
+    -tools list_files,read_file,search_files -allow ./examples/notes
+```
+
+**On Gemini's free tier, Google may use your prompts and replies, including
+file contents, to improve its products, and people may review them.** Use it
+only with data you are happy to share.
+
+## Watch a run
+
+`run` prints the execution ID first. In another terminal:
+
+```bash
+./bin/aether execution watch <execution-id>
+```
+
 ## File tools
 
 -   `list_files`, `read_file`, and `search_files` only reach folders given with `-allow`. The
@@ -62,7 +91,7 @@ Groq.** Allow only folders you are willing to share.
 -   `search_files` matches plain text, not meaning. It returns up to 20 lines and
     skips files over 2 MiB.
 
-Groq's free plan limits tokens per minute, so only the most recent tool results
+Free plans limit tokens per minute, so only the most recent tool results
 (12 KiB, set with `-max-tool-context`) are sent back to the model. Searching
 works well on large files; questions that need a whole large file at once,
 such as summarising it, do not.
@@ -100,7 +129,8 @@ go test -race ./...
 ## Current limitations
 
 -   Each execution starts a new session; earlier runs are not carried over.
--   No event streaming; the CLI polls.
+-   Model replies arrive whole; only execution events are streamed.
+-   `run` still polls; use `execution watch` to follow events.
 -   No tool can change anything yet; approvals arrive in step 4.
 -   A run that needs recovery cannot yet be resolved; step 4 adds that.
 -   Agents cannot be updated or deleted, and history is never pruned.

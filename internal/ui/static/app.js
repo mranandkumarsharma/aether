@@ -105,37 +105,6 @@ async function agents() {
   return agents;
 }
 
-// Suggestions for the agents that scripts/demo.sh creates. Choosing one only
-// fills in the box.
-const examples = {
-  "demo-reader": ["What is the launch code word?", "Where is the meeting point?"],
-  "demo-writer": [
-    "Read notes/project.md and write a one-line summary to drafts/summary.txt",
-    "In drafts/summary.txt, change Tuesday to Friday",
-  ],
-  "demo-memory": ["Remember that I like short answers", "What do you remember about me?"],
-  "demo-web": ["Fetch https://example.com and summarise it in one line"],
-  "demo-dev": [
-    "What changed in the last commit of repo?",
-    "Run the checks and tell me the result",
-    "Load the summarise skill and summarise the history of repo",
-  ],
-  "demo-python": ["How many words are in 'to be or not to be'? Save the number as a reminder."],
-  "demo-mcp": ["Find your allowed folder, then read project.md and tell me the code word"],
-  "demo-summary": ["the launch"],
-};
-
-function suggestions(select, input) {
-  const box = el("div", { class: "examples" });
-  const fill = () => {
-    const name = select.selectedOptions[0] ? select.selectedOptions[0].dataset.name : "";
-    box.replaceChildren(...(examples[name] || []).map((text) =>
-      el("button", { type: "button", class: "example", onclick: () => { input.value = text; input.focus(); } }, text)));
-  };
-  select.addEventListener("change", fill);
-  return { box, fill };
-}
-
 // The new-run form is built once, so typing is never interrupted.
 let form;
 function runForm(all) {
@@ -150,16 +119,13 @@ function runForm(all) {
       start.disabled = false;
       location.hash = "runs/" + run.id;
     });
-    const suggested = suggestions(select, input);
-    form = { node: el("form", {}, select, input, start, suggested.box), select, suggested, signature: "" };
+    form = { node: el("form", {}, select, input, start), select, signature: "" };
     form.node.addEventListener("submit", (event) => event.preventDefault());
   }
   const signature = all.map((a) => a.id).join();
   if (form.signature !== signature) {
     form.signature = signature;
-    form.select.replaceChildren(...all.map((a) =>
-      el("option", { value: a.id, "data-name": a.name }, a.name + "  (" + a.model + ")")));
-    form.suggested.fill();
+    form.select.replaceChildren(...all.map((a) => el("option", { value: a.id }, a.name + "  (" + a.model + ")")));
   }
   return form.node;
 }
@@ -273,16 +239,13 @@ function workflowForm(all) {
       start.disabled = false;
       location.hash = "workflows/" + run.id;
     });
-    const suggested = suggestions(select, input);
-    flowForm = { node: el("form", {}, select, input, start, suggested.box), select, suggested, signature: "" };
+    flowForm = { node: el("form", {}, select, input, start), select, signature: "" };
     flowForm.node.addEventListener("submit", (event) => event.preventDefault());
   }
   const signature = all.map((w) => w.id).join();
   if (flowForm.signature !== signature) {
     flowForm.signature = signature;
-    flowForm.select.replaceChildren(...all.map((w) =>
-      el("option", { value: w.id, "data-name": w.name }, w.name + "  (" + w.steps.length + " steps)")));
-    flowForm.suggested.fill();
+    flowForm.select.replaceChildren(...all.map((w) => el("option", { value: w.id }, w.name + "  (" + w.steps.length + " steps)")));
   }
   return flowForm.node;
 }
@@ -358,13 +321,13 @@ function agentForm() {
     .map((m) => el("option", { value: m }, m)));
   const instructions = area(2, "How the agent should behave (optional)");
   const boxes = TOOLS.map((tool) => el("input", { type: "checkbox", value: tool }));
-  const read = area(2, "~/aether-demo/notes");
-  const write = area(2, "~/aether-demo/drafts");
+  const read = area(2, "~/Documents/notes");
+  const write = area(2, "~/Documents/drafts");
   const hosts = area(1, "example.com");
-  const commands = area(2, "checks = /bin/sh check.sh");
-  const commandDir = text("~/aether-demo/checks");
-  const skills = text("~/aether-demo/skills");
-  const mcp = area(2, "demofiles/read_text_file");
+  const commands = area(2, "tests = go test ./...");
+  const commandDir = text("~/Documents/my-project");
+  const skills = text("~/Documents/skills");
+  const mcp = area(2, "files/read_text_file");
   return builder("New agent", [
     field("Name", name), field("Model", model), field("Instructions", instructions),
     el("label", {}, "Tools"),
@@ -393,14 +356,16 @@ function agentForm() {
   });
 }
 
-function workflowBuilder() {
+function workflowBuilder(agentNames) {
+  // The starting text uses your own agents.
+  const [first = "your-agent", second = first] = agentNames;
   const definition = area(12, "");
   definition.value = JSON.stringify({
     name: "my-workflow",
     steps: [
-      { id: "find", type: "agent", agent: "demo-reader", input: "Find notes about {{input}}" },
+      { id: "find", type: "agent", agent: first, input: "Find information about {{input}}" },
       { id: "check", type: "approval", message: "Continue with this?\n{{steps.find.output}}" },
-      { id: "save", type: "agent", agent: "demo-writer", input: "Write this to drafts/result.txt:\n{{steps.find.output}}" },
+      { id: "finish", type: "agent", agent: second, input: "Write a short report from:\n{{steps.find.output}}" },
     ],
   }, null, 2);
   return builder("New workflow", [field("Definition (JSON)", definition)], "Save workflow", async () => {
@@ -411,7 +376,7 @@ function workflowBuilder() {
 
 function serverForm() {
   const name = text("files");
-  const command = area(4, "node\n~/aether-demo/mcp/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js\n~/aether-demo/notes");
+  const command = area(4, "npx\n-y\n@modelcontextprotocol/server-filesystem\n~/Documents/notes");
   const readOnly = text("read_text_file, list_directory");
   return builder("Add an MCP server (this runs a program on your Mac)", [
     field("Name", name), field("Program and arguments, one per line", command),
@@ -426,6 +391,7 @@ function serverForm() {
 }
 
 async function showCreate() {
+  const mine = (await agents()).map((a) => a.name);
   const { servers } = await api("GET", "/v1/mcp/servers");
   draw(list, servers, () => [
     el("p", { class: "item muted" }, "MCP servers"),
@@ -434,7 +400,7 @@ async function showCreate() {
       act(el("button", {}, "Remove"), () => api("DELETE", "/v1/mcp/servers/" + encodeURIComponent(s.name))))),
   ]);
   // Built once per visit, so typing is never lost.
-  draw(detail, "forms", () => [agentForm(), workflowBuilder(), serverForm()]);
+  draw(detail, "forms", () => [agentForm(), workflowBuilder(mine), serverForm()]);
 }
 
 const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows, create: showCreate };

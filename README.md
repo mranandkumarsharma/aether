@@ -9,16 +9,15 @@ and [docs/architecture.md](docs/architecture.md).
 read files, write files with your approval, use MCP tools, run workflows, and call your own Python
 functions. It is not yet production ready; see the limitations below.
 
-## Try everything in the browser
+## Start
 
 ```bash
-./scripts/demo.sh
+./scripts/start.sh
 ```
 
-This builds Aether, starts it, creates a demo agent for each feature, and opens
-the dashboard with example requests to click. It needs a Groq key (see below).
-Agents only touch made-up files in `~/aether-demo`. For MCP it downloads the
-official filesystem server there; `--no-mcp` skips that.
+Builds Aether, starts it, and opens the web page, where you can create agents
+and workflows, run them, and approve changes. Press Ctrl-C to stop. It needs a
+model key (see below).
 
 ## Requirements
 
@@ -183,7 +182,7 @@ restarts.
 
 `./bin/aether ui -admin` also shows a **Create** tab for agents, workflows, and
 MCP servers. Anyone holding that session can run programs as you, so use it
-only on your own machine. `scripts/demo.sh` opens the page this way.
+only on your own machine. `scripts/start.sh` opens the page this way.
 
 ## MCP servers
 

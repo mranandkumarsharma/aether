@@ -69,14 +69,17 @@ function draw(pane, data, build) {
   pane.replaceChildren(...[build()].flat().filter(Boolean));
 }
 
-// A decision button works only after it has been on screen briefly, so the
-// second click of a double click cannot approve the next question unread.
 const ARM_MS = 800;
 
-function act(button, work) {
+// decision is act for a button that answers a question. It works only after it
+// has been on screen briefly, so that a second click cannot answer the next
+// question unread.
+const decision = (button, work) => act(button, work, ARM_MS);
+
+function act(button, work, armMs = 0) {
   const shownAt = Date.now();
   button.addEventListener("click", async (event) => {
-    if (event.detail > 1 || Date.now() - shownAt < ARM_MS) return;
+    if (event.detail > 1 || Date.now() - shownAt < armMs) return;
     button.disabled = true;
     try {
       await work();
@@ -176,8 +179,8 @@ async function showRun(id) {
         return el("div", { class: "card" },
           el("h2", {}, a.tool_name + " wants approval"),
           changeView(a.summary),
-          act(el("button", { class: "primary" }, "Approve"), decide("approve")),
-          act(el("button", {}, "Deny"), decide("deny")));
+          decision(el("button", { class: "primary" }, "Approve"), decide("approve")),
+          decision(el("button", {}, "Deny"), decide("deny")));
       }),
       ...calls.filter((c) => c.state === "UNKNOWN").map((c) => {
         const resolve = (outcome) => () => api("POST", "/v1/tool-invocations/" + encodeURIComponent(c.id) + "/reconcile", { outcome });
@@ -186,8 +189,8 @@ async function showRun(id) {
           el("p", {}, c.error || "The outcome is unknown. Check before answering."),
           c.observation && el("p", {}, c.observation),
           el("pre", {}, c.arguments),
-          act(el("button", {}, "It happened"), resolve("succeeded")),
-          act(el("button", {}, "It did not"), resolve("failed")));
+          decision(el("button", {}, "It happened"), resolve("succeeded")),
+          decision(el("button", {}, "It did not"), resolve("failed")));
       }),
       run.output && el("div", {}, el("h3", {}, "Answer"), el("pre", {}, run.output)),
       run.error && el("div", {}, el("h3", {}, "Error"), el("pre", {}, run.error)),
@@ -283,8 +286,8 @@ async function showWorkflows(id) {
               step.execution_state === "WAITING_FOR_APPROVAL" || step.execution_state === "RECOVERY_REQUIRED"
                 ? "Open to respond" : "Open run")),
           waiting && el("pre", {}, step.prompt),
-          waiting && act(el("button", { class: "primary" }, "Approve"), decide("approve")),
-          waiting && act(el("button", {}, "Deny"), decide("deny")),
+          waiting && decision(el("button", { class: "primary" }, "Approve"), decide("approve")),
+          waiting && decision(el("button", {}, "Deny"), decide("deny")),
           step.type === "agent" && step.output && el("pre", {}, step.output));
       }),
     ];

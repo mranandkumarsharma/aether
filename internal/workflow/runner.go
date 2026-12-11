@@ -29,6 +29,8 @@ type Advance struct {
 	Write []RunStep
 	// Start, if set, is an execution to create with the records.
 	Start *Start
+	// Child, if set, is a run to create with the records.
+	Child *Run
 }
 
 // Start is an execution to create.
@@ -54,9 +56,10 @@ type Store interface {
 	ClaimTimer(ctx context.Context, key string, due, next time.Time) (bool, error)
 	NoteTimerRun(ctx context.Context, key, runID string) error
 	Agents
-	// CancelRun atomically cancels a run and its running step's execution,
-	// whose ID it returns.
-	CancelRun(ctx context.Context, runID string) (string, error)
+	// CancelRun atomically cancels a run, the runs its workflow steps started
+	// that are still going, and the executions they were running. It returns
+	// the IDs of those executions.
+	CancelRun(ctx context.Context, runID string) ([]string, error)
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 }
@@ -224,6 +227,23 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		}
 		row.ExecutionID, row.Prompt = x.ID, action.Tool+" "+action.Text
 		move.Start = &Start{Session: session, Execution: x}
+	case ActionWorkflow:
+		child, err := r.childRun(ctx, run, action)
+		if errors.Is(err, ErrInvalid) {
+			// Nothing was started, so the step fails as any other would.
+			row.State, row.Error = StepFailed, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
+			move.Write = append(move.Write, row)
+			if a, stop := p.Fail(&st, row.ID, row.Error); stop {
+				return r.finish(ctx, move, st, a)
+			}
+			move.Engine = st
+			return r.store.Advance(ctx, move)
+		}
+		if err != nil {
+			return err
+		}
+		row.ChildRunID = child.ID
+		move.Child = &child
 	case ActionApproval:
 		// A person decides on this text, so nothing in it may be hidden.
 		row.State, row.Prompt = StepWaiting, text.Reveal(action.Text)
@@ -240,6 +260,41 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		r.wakeWork()
 	}
 	return nil
+}
+
+// childRun builds the run a workflow step starts, of the newest version of the
+// workflow it names. A problem with the step's own workflow is ErrInvalid.
+func (r *Runner) childRun(ctx context.Context, parent Run, a Action) (Run, error) {
+	if parent.Depth+1 > maxSubDepth {
+		return Run{}, fmt.Errorf("%w: workflows may be run inside one another only %d deep", ErrInvalid, maxSubDepth)
+	}
+	all, err := r.store.ListWorkflows(ctx)
+	if err != nil {
+		return Run{}, err
+	}
+	for _, d := range all {
+		if d.Name != a.Workflow {
+			continue
+		}
+		child, err := StartRun(ctx, r.store, d, a.Text)
+		if err != nil {
+			return Run{}, err
+		}
+		child.ParentRunID, child.Depth = parent.ID, parent.Depth+1
+		return child, nil
+	}
+	return Run{}, fmt.Errorf("%w: no workflow named %q", ErrInvalid, a.Workflow)
+}
+
+// result is what a finished run answered: the output of its last agent, tool,
+// or workflow step.
+func result(rows []RunStep) string {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if t := rows[i].Type; rows[i].State == StepDone && (t == StepAgent || t == StepTool || t == StepWorkflow) {
+			return rows[i].Output
+		}
+	}
+	return ""
 }
 
 // finish ends the run, well or badly.
@@ -283,6 +338,20 @@ func (r *Runner) tryAgain(ctx context.Context, move Advance, st State, row RunSt
 func (r *Runner) settle(ctx context.Context, row *RunStep, now time.Time) (settled bool, failure string, harmless bool, err error) {
 	switch row.State {
 	case StepRunning:
+		if row.Type == StepWorkflow {
+			child, rows, err := r.store.GetRun(ctx, row.ChildRunID)
+			if err != nil {
+				return false, "", false, err
+			}
+			switch child.State {
+			case RunCompleted:
+				row.Output = result(rows)
+				return true, "", false, nil
+			case RunFailed, RunCancelled:
+				return false, fmt.Sprintf("the workflow ended %s: %s", child.State, child.Error), false, nil
+			}
+			return false, "", false, nil
+		}
 		x, err := r.store.GetExecution(ctx, row.ExecutionID)
 		if err != nil {
 			return false, "", false, err

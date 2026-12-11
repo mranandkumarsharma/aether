@@ -56,6 +56,7 @@ other steps, so a definition is a tree.
 | Trigger | `timer` | Start every so often. Off until switched on. |
 | Action | `agent` | Run an agent. Its answer is `{{steps.ID.output}}`. |
 | Action | `tool` | Run one tool of an agent, with no model. The result is `{{steps.ID.output}}`. |
+| Action | `workflow` | Run another workflow, by name, with an `input`, and wait. See below. |
 | Control | `set_variable` | Keep a value as `{{vars.NAME}}`. Text, number, boolean, or JSON. |
 | Control | `if_else` | Run the `then` or the `else` steps. |
 | Control | `for_each` | Run `body` for each item of a list. |
@@ -151,6 +152,30 @@ When the tries run out, the step fails as it would without `retry`.
 Runs begun before this engine existed have no state. The runner works it out
 from their step records and carries on.
 
+### Running another workflow
+
+A `workflow` step names a workflow and gives it an input (text, with the usual
+placeholders). When the step is reached, the runner makes a **run of its own**
+for the newest saved version of that workflow, in the same transaction that
+records the step, so a crash cannot leave a step with no run or two runs. The
+child run is an ordinary run: it appears in the runs list, asks for its own
+approvals, and can be opened from the step. It records its parent and its depth.
+
+-   The step is done when the child completes, and its answer
+    (`{{steps.ID.output}}`) is the answer of the child's last agent, tool, or
+    workflow step, or empty. Variables are not shared; the input is the only way in
+    and the answer the only way out.
+-   If the child fails or is cancelled, the step fails with the child's error,
+    and an `on_error` handler may catch it. A step cannot be retried, since the
+    child may have changed things.
+-   Cancelling the parent cancels every child still going, and their running
+    executions, in one transaction. Cancelling a child fails its parent's step.
+-   Runs may be nested 3 deep. A deeper step fails, which also stops two
+    workflows that run each other. A workflow may not name itself, and the name
+    must exist when saved; if it is gone when the step is reached, the step fails.
+-   A child uses the agents and permissions of its own definition. The parent's
+    gives it nothing.
+
 ## 4. Running a tool
 
 A `tool` step names an agent, one of its tools, and arguments. Aether creates an
@@ -206,6 +231,7 @@ this Mac, and Aether listens only on loopback.
 | Tool arguments | 32 KiB |
 | Sleep | 7 days |
 | Retries of a step | 5, each after 1 second to 1 hour |
+| Runs inside one another | 3 deep |
 | Timers on a workflow | 5, each 1 minute to 7 days |
 
 ## 7. API and page
@@ -222,8 +248,9 @@ Its checks are advice; the daemon's check has the last word.
 
 ## 8. Tables
 
-`workflows` (with `triggers`), `workflow_runs` (with `engine` and `version`),
-`workflow_steps` (one row per step record), `workflow_timers`; and
+`workflows` (with `triggers`), `workflow_runs` (with `engine`, `version`, the
+trigger, the parent run and its depth),
+`workflow_steps` (one row per step record, with the run a workflow step started), `workflow_timers`; and
 `executions` has `script_tool` and `script_arguments` for tool steps.
 
 ## 9. Testing
@@ -254,6 +281,6 @@ Its checks are advice; the daemon's check has the last word.
 
 ## 11. Left out
 
-Parallel routes, `go_back`, sub-workflows, `cron` expressions and time zones,
+Parallel routes, `go_back`, passing variables to and from a sub-workflow, `cron` expressions and time zones,
 webhook and event triggers, and a step that sends mail or
 messages. Each can be added on this design; none is needed for it to work.

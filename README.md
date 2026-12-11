@@ -221,7 +221,7 @@ kinds of step.
 | Kind | Steps |
 | ---- | ----- |
 | Trigger | by hand (always), `timer` |
-| Action | `agent`, `tool` (one tool of an agent, no model) |
+| Action | `agent`, `tool` (one tool of an agent, no model), `workflow` (run another workflow and wait) |
 | Control | `set_variable`, `if_else`, `for_each`, `while`, `fail`, `stop` |
 | Blocking | `approval`, `sleep_for`, `sleep_until` |
 

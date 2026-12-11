@@ -155,6 +155,47 @@ func TestNestedWorkflowsAndNodeKinds(t *testing.T) {
 	}
 }
 
+func TestWorkflowStepRunsAnotherWorkflow(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	runner := workflow.NewRunner(s.Store, s.Engine.(*execution.Engine), func() {}, s.Log)
+	tick := func() {
+		t.Helper()
+		if err := runner.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The workflow a step names must exist when it is saved.
+	rec := call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"outer","steps":[{"id":"in","type":"workflow","workflow":"inner","input":"{{input}}"}]}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "inner") {
+		t.Fatalf("saved a step for a missing workflow: %d %s", rec.Code, rec.Body)
+	}
+	decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"inner","steps":[{"id":"ask","type":"approval","message":"{{input}}?"}]}`), http.StatusOK)
+	outer := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"outer","steps":[{"id":"in","type":"workflow","workflow":"inner","input":"{{input}}"}]}`), http.StatusOK)
+	run := decodeAs[WorkflowRun](t, call(h, "POST", "/v1/workflows/"+outer.ID+"/runs", "secret", `{"input":"go"}`), http.StatusAccepted)
+	tick()
+	tick()
+	path := "/v1/workflow-runs/" + run.ID
+	got := decodeAs[WorkflowRun](t, call(h, "GET", path, "secret", ""), http.StatusOK)
+	if len(got.Steps) != 1 || got.Steps[0].ChildRunID == "" || got.Steps[0].ChildState != "WAITING_FOR_APPROVAL" {
+		t.Fatalf("run = %+v", got)
+	}
+	child := decodeAs[WorkflowRun](t, call(h, "GET", "/v1/workflow-runs/"+got.Steps[0].ChildRunID, "secret", ""), http.StatusOK)
+	if child.ParentRunID != run.ID || child.Steps[0].Prompt != "go?" {
+		t.Fatalf("child = %+v", child)
+	}
+
+	// Cancelling the outer run cancels the inner one.
+	decodeAs[WorkflowRun](t, call(h, "POST", path+"/cancel", "secret", ""), http.StatusOK)
+	child = decodeAs[WorkflowRun](t, call(h, "GET", "/v1/workflow-runs/"+child.ID, "secret", ""), http.StatusOK)
+	if child.State != "CANCELLED" {
+		t.Fatalf("the inner run is %s", child.State)
+	}
+}
+
 func TestTriggersAreSavedAndChecked(t *testing.T) {
 	h := newHandler(t)
 	call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`)

@@ -83,6 +83,13 @@ tries and `wait` a pause of `1s` to `1h` (10s if absent). A try is repeated only
 if it changed nothing; see `docs/design-workflows.md`. A step waiting to try
 again is `SLEEPING` with `wake_at` and the reason in `error`.
 
+A `workflow` step is `{id, type: "workflow", workflow, input}`: it makes a run of
+the newest version of the workflow named `workflow`, which must exist when it is
+saved, and waits. Its answer is the child's last agent, tool, or workflow
+answer. The child run has `parent_run_id`; the step has `child_run_id`, and
+`child_state` while the child is going. Runs nest 3 deep, and cancelling a run
+cancels those it started.
+
 A trigger is `{id, type: "timer", every, input?, enabled?}`; `every` is from
 `1m` to `168h`, and nothing fires until `enabled` is true.
 

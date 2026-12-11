@@ -111,10 +111,11 @@ func (s *Workflows) IsCurrentWorkflow(ctx context.Context, id string) (bool, err
 	return s.current(ctx, "workflows", id, workflow.ErrNotFound)
 }
 
-// CancelRun cancels a run and the execution of its running step in one
-// transaction, so no step can slip in between. It returns that execution's ID.
-func (s *Workflows) CancelRun(ctx context.Context, runID string) (string, error) {
-	var executionID string
+// CancelRun cancels a run, the runs its workflow steps started that are still
+// going, and the executions of their running steps, all in one transaction, so
+// no step can slip in between. It returns the IDs of those executions.
+func (s *Workflows) CancelRun(ctx context.Context, runID string) ([]string, error) {
+	var executionIDs []string
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM workflow_runs WHERE id = ?`, runID))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -126,33 +127,65 @@ func (s *Workflows) CancelRun(ctx context.Context, runID string) (string, error)
 		if run.State.Terminal() {
 			return fmt.Errorf("%w: run is %s", workflow.ErrConflict, run.State)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
-			workflow.RunCancelled, time.Now().UnixNano(), runID)
-		if err != nil {
-			return fmt.Errorf("cancel run: %w", err)
-		}
-		var state execution.State
-		err = tx.QueryRowContext(ctx,
-			`SELECT x.id, x.state FROM workflow_steps s JOIN executions x ON x.id = s.execution_id
-			 WHERE s.run_id = ? AND s.state = ?`, runID, workflow.StepRunning).Scan(&executionID, &state)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read step execution: %w", err)
-		}
-		if state.Terminal() {
-			return nil
-		}
-		_, err = transition(ctx, tx, execution.Transition{
-			ExecutionID: executionID, From: state, To: execution.StateCancelled, Event: execution.EventCancelled,
-		})
+		executionIDs, err = cancelRunTree(ctx, tx, runID)
 		return err
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return executionID, nil
+	return executionIDs, nil
+}
+
+// cancelRunTree cancels a run that has not finished, then those it started.
+func cancelRunTree(ctx context.Context, tx *sql.Tx, runID string) ([]string, error) {
+	_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
+		workflow.RunCancelled, time.Now().UnixNano(), runID)
+	if err != nil {
+		return nil, fmt.Errorf("cancel run: %w", err)
+	}
+	var ids []string
+	var executionID string
+	var state execution.State
+	err = tx.QueryRowContext(ctx,
+		`SELECT x.id, x.state FROM workflow_steps s JOIN executions x ON x.id = s.execution_id
+		 WHERE s.run_id = ? AND s.state = ?`, runID, workflow.StepRunning).Scan(&executionID, &state)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, fmt.Errorf("read step execution: %w", err)
+	case !state.Terminal():
+		if _, err = transition(ctx, tx, execution.Transition{
+			ExecutionID: executionID, From: state, To: execution.StateCancelled, Event: execution.EventCancelled,
+		}); err != nil {
+			return nil, err
+		}
+		ids = append(ids, executionID)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM workflow_runs WHERE parent_run_id = ? AND state NOT IN (?, ?, ?)`,
+		runID, workflow.RunCompleted, workflow.RunFailed, workflow.RunCancelled)
+	if err != nil {
+		return nil, fmt.Errorf("read child runs: %w", err)
+	}
+	var children []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read child run: %w", err)
+		}
+		children = append(children, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for _, id := range children {
+		more, err := cancelRunTree(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, more...)
+	}
+	return ids, nil
 }
 
 // RemoveWorkflow retires a workflow. Its runs are kept.
@@ -169,15 +202,15 @@ func (s *Workflows) RemoveWorkflow(ctx context.Context, id string) error {
 }
 
 const (
-	runColumns    = `id, workflow_id, state, input, error, created_at, updated_at, trigger_id`
+	runColumns    = `id, workflow_id, state, input, error, created_at, updated_at, trigger_id, parent_run_id, depth`
 	runDetailCols = runColumns + `, version, engine`
-	stepColumns   = `position, step_id, type, agent_id, state, execution_id, prompt, output, error, block, wake_at`
+	stepColumns   = `position, step_id, type, agent_id, state, execution_id, prompt, output, error, block, wake_at, child_run_id`
 )
 
 func scanRun(r row) (workflow.Run, error) {
 	var run workflow.Run
 	var created, updated int64
-	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID)
+	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID, &run.ParentRunID, &run.Depth)
 	run.CreatedAt, run.UpdatedAt = fromNanos(created), fromNanos(updated)
 	return run, err
 }
@@ -187,7 +220,7 @@ func scanRunDetail(r row) (workflow.Run, error) {
 	var run workflow.Run
 	var created, updated int64
 	var engine string
-	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID, &run.Version, &engine)
+	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID, &run.ParentRunID, &run.Depth, &run.Version, &engine)
 	if err != nil {
 		return run, err
 	}
@@ -204,7 +237,7 @@ func scanStep(r row) (workflow.RunStep, error) {
 	var st workflow.RunStep
 	var wake sql.NullInt64
 	err := r.Scan(&st.Position, &st.ID, &st.Type, &st.AgentID, &st.State, &st.ExecutionID,
-		&st.Prompt, &st.Output, &st.Error, &st.Block, &wake)
+		&st.Prompt, &st.Output, &st.Error, &st.Block, &wake, &st.ChildRunID)
 	if wake.Valid {
 		st.WakeAt = fromNanos(wake.Int64)
 	}
@@ -212,13 +245,21 @@ func scanStep(r row) (workflow.RunStep, error) {
 }
 
 func (s *Workflows) CreateRun(ctx context.Context, run workflow.Run) error {
+	return insertRun(ctx, s.db, run)
+}
+
+// insertRun stores a new run, in a transaction or not.
+func insertRun(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, run workflow.Run) error {
 	engine, err := json.Marshal(run.Engine)
 	if err != nil {
 		return fmt.Errorf("encode run state: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO workflow_runs (`+runColumns+`, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano(), run.TriggerID, string(engine))
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO workflow_runs (`+runColumns+`, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano(),
+		run.TriggerID, run.ParentRunID, run.Depth, string(engine))
 	if err != nil {
 		return fmt.Errorf("insert run: %w", err)
 	}
@@ -313,15 +354,20 @@ func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
 				wake = st.WakeAt.UnixNano()
 			}
 			_, err := tx.ExecContext(ctx,
-				`INSERT INTO workflow_steps (run_id, `+stepColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO workflow_steps (run_id, `+stepColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT (run_id, position) DO UPDATE SET step_id = excluded.step_id, type = excluded.type,
 				   agent_id = excluded.agent_id, state = excluded.state, execution_id = excluded.execution_id,
 				   prompt = excluded.prompt, output = excluded.output, error = excluded.error,
-				   block = excluded.block, wake_at = excluded.wake_at`,
+				   block = excluded.block, wake_at = excluded.wake_at, child_run_id = excluded.child_run_id`,
 				a.RunID, st.Position, st.ID, st.Type, st.AgentID, st.State, st.ExecutionID,
-				st.Prompt, st.Output, st.Error, st.Block, wake)
+				st.Prompt, st.Output, st.Error, st.Block, wake, st.ChildRunID)
 			if err != nil {
 				return fmt.Errorf("write step: %w", err)
+			}
+		}
+		if a.Child != nil {
+			if err := insertRun(ctx, tx, *a.Child); err != nil {
+				return err
 			}
 		}
 		if a.Start != nil {

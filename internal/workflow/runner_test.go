@@ -243,10 +243,11 @@ func TestDeniedFailedAndCancelled(t *testing.T) {
 		if err := e.runner.Tick(ctx); err != nil {
 			t.Fatal(err)
 		}
-		executionID, err := e.store.CancelRun(ctx, id)
-		if err != nil || executionID == "" {
-			t.Fatalf("cancel = %q, %v", executionID, err)
+		executionIDs, err := e.store.CancelRun(ctx, id)
+		if err != nil || len(executionIDs) != 1 {
+			t.Fatalf("cancel = %q, %v", executionIDs, err)
 		}
+		executionID := executionIDs[0]
 		// The step's execution is cancelled in the same step, not left queued.
 		if x, err := e.store.GetExecution(ctx, executionID); err != nil || x.State != execution.StateCancelled {
 			t.Fatalf("step execution = %s, %v", x.State, err)

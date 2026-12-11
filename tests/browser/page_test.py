@@ -263,9 +263,31 @@ def check(url, work):
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")
         expect(page.locator(".flow .step").nth(1)).to_contain_text("from the page")
         expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: it says: from the page")
+        step("a tool step reads a file with no model")
+
+        # A step that runs that workflow as a run of its own, and takes its answer.
+        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_placeholder("my-workflow").fill("wrapper")
+        page.get_by_label("Agent", exact=True).first.select_option("echoer")
+        add("workflow")
+        inner = page.locator(".step.workflow")
+        inner.get_by_label("Workflow to run", exact=True).select_option("tooled")
+        inner.locator("textarea").first.fill("{{input}}")
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        page.get_by_placeholder("Input for this run").fill("wrapped")
+        page.get_by_role("button", name="Run workflow").click()
+        expect(page.locator(".pagehead .pill").first).to_have_text("Done")
+        expect(page.locator(".flow .step").nth(1)).to_contain_text("echo: it says: from the page")
+        page.get_by_role("link", name="Open its run").click()
+        expect(page.locator(".pagehead h1")).to_have_text("tooled")
+        expect(page.get_by_text("Started by a step of")).to_be_visible()
+        page.go_back()
         page.get_by_role("link", name="Edit or run again").click()
         page.get_by_role("button", name="Delete").click()
-        step("a tool step reads a file with no model")
+        page.locator("#list a.item .title", has_text="tooled").first.click()
+        page.get_by_role("button", name="Delete").click()
+        step("a workflow step runs another workflow and shows its run")
 
         # Opening a screen while another is still loading must not leave the wrong
         # one: hold the Workflows data until Connections has been chosen.

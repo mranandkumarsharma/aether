@@ -132,6 +132,9 @@ const (
 	ActionApproval
 	// ActionSleep means wait until Until.
 	ActionSleep
+	// ActionWorkflow means start a run of the workflow named Workflow, with
+	// Text as its input.
+	ActionWorkflow
 )
 
 // Action is what a run needs next. Step records begin only from actions.
@@ -145,8 +148,10 @@ type Action struct {
 	Text    string
 	AgentID string
 	// Tool is the tool of an ActionTool.
-	Tool  string
-	Until time.Time
+	Tool string
+	// Workflow is the name of the workflow of an ActionWorkflow.
+	Workflow string
+	Until    time.Time
 }
 
 // Env is what carrying out a run needs from outside.
@@ -282,6 +287,16 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		}
 		return &Action{Kind: ActionTool, StepID: s.ID, Type: s.Type, Text: args, Tool: s.Tool, AgentID: st.Agents[s.ID]}, nil
 
+	case StepWorkflow:
+		text, err := sc.Render(s.Input)
+		if err != nil {
+			return nil, err
+		}
+		if len(text) > maxPrompt {
+			return nil, errors.New("the input is too long")
+		}
+		return &Action{Kind: ActionWorkflow, StepID: s.ID, Type: s.Type, Text: text, Workflow: s.Workflow}, nil
+
 	case StepApproval:
 		text, err := sc.Render(s.Message)
 		if err != nil {
@@ -361,7 +376,7 @@ func (p *Program) leave(st *State, env Env) (failed string, err error) {
 // Settle records that the step record at position finished well.
 func (p *Program) Settle(st *State, stepID string, position int) {
 	st.Open, st.Retries = nil, 0
-	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool {
+	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow {
 		if st.Outputs == nil {
 			st.Outputs = map[string]int{}
 		}

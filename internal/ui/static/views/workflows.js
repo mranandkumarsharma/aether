@@ -50,9 +50,9 @@ function startBox(workflowId) {
   return el("div", { class: "card" }, field("Run it", input), el("div", { class: "actions" }, start));
 }
 
-function editor(agentList, nodeKinds) {
+function editor(agentList, nodeKinds, workflowList) {
   const name = bound(textBox("my-workflow"), draft, "name");
-  const context = editorContext(draft, agentList, nodeKinds, changed);
+  const context = editorContext(draft, agentList, nodeKinds, changed, workflowList);
 
   const notice = el("span", { class: "notice" }, draft.saved);
   const save = button("Save workflow", { class: "primary", disabled: !isAdmin() });
@@ -109,6 +109,7 @@ async function showWorkflowRun(id) {
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Edit or run again"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
     run.trigger && el("p", { class: "muted" }, "Started by the timer " + run.trigger),
+    run.parent_run_id && el("p", { class: "muted" }, "Started by a step of ", el("a", { href: "#workflows/" + run.parent_run_id }, "another run")),
     el("div", { class: "you" }, run.input),
     run.error && el("div", { class: "card" }, el("pre", {}, run.error)),
     el("div", { class: "flow" }, run.steps.map((step, i) => {
@@ -117,8 +118,9 @@ async function showWorkflowRun(id) {
       return el("div", { class: "step " + step.type },
         el("div", { class: "stephead" }, el("span", { class: "number" }, String(i + 1)), el("strong", {}, step.id),
           step.block && el("span", { class: "muted" }, step.block),
-          pill(step.execution_state || step.state), el("span", { class: "grow" }),
-          step.execution_id && el("a", { href: "#runs/" + step.execution_id }, "Details")),
+          pill(step.execution_state || step.child_state || step.state), el("span", { class: "grow" }),
+          step.execution_id && el("a", { href: "#runs/" + step.execution_id }, "Details"),
+          step.child_run_id && el("a", { href: "#workflows/" + step.child_run_id }, "Open its run")),
         step.state === "SLEEPING" && step.wake_at && el("p", { class: "muted" }, "Sleeping until " + new Date(step.wake_at).toLocaleString()),
         step.error && el("p", { class: "muted" }, step.error),
         step.type === "approval" && step.prompt && el("pre", {}, step.prompt),
@@ -128,7 +130,7 @@ async function showWorkflowRun(id) {
         (pending[step.position] || []).map(approvalCard),
         step.execution_state === "RECOVERY_REQUIRED" && el("p", {}, "Open Details to say what happened."),
         step.type === "agent" && step.output && markdown(step.output),
-        step.type === "tool" && step.output && el("pre", {}, step.output));
+        (step.type === "tool" || step.type === "workflow") && step.output && el("pre", {}, step.output));
     })),
     variables.length ? folding(run.id + "-variables", { class: "more" }, "Variables",
       el("table", { class: "events" }, variables.map(([name, value]) => el("tr", {}, el("td", {}, name), el("td", {}, value))))) : null));
@@ -149,7 +151,7 @@ export async function showWorkflows(id) {
     ...runs.map((r) =>
       el("a", { class: "item" + (r.id === id ? " on" : ""), href: "#workflows/" + r.id },
         el("div", { class: "title" }, r.input),
-        el("div", { class: "meta" }, dot(r.state), r.name + (r.trigger ? " · ⏰ " + r.trigger : "") + " · " + ago(r.created_at)))),
+        el("div", { class: "meta" }, dot(r.state), r.name + (r.trigger ? " · ⏰ " + r.trigger : "") + (r.parent_run_id ? " · inside another" : "") + " · " + ago(r.created_at)))),
   ]);
 
   if (id.startsWith("run_")) return showWorkflowRun(id);
@@ -160,5 +162,5 @@ export async function showWorkflows(id) {
       el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow"))));
   }
   if (!draft || draft.key !== id) draft = newDraft(id, definition);
-  draw(detail, [draft.version, agentList.map((a) => a.id)], () => editor(agentList, kinds));
+  draw(detail, [draft.version, agentList.map((a) => a.id), workflows.map((w) => w.name)], () => editor(agentList, kinds, workflows));
 }

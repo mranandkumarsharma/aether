@@ -128,6 +128,15 @@ function fieldsFor(ctx, step) {
         text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 4),
         el("p", { class: "muted" }, "Runs without a model. Anything that changes something asks you first, as it would for the agent.")];
     }
+    case "workflow": {
+      const own = ctx.draft.name.trim();
+      const choose = el("select", { "aria-label": "Workflow to run" }, el("option", { value: "" }, "Choose a workflow…"),
+        ctx.workflows.filter((w) => w.name !== own).map((w) => el("option", { value: w.name }, w.name)));
+      choose.value = step.workflow;
+      choose.addEventListener("change", () => { step.workflow = choose.value; });
+      return [field("Workflow", choose), text(ctx, step, step, "input", "Input for it", 3),
+        el("p", { class: "muted" }, "Runs as a run of its own, which you can open, and waits for it. It uses the newest saved version, and its last answer is this step's answer.")];
+    }
     case "approval":
       return [text(ctx, step, step, "message", "Question for you", 3)];
     case "fail":
@@ -206,8 +215,8 @@ export function stepList(ctx, steps, minimum = 0) {
 }
 
 // editorContext prepares what the cards need for the draft as it is now.
-export function editorContext(draft, agents, kinds, changed) {
-  return { draft, agents, kinds, changed, scopes: scopes(draft.steps) };
+export function editorContext(draft, agents, kinds, changed, workflows) {
+  return { draft, agents, kinds, changed, workflows, scopes: scopes(draft.steps) };
 }
 
 const MAX_TIMERS = 5;

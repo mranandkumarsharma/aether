@@ -66,6 +66,7 @@ func (sc *scope) template(text string) error {
 var fields = map[StepType][]string{
 	StepAgent:       {"agent", "input", "retry"},
 	StepTool:        {"agent", "tool", "arguments", "retry"},
+	StepWorkflow:    {"workflow", "input"},
 	StepApproval:    {"message"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepIfElse:      {"condition", "then", "else"},
@@ -86,6 +87,7 @@ func present(s *Step) []string {
 		}
 	}
 	add("agent", s.Agent != "")
+	add("workflow", s.Workflow != "")
 	add("input", s.Input != "")
 	add("tool", s.Tool != "")
 	add("arguments", len(s.Arguments) > 0)
@@ -119,6 +121,15 @@ func New(workflowName string, steps []Step, triggers ...Trigger) (Definition, er
 	}
 	if err := sc.block(steps, 1); err != nil {
 		return Definition{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	var selfCall string
+	walk(steps, func(s *Step) {
+		if s.Type == StepWorkflow && s.Workflow == workflowName {
+			selfCall = s.ID
+		}
+	})
+	if selfCall != "" {
+		return Definition{}, fmt.Errorf("%w: step %q runs this workflow from inside itself", ErrInvalid, selfCall)
 	}
 	if err := checkTriggers(triggers); err != nil {
 		return Definition{}, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -193,6 +204,13 @@ func (sc *scope) step(s *Step, depth int) error {
 		}
 		if err := sc.arguments(s.Arguments); err != nil {
 			return fail("%v", err)
+		}
+	case StepWorkflow:
+		if !name.MatchString(s.Workflow) || s.Input == "" {
+			return fail("a workflow step needs the name of a workflow and an input")
+		}
+		if err := templates(s.Input); err != nil {
+			return err
 		}
 	case StepApproval:
 		if s.Message == "" {
@@ -295,7 +313,7 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	// What the step produces is not there for its own templates.
 	switch s.Type {
-	case StepAgent, StepTool:
+	case StepAgent, StepTool, StepWorkflow:
 		sc.outputs[s.ID] = true
 	case StepSetVariable:
 		sc.vars[s.Name] = true
@@ -388,6 +406,28 @@ func walk(steps []Step, visit func(*Step)) {
 			walk(inner, visit)
 		}
 	}
+}
+
+// CheckWorkflows reports a workflow step that names a workflow that does not
+// exist. A workflow made or removed later is met when the step runs.
+func CheckWorkflows(ctx context.Context, store interface {
+	ListWorkflows(ctx context.Context) ([]Definition, error)
+}, d Definition) error {
+	all, err := store.ListWorkflows(ctx)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, w := range all {
+		known[w.Name] = true
+	}
+	var problem error
+	walk(d.Steps, func(s *Step) {
+		if s.Type == StepWorkflow && !known[s.Workflow] && problem == nil {
+			problem = fmt.Errorf("%w: step %q: no workflow named %q", ErrInvalid, s.ID, s.Workflow)
+		}
+	})
+	return problem
 }
 
 // CheckAgents reports a step that names an agent that does not exist.

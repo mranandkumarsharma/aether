@@ -46,6 +46,10 @@ type WorkflowStep struct {
 	ExecutionState string `json:"execution_state,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
 	Output         string `json:"output,omitempty"`
+	// ChildRunID is the run a workflow step started, and ChildState its state
+	// while it is going.
+	ChildRunID string `json:"child_run_id,omitempty"`
+	ChildState string `json:"child_state,omitempty"`
 }
 
 type WorkflowRun struct {
@@ -58,8 +62,10 @@ type WorkflowRun struct {
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	// Trigger names the trigger that started the run; absent when started by hand.
-	Trigger string         `json:"trigger,omitempty"`
-	Steps   []WorkflowStep `json:"steps,omitempty"`
+	Trigger string `json:"trigger,omitempty"`
+	// ParentRunID is the run whose workflow step started this one.
+	ParentRunID string         `json:"parent_run_id,omitempty"`
+	Steps       []WorkflowStep `json:"steps,omitempty"`
 	// Variables holds what the run has set, as JSON text, shortened.
 	Variables map[string]string `json:"variables,omitempty"`
 }
@@ -130,7 +136,7 @@ func toWorkflow(d workflow.Definition) Workflow {
 func toRun(r workflow.Run, name string) WorkflowRun {
 	return WorkflowRun{
 		ID: r.ID, WorkflowID: r.WorkflowID, Name: name, State: string(r.State), Input: r.Input,
-		Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Trigger: r.TriggerID,
+		Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Trigger: r.TriggerID, ParentRunID: r.ParentRunID,
 	}
 }
 
@@ -152,6 +158,9 @@ func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
 	d, err := workflow.New(req.Name, req.Steps, req.Triggers...)
 	if err == nil {
 		err = workflow.CheckAgents(r.Context(), h.store, d)
+	}
+	if err == nil {
+		err = workflow.CheckWorkflows(r.Context(), h.store, d)
 	}
 	if err == nil {
 		d, err = h.store.PutWorkflow(r.Context(), d)
@@ -256,6 +265,15 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 		step := WorkflowStep{
 			Position: st.Position, ID: st.ID, Type: string(st.Type), State: string(st.State),
 			ExecutionID: st.ExecutionID, Prompt: st.Prompt, Output: st.Output, Block: st.Block, Error: st.Error,
+			ChildRunID: st.ChildRunID,
+		}
+		if st.State == workflow.StepRunning && st.ChildRunID != "" {
+			child, _, err := h.store.GetRun(r.Context(), st.ChildRunID)
+			if err != nil {
+				h.error(w, err)
+				return
+			}
+			step.ChildState = string(child.State)
 		}
 		if !st.WakeAt.IsZero() {
 			wake := st.WakeAt
@@ -286,14 +304,14 @@ func (h *workflowAPI) getRun(w http.ResponseWriter, r *http.Request) {
 
 func (h *workflowAPI) cancelRun(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	executionID, err := h.store.CancelRun(r.Context(), id)
+	executionIDs, err := h.store.CancelRun(r.Context(), id)
 	if err != nil {
 		h.error(w, err)
 		return
 	}
-	if executionID != "" {
-		// Already cancelled in the store; this stops work in progress, even if
-		// the client has gone.
+	// Already cancelled in the store; this stops work in progress, even if the
+	// client has gone.
+	for _, executionID := range executionIDs {
 		if _, err := h.scheduler.Cancel(context.WithoutCancel(r.Context()), executionID); err != nil {
 			h.log.Debug("cancel workflow step", "execution_id", executionID, "error", err)
 		}

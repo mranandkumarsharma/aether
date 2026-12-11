@@ -22,7 +22,9 @@ type StepType string
 const (
 	StepAgent StepType = "agent"
 	// StepTool runs one tool of an agent, with no model.
-	StepTool     StepType = "tool"
+	StepTool StepType = "tool"
+	// StepWorkflow runs another workflow as a run of its own, and waits for it.
+	StepWorkflow StepType = "workflow"
 	StepApproval StepType = "approval"
 	// Control steps run inside the engine and touch nothing outside it.
 	StepSetVariable StepType = "set_variable"
@@ -49,6 +51,9 @@ type Step struct {
 	Input     string         `json:"input,omitempty"`
 	Tool      string         `json:"tool,omitempty"`
 	Arguments map[string]any `json:"arguments,omitempty"`
+	// Workflow is the name of the workflow a workflow step runs, with Input as
+	// the input of that run.
+	Workflow string `json:"workflow,omitempty"`
 	// Message is what an approval step asks, or why a fail step stops the run.
 	Message string `json:"message,omitempty"`
 
@@ -146,6 +151,10 @@ type Run struct {
 	// TriggerID names the trigger that started the run. It is empty for a run
 	// started by hand.
 	TriggerID string
+	// ParentRunID is the run whose workflow step started this one, and Depth
+	// how many runs that makes above it; both are zero for a run of its own.
+	ParentRunID string
+	Depth       int
 	// Version counts the changes made to the run, so that two writers cannot
 	// both act on the same state.
 	Version int
@@ -173,6 +182,8 @@ type RunStep struct {
 	Block string
 	// WakeAt is when a sleeping step resumes.
 	WakeAt time.Time
+	// ChildRunID is the run a workflow step started.
+	ChildRunID string
 }
 
 const (
@@ -184,6 +195,9 @@ const (
 	// maxPasses bounds the step records of one run, so a loop cannot fill the
 	// database.
 	maxPasses = 500
+
+	// maxSubDepth is how many runs may sit inside one another.
+	maxSubDepth = 3
 
 	maxRetries       = 5
 	minRetryWait     = time.Second

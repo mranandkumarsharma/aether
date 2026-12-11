@@ -1,0 +1,78 @@
+# Modules
+
+Where each part of Aether lives. `tests/architecture_test.go` lists what every
+package may import and fails if a package imports anything else, so this map
+cannot silently go out of date in the direction that matters.
+
+## Direction of dependencies
+
+``` text
+cmd/aetherd  (the only place that picks concrete implementations)
+    |
+    +-- api, ui              delivery over the socket and the web page
+    +-- scheduler, workflow  decide what runs next
+    +-- execution            the agent loop; sees only interfaces
+    +-- inference/*          model providers, behind ModelProvider
+    +-- tools, tools/*       the Tool Runtime and each kind of tool
+    +-- storage/sqlite       implements the storage interfaces
+```
+
+Dependencies point towards `agent`, `execution`, and `inference`. Those three
+import nothing about HTTP, SQLite, providers, or particular tools.
+
+## Packages
+
+| Package (`internal/`) | Responsibility |
+|---|---|
+| `agent` | Agent definition and its grants |
+| `execution` | Agent loop, state transitions, approvals, recovery |
+| `scheduler` | Running queued executions with bounded concurrency |
+| `workflow` | Fixed sequential steps above executions |
+| `inference` | The provider-neutral model contract |
+| `inference/groq`, `inference/gemini` | Provider adapters |
+| `inference/httpapi` | HTTP rules shared by the adapters |
+| `inference/fake`, `inference/inferencetest` | Test provider and contract tests |
+| `tools` | Registry, validation, permission, approval, limits |
+| `tools/toolkit` | What a tool is |
+| `tools/fsguard` | The filesystem boundary every tool goes through |
+| `tools/files`, `edit`, `git` | Reading, changing, and history of allowed folders |
+| `tools/web`, `command`, `skills`, `recall` | The other built-in tools |
+| `tools/python`, `mcptool` | The user's Python functions and MCP servers |
+| `mcp` | MCP client protocol |
+| `worker` | One supervised Python process |
+| `storage/sqlite` | Persistence |
+| `memory` | Remembered facts, as a type |
+| `api` | HTTP handlers and wire types |
+| `ui` | Web page assets and browser sessions |
+| `security` | Token, socket, and credential rules |
+| `config`, `id`, `text` | Settings, identifiers, safe display of text |
+
+The CLI is `cmd/aether`, split by the thing each command acts on.
+
+## The web page
+
+`internal/ui/static` is plain browser modules, with no build step.
+
+| Folder | Holds | May import |
+|---|---|---|
+| `core/` | Building elements, calling the daemon, redrawing | `core` |
+| `parts/` | Pieces shared between screens | `core`, `parts` |
+| `views/` | One file per screen | `core`, `parts` |
+| `app.js` | Signs in and picks the screen | `core`, `views` |
+
+`internal/ui/ui_test.go` enforces this, and that no script parses text as HTML.
+
+## Adding a tool
+
+1.  Create `internal/tools/<name>` with a package comment.
+2.  Export `Tools(...)` returning `[]toolkit.Tool`. A tool that changes
+    anything leaves `ReadOnly` false and supplies `Preview`.
+3.  Reach the filesystem only through `fsguard.Guard`.
+4.  If it needs new settings, add a `toolkit.Need`, validate them in a
+    `Prepare` function, and call it from `tools/options.go`. If its settings
+    name code that runs, include those folders in `tools.CodeDirs`.
+5.  Register it in `tools.New`, and list the package in
+    `tests/architecture_test.go`.
+
+A tool never checks its own approval or output limit; the runtime does that
+for all of them.

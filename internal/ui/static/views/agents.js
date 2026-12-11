@@ -1,0 +1,180 @@
+// The Agents screen.
+
+import { area, button, el, empty, field, filled, heading, lines, textBox } from "../core/dom.js";
+import { api, enc, isAdmin } from "../core/api.js";
+import { act, detail, draw, folding, forget } from "../core/page.js";
+import { modelName } from "../parts/words.js";
+import { agents, picked } from "../parts/agents.js";
+
+const FOLDER = "~/Documents/new_folder";
+const SKILLS = "~/Documents/new_folder_skills";
+const COMMANDS = "~/Documents/new_folder_commands";
+const READING = ["list_files", "read_file", "search_files"];
+
+// What an agent can be allowed to do, in plain words.
+const ABILITIES = [
+  { key: "read", label: "Read files", hint: "List, read and search", tools: READING, own: READING, on: true },
+  { key: "write", label: "Create and edit files", hint: "Asks you first", tools: [...READING, "write_file", "edit_file"], own: ["write_file", "edit_file"], on: true },
+  { key: "memory", label: "Remember things", hint: "Between runs", tools: ["recall", "recall_runs", "remember"], on: true },
+  { key: "web", label: "Read web pages", hint: "Asks you first", tools: ["web_fetch"] },
+  { key: "git", label: "See git history", hint: "Commits and changes", tools: ["git_log", "git_show"] },
+  { key: "command", label: "Run a command", hint: "Asks you first", tools: ["run_command"] },
+  { key: "skills", label: "Use skills", hint: "Your instructions", tools: ["load_skill"] },
+];
+const has = (agent, ability) => (ability.own || ability.tools).some((t) => agent.tools.includes(t));
+const abilitiesOf = (agent) => ABILITIES.filter((a) => has(agent, a));
+
+// Sites often answer on "www." too, which counts as a separate site.
+const withWww = (hosts) => [...new Set(hosts.flatMap((h) => (h.startsWith("www.") ? [h] : [h, "www." + h])))];
+
+// agentForm creates an agent, or a new version of an existing one.
+function agentForm(existing) {
+  const old = existing || {};
+  const name = filled(textBox("name"), old.name || "assistant");
+  if (existing) name.readOnly = true;
+  const model = el("select", {},
+    el("option", { value: "groq:openai/gpt-oss-120b" }, "Groq · gpt-oss-120b"),
+    el("option", { value: "gemini:gemini-3.5-flash-lite" }, "Gemini · 3.5 flash-lite"));
+  if (existing) {
+    if (![...model.options].some((o) => o.value === old.model)) model.append(el("option", { value: old.model }, modelName(old.model)));
+    model.value = old.model;
+  }
+  const boxes = {};
+  for (const ability of ABILITIES) {
+    boxes[ability.key] = el("input", { type: "checkbox", checked: existing ? has(old, ability) : !!ability.on });
+  }
+  const reads = old.allowed_paths || [], writes = old.write_paths || [];
+  const folder = filled(area(2), existing ? (reads.length ? reads : writes).join("\n") || FOLDER : FOLDER);
+  const hosts = filled(area(2), (old.allowed_hosts || ["example.com"]).join("\n"));
+  const commands = filled(area(2), old.commands ? old.commands.map((c) => c.name + " = " + c.argv.join(" ")).join("\n") : "count-words = /bin/sh count.sh");
+  const commandDir = filled(textBox(""), old.command_dir || COMMANDS);
+  const skills = filled(textBox(""), old.skills_dir || SKILLS);
+  const instructions = filled(area(3), existing ? old.instructions : "Use your tools to answer. Search the files before saying you do not know.");
+  const writeFolder = filled(area(2, "Leave empty to use the folder above"),
+    existing && reads.length && writes.join() !== reads.join() ? writes.join("\n") : "");
+  const mcp = filled(area(2, "server/tool, one per line"), (old.mcp || []).map((t) => t.server + "/" + t.tool).join("\n"));
+
+  // A setting shows only when something ticked needs it.
+  const settings = [
+    [field("Folder it works in", folder), ["read", "write", "git"]],
+    [field("Web sites it may read, one per line", hosts), ["web"]],
+    [field("Commands, as name = program arguments", commands), ["command"]],
+    [field("Folder the commands run in", commandDir), ["command"]],
+    [field("Skills folder", skills), ["skills"]],
+  ];
+  const show = () => {
+    for (const [node, keys] of settings) node.hidden = !keys.some((k) => boxes[k].checked);
+  };
+  for (const box of Object.values(boxes)) box.addEventListener("change", show);
+  show();
+
+  const notice = el("span", { class: "notice" });
+  const save = button(existing ? "Save changes" : "Create agent", { class: "primary" });
+  act(save, async () => {
+    notice.replaceChildren();
+    notice.className = "notice";
+    const on = (key) => boxes[key].checked;
+    const tools = new Set();
+    for (const ability of ABILITIES.filter((a) => on(a.key))) {
+      // An ability left as it was keeps exactly the tools it had.
+      const kept = existing && has(old, ability) ? ability.tools.filter((t) => old.tools.includes(t)) : ability.tools;
+      kept.forEach((t) => tools.add(t));
+    }
+    const folders = lines(folder.value);
+    const changes = lines(writeFolder.value).length ? lines(writeFolder.value) : folders;
+    const reading = tools.has("read_file") || READING.some((t) => tools.has(t)) || on("git");
+    try {
+      const agent = await api("PUT", "/v1/agents", {
+        name: name.value.trim(), model: model.value, instructions: instructions.value, tools: [...tools],
+        // Editing a file requires being able to read it.
+        allowed_paths: reading ? [...new Set([...folders, ...(on("write") ? changes : [])])] : [],
+        write_paths: on("write") ? changes : [],
+        allowed_hosts: on("web") ? (existing && old.allowed_hosts ? lines(hosts.value) : withWww(lines(hosts.value))) : [],
+        commands: !on("command") ? [] : lines(commands.value).map((line) => {
+          const at = line.indexOf("=");
+          return { name: line.slice(0, at).trim(), argv: line.slice(at + 1).trim().split(/\s+/) };
+        }),
+        command_dir: on("command") ? commandDir.value.trim() : "",
+        skills_dir: on("skills") ? skills.value.trim() : "",
+        mcp_tools: lines(mcp.value),
+      });
+      picked.agent = agent.id;
+      forget(detail);
+      location.hash = "runs";
+    } catch (error) {
+      notice.className = "notice error";
+      notice.textContent = error.message;
+    }
+  });
+
+  return el("div", { class: "card" },
+    el("div", { class: "two" }, field("Name", name), field("Model", model)),
+    el("label", {}, "What it can do"),
+    el("div", { class: "abilities" }, ABILITIES.map((a) =>
+      el("label", { class: "ability" }, boxes[a.key], el("span", {}, a.label, el("span", {}, a.hint))))),
+    settings.map(([node]) => node),
+    folding("agent-more", { class: "more" }, "More options",
+      field("Instructions", instructions),
+      field("Folders it may change, if different", writeFolder),
+      field("MCP tools", mcp)),
+    el("div", { class: "actions" }, save, el("a", { class: "button", href: "#agents" }, "Cancel"), notice));
+}
+
+function agentCard(agent) {
+  return el("div", { class: "card" },
+    el("h2", {}, agent.name),
+    el("p", { class: "muted" }, modelName(agent.model)),
+    el("div", {}, abilitiesOf(agent).map((a) => el("span", { class: "chip" }, a.label)),
+      agent.mcp && el("span", { class: "chip" }, "MCP"),
+      agent.python_tools && agent.python_tools.length ? el("span", { class: "chip" }, "Python tools") : null),
+    el("div", { class: "actions" },
+      act(button("Run", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "runs"; }),
+      el("a", { class: "button", href: "#agents/" + agent.id }, "Details")));
+}
+
+export async function showAgents(id) {
+  const all = await agents();
+  if (id === "new" || id.startsWith("edit-")) {
+    const target = all.find((a) => "edit-" + a.id === id);
+    // Built once, so that typing is never lost.
+    return draw(detail, "form", () => el("div", { class: "page" },
+      heading(target ? "Edit " + target.name : "New agent"),
+      isAdmin() ? agentForm(target) : empty("Not allowed here", "Open the page with ./scripts/start.sh to create agents.")));
+  }
+
+  const agent = all.find((a) => a.id === id);
+  if (!agent) {
+    return draw(detail, ["grid", all.map((a) => a.id)], () => el("div", { class: "page broad" },
+      heading("Agents", isAdmin() && el("a", { class: "button primary", href: "#agents/new" }, "+ New agent")),
+      all.length ? el("div", { class: "grid" }, all.map(agentCard))
+        : empty("No agents yet", "Create one and choose what it may do.",
+            el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))));
+  }
+
+  const memories = (await api("GET", "/v1/agents/" + enc(id) + "/memories")).memories;
+  draw(detail, [agent, memories], () => {
+    const grant = (title, values) => values && values.length ? [el("h3", {}, title), el("pre", {}, values.join("\n"))] : [];
+    const custom = agent.python_tools && agent.python_tools.length;
+    return el("div", { class: "page" },
+      el("p", {}, el("a", { href: "#agents" }, "← All agents")),
+      heading(agent.name,
+        act(button("Run", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "runs"; }),
+        isAdmin() && !custom ? el("a", { class: "button", href: "#agents/edit-" + agent.id }, "Edit") : null,
+        isAdmin() && act(button("Remove", { class: "danger" }), async () => {
+          if (!window.confirm("Remove the agent " + agent.name + "? Its memory is deleted; past runs are kept.")) return;
+          await api("DELETE", "/v1/agents/" + enc(agent.id));
+          location.hash = "agents";
+        })),
+      el("div", { class: "card" },
+        el("div", { class: "muted" }, modelName(agent.model) + " · version " + agent.version),
+        custom ? el("p", { class: "muted" }, "This agent has Python tools. Change it in its script.") : null,
+        grant("Instructions", agent.instructions ? [agent.instructions] : []),
+        grant("Tools", agent.tools),
+        grant("May read", agent.allowed_paths),
+        grant("May change, with approval", agent.write_paths),
+        grant("Web sites", agent.allowed_hosts),
+        grant("Commands", (agent.commands || []).map((c) => c.name + ": " + c.argv.join(" "))),
+        grant("Skills folder", agent.skills_dir ? [agent.skills_dir] : []),
+        grant("Memory", memories.map((m) => m.text))));
+  });
+}

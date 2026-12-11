@@ -1,0 +1,43 @@
+// Words and marks for states, tools, models, and times.
+
+import { el } from "../core/dom.js";
+
+const STATES = {
+  QUEUED: ["Queued", "busy"], RUNNING: ["Working", "busy"], WAITING_FOR_MODEL: ["Thinking", "busy"],
+  WAITING_FOR_TOOL: ["Using a tool", "busy"], WAITING_FOR_APPROVAL: ["Needs approval", "wait"],
+  RECOVERY_REQUIRED: ["Needs a check", "wait"], COMPLETED: ["Done", "ok"], DONE: ["Done", "ok"],
+  FAILED: ["Failed", "bad"], CANCELLED: ["Cancelled", ""], PENDING: ["Not started", ""],
+  SUCCEEDED: ["Done", "ok"], DENIED: ["Denied", "bad"], UNKNOWN: ["Unknown", "wait"],
+  REQUESTED: ["Requested", ""], AUTHORIZED: ["Approved", "busy"],
+};
+export const stateOf = (state) => STATES[state] || [state, ""];
+export const pill = (state) => el("span", { class: "pill " + stateOf(state)[1] }, stateOf(state)[0]);
+export const dot = (state) => el("span", { class: "dot " + stateOf(state)[1], title: stateOf(state)[0] });
+export const finished = (state) => ["COMPLETED", "FAILED", "CANCELLED"].includes(state);
+
+const TOOL_WORDS = {
+  list_files: "Listed files", read_file: "Read a file", search_files: "Searched files", write_file: "Write a file",
+  edit_file: "Edit a file", git_log: "Read git history", git_show: "Read a commit", recall: "Searched memory",
+  recall_runs: "Searched earlier runs", remember: "Save to memory", web_fetch: "Read a web page",
+  run_command: "Run a command", load_skill: "Loaded a skill",
+};
+export const toolWords = (name) => TOOL_WORDS[name] || name.replace("__", " › ");
+
+export function subject(argumentsText) {
+  try {
+    const a = JSON.parse(argumentsText);
+    return a.path || a.query || a.url || a.name || a.fact || a.commit || "";
+  } catch {
+    return "";
+  }
+}
+
+export function ago(value) {
+  const seconds = (Date.now() - new Date(value)) / 1000;
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return Math.floor(seconds / 60) + " min ago";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + " h ago";
+  return new Date(value).toLocaleDateString();
+}
+
+export const modelName = (model) => model.replace(/^groq:(openai\/)?/, "Groq · ").replace(/^gemini:/, "Gemini · ");

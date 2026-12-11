@@ -58,7 +58,8 @@ Read `docs/architecture.md` before making architectural changes. Read
     types.
 
 Before introducing a new package, explain its responsibility and
-dependency direction.
+dependency direction. `docs/modules.md` maps the packages, and
+`tests/architecture_test.go` enforces what each may import.
 
 ## 4. Reliability rules
 

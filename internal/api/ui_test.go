@@ -2,10 +2,8 @@ package api
 
 import (
 	"encoding/json"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -184,14 +182,12 @@ func TestDashboardPages(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Fatalf("page = %d %v", rec.Code, rec.Header())
 	}
-	// Text from models and tools must never be parsed as HTML or code.
-	script, err := fs.ReadFile(os.DirFS("../ui/static"), "app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function("} {
-		if strings.Contains(string(script), sink) {
-			t.Errorf("app.js uses %s", sink)
+	// The page's scripts live in folders, and a browser runs them as modules
+	// only if they are served as JavaScript.
+	for _, path := range []string{"/ui/app.js", "/ui/core/dom.js", "/ui/views/runs.js"} {
+		rec := browse(h, "GET", path, "", "", nil)
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") {
+			t.Errorf("%s = %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
 		}
 	}
 }

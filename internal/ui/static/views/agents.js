@@ -9,17 +9,20 @@ import { agents, picked } from "../parts/agents.js";
 const FOLDER = "~/Documents/new_folder";
 const SKILLS = "~/Documents/new_folder_skills";
 const COMMANDS = "~/Documents/new_folder_commands";
-const READING = ["list_files", "read_file", "search_files"];
+const READING = ["list_files", "find_files", "read_file", "search_files"];
+const ORGANIZING = ["make_folder", "move_file", "trash_file"];
 
 // What an agent can be allowed to do, in plain words.
 const ABILITIES = [
   { key: "read", label: "Read files", hint: "List, read and search", tools: READING, own: READING, on: true },
   { key: "write", label: "Create and edit files", hint: "Asks you first", tools: [...READING, "write_file", "edit_file"], own: ["write_file", "edit_file"], on: true },
+  { key: "organize", label: "Organize files", hint: "Move or Trash, asks first", tools: [...READING, ...ORGANIZING], own: ORGANIZING },
   { key: "memory", label: "Remember things", hint: "Between runs", tools: ["recall", "recall_runs", "remember"], on: true },
   { key: "web", label: "Read web pages", hint: "Asks you first", tools: ["web_fetch"] },
   { key: "git", label: "See git history", hint: "Commits and changes", tools: ["git_log", "git_show"] },
   { key: "command", label: "Run a command", hint: "Asks you first", tools: ["run_command"] },
   { key: "skills", label: "Use skills", hint: "Your instructions", tools: ["load_skill"] },
+  { key: "time", label: "Know the date", hint: "And the time", tools: ["current_time"], on: true },
 ];
 const has = (agent, ability) => (ability.own || ability.tools).some((t) => agent.tools.includes(t));
 const abilitiesOf = (agent) => ABILITIES.filter((a) => has(agent, a));
@@ -56,7 +59,7 @@ function agentForm(existing) {
 
   // A setting shows only when something ticked needs it.
   const settings = [
-    [field("Folder it works in", folder), ["read", "write", "git"]],
+    [field("Folder it works in", folder), ["read", "write", "organize", "git"]],
     [field("Web sites it may read, one per line", hosts), ["web"]],
     [field("Commands, as name = program arguments", commands), ["command"]],
     [field("Folder the commands run in", commandDir), ["command"]],
@@ -82,13 +85,14 @@ function agentForm(existing) {
     }
     const folders = lines(folder.value);
     const changes = lines(writeFolder.value).length ? lines(writeFolder.value) : folders;
+    const changing = on("write") || on("organize");
     const reading = tools.has("read_file") || READING.some((t) => tools.has(t)) || on("git");
     try {
       const agent = await api("PUT", "/v1/agents", {
         name: name.value.trim(), model: model.value, instructions: instructions.value, tools: [...tools],
         // Editing a file requires being able to read it.
-        allowed_paths: reading ? [...new Set([...folders, ...(on("write") ? changes : [])])] : [],
-        write_paths: on("write") ? changes : [],
+        allowed_paths: reading ? [...new Set([...folders, ...(changing ? changes : [])])] : [],
+        write_paths: changing ? changes : [],
         allowed_hosts: on("web") ? (existing && old.allowed_hosts ? lines(hosts.value) : withWww(lines(hosts.value))) : [],
         commands: !on("command") ? [] : lines(commands.value).map((line) => {
           const at = line.indexOf("=");

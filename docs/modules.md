@@ -38,7 +38,8 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | `tools/toolkit` | What a tool is |
 | `tools/fsguard` | The filesystem boundary every tool goes through |
 | `tools/files`, `edit`, `git` | Reading, changing, and history of allowed folders |
-| `tools/web`, `command`, `skills`, `recall` | The other built-in tools |
+| `tools/organize` | Creating folders, moving files, and the Trash |
+| `tools/web`, `command`, `skills`, `recall`, `clock` | The other built-in tools |
 | `tools/python`, `mcptool` | The user's Python functions and MCP servers |
 | `mcp` | MCP client protocol |
 | `worker` | One supervised Python process |

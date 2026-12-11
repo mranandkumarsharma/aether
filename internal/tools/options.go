@@ -25,6 +25,9 @@ func (r *Runtime) prepareOptions(a *agent.Agent) error {
 	if slices.Contains(a.Tools, "edit_file") && !slices.Contains(a.Tools, "read_file") {
 		return errors.New("edit_file needs read_file, with the same folder in the allowed paths")
 	}
+	if slices.Contains(a.Tools, "move_file") && len(a.AllowedPaths) == 0 {
+		return errors.New("move_file needs a tool that reads files, with the same folder in the allowed paths")
+	}
 	for _, rule := range []struct {
 		need  toolkit.Need
 		given bool

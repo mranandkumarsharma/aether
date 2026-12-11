@@ -522,6 +522,9 @@ Further built-in tools were added, with these rules:
 -   `git_log` and `git_show` read committed history, with repository settings
     that run programs switched off.
 -   `remember` needs approval, because it steers later runs.
+-   `move_file` and `trash_file` never replace or delete: a taken name is
+    refused atomically, and removed files go to the Trash. `move_file` needs
+    read access to the folder moved from, or moving would be a way to read.
 
 Decided after the security review (`security-review.md`):
 

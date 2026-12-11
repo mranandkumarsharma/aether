@@ -18,12 +18,14 @@ import (
 	"aether/internal/inference"
 	"aether/internal/mcp"
 	"aether/internal/text"
+	"aether/internal/tools/clock"
 	"aether/internal/tools/command"
 	"aether/internal/tools/edit"
 	"aether/internal/tools/files"
 	"aether/internal/tools/fsguard"
 	"aether/internal/tools/git"
 	"aether/internal/tools/mcptool"
+	"aether/internal/tools/organize"
 	"aether/internal/tools/python"
 	"aether/internal/tools/recall"
 	"aether/internal/tools/skills"
@@ -36,9 +38,10 @@ type Runtime struct {
 	guard *fsguard.Guard
 	pool  python.Pool
 
-	// Servers and Secret enable MCP tools. They, and Web.HTTP, may be changed
-	// only before use.
+	// Servers and Secret enable MCP tools. They, Web.HTTP, and Trash.Dir may
+	// be changed only before use.
 	Web     *web.Client
+	Trash   *organize.Trash
 	Servers mcptool.Servers
 	Secret  func(ctx context.Context, item string) (string, error)
 }
@@ -52,9 +55,9 @@ func New(protected string, memory recall.Memory) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient()}
+	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient(), Trash: organize.NewTrash()}
 	r.tools = slices.Concat(files.Tools(guard), edit.Tools(guard), recall.Tools(memory), git.Tools(guard),
-		web.Tools(r.Web), command.Tools(guard), skills.Tools())
+		web.Tools(r.Web), command.Tools(guard), skills.Tools(), organize.Tools(guard, r.Trash), clock.Tools())
 	return r, nil
 }
 
@@ -323,6 +326,9 @@ func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
 	t, args, err := r.check(a, name, raw)
 	if err != nil || t.ReadOnly {
 		return ""
+	}
+	if observed := organize.Observe(r.guard, a, name, args); observed != "" {
+		return observed
 	}
 	return edit.Observe(r.guard, a, name, args)
 }

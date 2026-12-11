@@ -32,7 +32,7 @@ func createAgent(ctx context.Context, args []string) error {
 		req.AllowedPaths = append(req.AllowedPaths, dir)
 		return err
 	})
-	flags.Func("allow-write", "directory write_file may change, with approval (repeatable)", func(v string) error {
+	flags.Func("allow-write", "directory the file-changing tools may use, with approval (repeatable)", func(v string) error {
 		dir, err := filepath.Abs(v)
 		req.WritePaths = append(req.WritePaths, dir)
 		return err

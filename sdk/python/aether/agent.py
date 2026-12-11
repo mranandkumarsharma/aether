@@ -21,6 +21,7 @@ from .errors import (
 
 BUILTIN_TOOLS = (
     "list_files",
+    "find_files",
     "read_file",
     "search_files",
     "write_file",
@@ -33,6 +34,10 @@ BUILTIN_TOOLS = (
     "web_fetch",
     "run_command",
     "load_skill",
+    "make_folder",
+    "move_file",
+    "trash_file",
+    "current_time",
 )
 _SDK_PATH = str(pathlib.Path(__file__).resolve().parent.parent)
 _POLL_SECONDS = 0.2

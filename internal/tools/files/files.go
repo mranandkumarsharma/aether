@@ -1,4 +1,4 @@
-// Package files implements list_files, read_file, and search_files.
+// Package files implements list_files, find_files, read_file, and search_files.
 package files
 
 import (
@@ -32,6 +32,9 @@ const (
 	maxSnippet      = 200
 	maxSearchedFile = 2 << 20
 	maxQuery        = 200
+	maxFound        = 100
+	// Names are cheap to look at, so more are scanned than file contents.
+	maxNames = 20000
 )
 
 type files struct{ guard *fsguard.Guard }
@@ -47,6 +50,15 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Params: []toolkit.Param{{Name: "path", Kind: "string",
 				Description: "Folder such as \"docs\" or \"docs/guides\". Omit to list the available folders."}},
 			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.listFiles,
+		},
+		{
+			Name: "find_files", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+			Description: "Find files and folders by name, ignoring case.",
+			Params: []toolkit.Param{
+				{Name: "name", Kind: "string", Required: true, Description: "Part of a name, or a pattern such as \"*.pdf\"."},
+				{Name: "path", Kind: "string", Description: "Folder to look in. Omit to look in every available folder."},
+			},
+			Timeout: 20 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.findFiles,
 		},
 		{
 			Name: "read_file", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
@@ -207,8 +219,10 @@ type search struct {
 	truncated bool
 }
 
-// searchIn walks one folder or file, applying the same refusals as read_file.
-func (ft files) searchIn(ctx context.Context, a agent.Agent, target string, s *search) error {
+// walk visits what is under one folder or file, with the same refusals as
+// read_file. shown is the path as a model would write it.
+func (ft files) walk(ctx context.Context, a agent.Agent, target string,
+	visit func(root *os.Root, name, shown string, d fs.DirEntry) error) error {
 	root, start, err := ft.guard.Open(a.AllowedPaths, target, false)
 	if err != nil {
 		return err
@@ -221,7 +235,7 @@ func (ft files) searchIn(ctx context.Context, a agent.Agent, target string, s *s
 			return ctx.Err()
 		}
 		if err != nil {
-			return nil // An unreadable entry does not fail the whole search.
+			return nil // An unreadable entry does not fail the whole walk.
 		}
 		if name != start && strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
@@ -229,6 +243,12 @@ func (ft files) searchIn(ctx context.Context, a agent.Agent, target string, s *s
 			}
 			return nil
 		}
+		return visit(root, name, path.Join(prefix, name), d)
+	})
+}
+
+func (ft files) searchIn(ctx context.Context, a agent.Agent, target string, s *search) error {
+	return ft.walk(ctx, a, target, func(root *os.Root, name, shown string, d fs.DirEntry) error {
 		// Symbolic links and named pipes are not regular files.
 		if !d.Type().IsRegular() {
 			return nil
@@ -237,9 +257,61 @@ func (ft files) searchIn(ctx context.Context, a agent.Agent, target string, s *s
 			s.truncated = true
 			return fs.SkipAll
 		}
-		s.searchFile(root, name, path.Join(prefix, name))
+		s.searchFile(root, name, shown)
 		return nil
 	})
+}
+
+func (ft files) findFiles(ctx context.Context, a agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
+	wanted, _ := args["name"].(string)
+	if wanted == "" || len(wanted) > maxQuery {
+		return "", fmt.Errorf("name must be 1 to %d bytes", maxQuery)
+	}
+	wanted = strings.ToLower(wanted)
+	matches := func(name string) bool { return strings.Contains(name, wanted) }
+	if strings.ContainsAny(wanted, "*?[") {
+		if _, err := path.Match(wanted, ""); err != nil {
+			return "", errors.New("that pattern is not valid")
+		}
+		matches = func(name string) bool {
+			ok, _ := path.Match(wanted, name)
+			return ok
+		}
+	}
+	targets := fsguard.RootNames(a.AllowedPaths)
+	if request, _ := args["path"].(string); request != "" && request != "." {
+		targets = []string{request}
+	}
+
+	var found []string
+	scanned, truncated := 0, false
+	for _, target := range targets {
+		err := ft.walk(ctx, a, target, func(_ *os.Root, name, shown string, d fs.DirEntry) error {
+			if scanned++; scanned > maxNames || len(found) >= maxFound {
+				truncated = true
+				return fs.SkipAll
+			}
+			// The folder being searched is not a result.
+			if name == "." || !(d.IsDir() || d.Type().IsRegular()) || !matches(strings.ToLower(d.Name())) {
+				return nil
+			}
+			if d.IsDir() {
+				shown += "/"
+			}
+			found = append(found, shown)
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	if len(found) == 0 {
+		found = []string{"[no matches]"}
+	}
+	if truncated {
+		found = append(found, "[search stopped early; use a narrower name or path]")
+	}
+	return strings.Join(found, "\n"), nil
 }
 
 func (s *search) searchFile(root *os.Root, name, shown string) {

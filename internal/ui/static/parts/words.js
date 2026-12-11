@@ -19,13 +19,15 @@ const TOOL_WORDS = {
   list_files: "Listed files", read_file: "Read a file", search_files: "Searched files", write_file: "Write a file",
   edit_file: "Edit a file", git_log: "Read git history", git_show: "Read a commit", recall: "Searched memory",
   recall_runs: "Searched earlier runs", remember: "Save to memory", web_fetch: "Read a web page",
-  run_command: "Run a command", load_skill: "Loaded a skill",
+  run_command: "Run a command", load_skill: "Loaded a skill", find_files: "Found files", make_folder: "Create a folder",
+  move_file: "Move a file", trash_file: "Move a file to the Trash", current_time: "Checked the date",
 };
 export const toolWords = (name) => TOOL_WORDS[name] || name.replace("__", " › ");
 
 export function subject(argumentsText) {
   try {
     const a = JSON.parse(argumentsText);
+    if (a.from) return a.from + " → " + a.to;
     return a.path || a.query || a.url || a.name || a.fact || a.commit || "";
   } catch {
     return "";

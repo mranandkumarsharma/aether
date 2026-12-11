@@ -148,9 +148,9 @@ approves. Anything other than `y` or `n` leaves the request waiting:
 -   Every write needs its own approval, which survives restarts.
 -   If the file changes after you are asked, nothing is written.
 -   `-allow` never permits writing; `-allow-write` never permits reading.
--   `write_file` replaces whole text files up to 12 KiB. It cannot delete,
-    create folders, change executable or hidden files, or replace files over
-    16 KiB.
+-   `write_file` replaces whole text files up to 12 KiB. It cannot change
+    executable or hidden files, or replace files over 16 KiB. Folders are made
+    with `make_folder`.
 -   Time spent waiting for you does not count against `-max-duration`.
 
 ### If the outcome of a write is unknown
@@ -241,10 +241,13 @@ and `skills_dir=`.
 
 | Skill | Needs | Approval |
 | ----- | ----- | -------- |
-| `list_files`, `read_file`, `search_files` | `-allow DIR` | no |
+| `list_files`, `find_files`, `read_file`, `search_files` | `-allow DIR` | no |
 | `git_log`, `git_show` | `-allow DIR` (the repository root) | no |
 | `write_file` | `-allow-write DIR` | every call |
 | `edit_file` | `-allow-write DIR`, plus `read_file` and `-allow` the same folder | every call |
+| `make_folder`, `trash_file` | `-allow-write DIR` | every call |
+| `move_file` | `-allow-write DIR`, plus a reading tool and `-allow` the folder moved from | every call |
+| `current_time` | nothing | no |
 | `recall`, `recall_runs` | nothing | no |
 | `remember` | nothing | every call |
 | `web_fetch` | `-allow-host HOST` | every call |
@@ -258,6 +261,11 @@ and `skills_dir=`.
     -command test="go test ./..." -command-dir .
 ```
 
+-   **make_folder**, **move_file** (which also renames), and **trash_file** work
+    on one folder or file at a time. Nothing is ever replaced: a move to a name
+    that exists is refused. Trashed files go to your Mac's Trash, where you can
+    recover them; "Put Back" is not offered for them. Whole folders, and files
+    on another disk, cannot be moved or trashed.
 -   **Memory** belongs to the agent's name. See and delete it with
     `aether memory list NAME` and `aether memory forget ID`. `recall` returns
     only facts you approved; `recall_runs` searches earlier runs, whose text
@@ -273,12 +281,13 @@ and `skills_dir=`.
 
 ## File tools
 
--   `list_files`, `read_file`, and `search_files` only reach folders given with `-allow`. The
-    model sees each folder by its name, not its full path.
+-   `list_files`, `find_files`, `read_file`, and `search_files` only reach folders
+    given with `-allow`. The model sees each folder by its name, not its full path.
 -   Hidden files and folders (such as `.env` and `.git`) and symbolic links are
     refused. Other files containing secrets are **not** detected.
 -   A folder that contains Aether's data directory cannot be allowed.
 -   Only text files can be read, 6 KiB per call.
+-   `find_files` matches names (`report`, or `*.pdf`); it returns up to 100.
 -   `search_files` matches plain text, not meaning. It returns up to 20 lines and
     skips files over 2 MiB.
 

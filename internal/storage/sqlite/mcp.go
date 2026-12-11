@@ -11,8 +11,6 @@ import (
 	"aether/internal/mcp"
 )
 
-var ErrServerNotFound = errors.New("MCP server not found")
-
 // PutMCPServer adds a server or replaces the one of the same name.
 func (s *Store) PutMCPServer(ctx context.Context, server mcp.Server) error {
 	data, err := json.Marshal(server)
@@ -44,7 +42,7 @@ func scanServer(r row) (mcp.Server, error) {
 func (s *Store) MCPServer(ctx context.Context, name string) (mcp.Server, error) {
 	server, err := scanServer(s.db.QueryRowContext(ctx, `SELECT config FROM mcp_servers WHERE name = ?`, name))
 	if errors.Is(err, sql.ErrNoRows) {
-		return server, ErrServerNotFound
+		return server, mcp.ErrServerNotFound
 	}
 	return server, err
 }
@@ -72,7 +70,7 @@ func (s *Store) DeleteMCPServer(ctx context.Context, name string) error {
 		return fmt.Errorf("delete server: %w", err)
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return ErrServerNotFound
+		return mcp.ErrServerNotFound
 	}
 	return nil
 }

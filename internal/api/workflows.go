@@ -230,3 +230,10 @@ func (s *Server) decideRun(w http.ResponseWriter, r *http.Request) {
 	s.Workflows.Wake()
 	s.writeRun(w, r, id)
 }
+func (s *Server) removeWorkflow(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.RemoveWorkflow(r.Context(), r.PathValue("id")); err != nil {
+		s.error(w, err)
+		return
+	}
+	s.respond(w, http.StatusOK, map[string]string{"status": "removed"})
+}

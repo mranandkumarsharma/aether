@@ -1,8 +1,8 @@
 package sqlite
 
 import (
+	"aether/internal/memory"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,14 +10,6 @@ import (
 
 // maxMemories bounds what one agent can store.
 const maxMemories = 500
-
-var ErrMemoryNotFound = errors.New("memory not found")
-
-type Memory struct {
-	ID        string
-	Text      string
-	CreatedAt time.Time
-}
 
 // contains builds a LIKE pattern that matches the text literally.
 func contains(s string) string {
@@ -45,7 +37,7 @@ func (s *Store) AddMemory(ctx context.Context, agentName, id, text string) error
 
 // Memories returns facts containing query, newest first. An empty query
 // matches all.
-func (s *Store) Memories(ctx context.Context, agentName, query string, limit int) ([]Memory, error) {
+func (s *Store) Memories(ctx context.Context, agentName, query string, limit int) ([]memory.Memory, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, text, created_at FROM memories
 		 WHERE agent_name = ? AND text LIKE ? ESCAPE '\' ORDER BY created_at DESC LIMIT ?`,
@@ -54,9 +46,9 @@ func (s *Store) Memories(ctx context.Context, agentName, query string, limit int
 		return nil, fmt.Errorf("read memories: %w", err)
 	}
 	defer rows.Close()
-	var out []Memory
+	var out []memory.Memory
 	for rows.Next() {
-		var m Memory
+		var m memory.Memory
 		var at int64
 		if err := rows.Scan(&m.ID, &m.Text, &at); err != nil {
 			return nil, fmt.Errorf("read memory: %w", err)
@@ -73,7 +65,7 @@ func (s *Store) DeleteMemory(ctx context.Context, id string) error {
 		return fmt.Errorf("delete memory: %w", err)
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return ErrMemoryNotFound
+		return memory.ErrNotFound
 	}
 	return nil
 }

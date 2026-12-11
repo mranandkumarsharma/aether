@@ -33,6 +33,9 @@ const (
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,128}$`)
 
+// ErrServerNotFound means no server of that name has been added.
+var ErrServerNotFound = errors.New("MCP server not found")
+
 // probeTimeout is how long a server has to answer server/discover before it is
 // treated as an older one. It allows for slow starts.
 var probeTimeout = 10 * time.Second

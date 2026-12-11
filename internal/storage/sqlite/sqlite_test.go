@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -76,6 +77,34 @@ func TestDataSurvivesReopen(t *testing.T) {
 	events, err := s.ListEvents(ctx, x.ID, 0, 10)
 	if err != nil || len(events) != 2 {
 		t.Fatalf("events = %v, err = %v", events, err)
+	}
+}
+
+// Without an index these scan, and sort, the whole table on every refresh of
+// the web page.
+func TestFrequentQueriesUseIndexes(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "aether.db"))
+	for query, index := range map[string]string{
+		recentExecutions:  "executions_created",
+		executionApproval: "approvals_execution",
+	} {
+		rows, err := s.database.db.Query("EXPLAIN QUERY PLAN "+query, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		if !strings.Contains(strings.Join(plan, "; "), "USING INDEX "+index) {
+			t.Errorf("%s: plan = %q", index, plan)
+		}
 	}
 }
 

@@ -13,10 +13,15 @@ import (
 	"aether/internal/execution"
 )
 
+// These two are read often; a test checks that each uses its index.
+const (
+	recentExecutions  = `SELECT ` + executionColumns + ` FROM executions ORDER BY created_at DESC, id LIMIT ?`
+	executionApproval = `SELECT ` + approvalColumns + ` FROM approvals WHERE execution_id = ? ORDER BY created_at, id`
+)
+
 // ListRecentExecutions returns executions, newest first.
 func (s *Executions) ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+executionColumns+` FROM executions ORDER BY created_at DESC, id LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, recentExecutions, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list executions: %w", err)
 	}

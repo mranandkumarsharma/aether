@@ -63,7 +63,7 @@ func (s *Executions) ApprovalFor(ctx context.Context, invocationID string) (exec
 
 func (s *Executions) ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+approvalColumns+` FROM approvals WHERE execution_id = ? ORDER BY created_at, id`, executionID)
+		executionApproval, executionID)
 	if err != nil {
 		return nil, fmt.Errorf("list approvals: %w", err)
 	}

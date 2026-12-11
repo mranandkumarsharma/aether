@@ -26,23 +26,15 @@ macOS only, with Go 1.27 or later. The Python SDK needs Python
 
 ## Run
 
-```bash
-go build -o bin/ ./cmd/...
-./bin/aetherd
-```
-
-In a second terminal:
+From the command line, with Aether running and a key stored (see below):
 
 ```bash
-./bin/aether agent create -name demo -model fake:echo
-./bin/aether run demo "hello"
+./bin/aether agent create -name helper -model groq:openai/gpt-oss-120b
+./bin/aether run helper "hello"
 ./bin/aether execution inspect <execution-id>
 ```
 
 `run` prints the execution ID first.
-
-To try recovery, create an agent with `-model fake:sleep-20s`, run it, stop the
-daemon while it waits, and start the daemon again. Then inspect the execution.
 
 ## Use Groq
 
@@ -59,7 +51,7 @@ Create an agent that may read one folder, then ask it something:
 
 ```bash
 ./bin/aether agent create -name reader -model groq:openai/gpt-oss-120b \
-    -tools list_files,read_file,search_files -allow ./examples/notes
+    -tools list_files,read_file,search_files -allow ~/Documents/notes
 ./bin/aether run reader "What is the code word?"
 ```
 
@@ -68,10 +60,10 @@ Groq.** Allow only folders you are willing to share.
 
 ## Your own tools in Python
 
-With `aetherd` running, from the repository root:
+Save a script such as the one below, then run it with `aetherd` running:
 
 ```bash
-PYTHONPATH=sdk/python python3.12 examples/python/notes_assistant.py
+PYTHONPATH=sdk/python python3.12 my_agent.py
 ```
 
 ```python
@@ -116,7 +108,7 @@ Then use a Gemini model; nothing else about the agent changes:
 
 ```bash
 ./bin/aether agent create -name gem -model gemini:gemini-3.5-flash-lite \
-    -tools list_files,read_file,search_files -allow ./examples/notes
+    -tools list_files,read_file,search_files -allow ~/Documents/notes
 ```
 
 **On Gemini's free tier, Google may use your prompts and replies, including
@@ -136,8 +128,8 @@ only with data you are happy to share.
 ```bash
 ./bin/aether agent create -name writer -model groq:openai/gpt-oss-120b \
     -tools read_file,write_file \
-    -allow ./examples/notes -allow-write ./examples/drafts
-./bin/aether run writer "Summarise notes/project.md into drafts/summary.txt"
+    -allow ~/Documents/notes -allow-write ~/Documents/drafts
+./bin/aether run writer "Summarise notes/todo.md into drafts/summary.txt"
 ```
 
 `run` shows the lines that would be added and removed, then asks. Only `y`
@@ -191,7 +183,7 @@ run on your Mac. For example, the official filesystem server (needs Node.js):
 
 ```bash
 ./bin/aether mcp add files -read-only read_text_file -- \
-    npx -y @modelcontextprotocol/server-filesystem "$PWD/examples/notes"
+    npx -y @modelcontextprotocol/server-filesystem "$HOME/Documents/notes"
 ./bin/aether mcp tools files
 ./bin/aether agent create -name helper -model groq:openai/gpt-oss-120b \
     -mcp files/read_text_file -mcp files/write_file
@@ -217,14 +209,15 @@ give its path instead to pin a version.
 
 A workflow is a fixed list of steps. `agent` steps run an agent; `approval`
 steps wait for you. A step may use `{{input}}` and the output of an earlier
-agent step, as `{{steps.ID.output}}`. See `examples/workflows/summary.json`.
+agent step, as `{{steps.ID.output}}`. Build one on the **Workflows** tab of the
+web page, or from a JSON file with `aether workflow add`.
 
 ```bash
 ./bin/aether agent create -name searcher -model groq:openai/gpt-oss-120b \
-    -tools list_files,read_file,search_files -allow ./examples/notes
+    -tools list_files,read_file,search_files -allow ~/Documents/notes
 ./bin/aether agent create -name writer -model groq:openai/gpt-oss-120b \
-    -tools write_file -allow-write ./examples/drafts
-./bin/aether workflow add examples/workflows/summary.json
+    -tools write_file -allow-write ~/Documents/drafts
+./bin/aether workflow add my-workflow.json
 ./bin/aether workflow run summary "the launch"
 ```
 
@@ -256,7 +249,7 @@ and `skills_dir=`.
 ```bash
 ./bin/aether agent create -name dev -model groq:openai/gpt-oss-120b \
     -tools git_log,git_show,recall,remember,load_skill,run_command \
-    -allow . -skills ./examples/skills \
+    -allow . -skills ~/Documents/skills \
     -command test="go test ./..." -command-dir .
 ```
 
@@ -288,14 +281,6 @@ Free plans limit tokens per minute, so only the most recent tool results
 (12 KiB, set with `-max-tool-context`) are sent back to the model. Searching
 works well on large files; questions that need a whole large file at once,
 such as summarising it, do not.
-
-## Fake models
-
-| Model              | Behaviour                    |
-| ------------------ | ---------------------------- |
-| `fake:echo`        | Replies with the input       |
-| `fake:sleep-<dur>` | Waits (e.g. `10s`), then echoes |
-| `fake:fail`        | Fails the request            |
 
 ## Configuration
 

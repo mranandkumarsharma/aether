@@ -31,5 +31,17 @@ label { display:block; font-size:12px; color:var(--muted); }
 label.check { display:inline-block; margin:0 14px 6px 0; color:inherit; } label.check input { width:auto; margin:0 5px 0 0; }
 main form { border:1px solid var(--line); border-radius:10px; margin-bottom:20px; max-width:760px; }
 .notice { color:var(--ok); }
+.editor { max-width:760px; }
+.steps { max-width:760px; }
+.step { border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; padding:12px 14px; background:var(--bg); }
+.step.approval { border-left-color:var(--wait); }
+.step + .step { margin-top:26px; position:relative; }
+.step + .step::before { content:"↓"; position:absolute; top:-24px; left:24px; color:var(--muted); font-size:16px; }
+.stephead { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+.stephead button { padding:2px 9px; margin:0; } .grow { flex:1; }
+input.stepname { width:180px; margin:0; font-weight:600; }
+.inserts button.chip { padding:1px 9px; font-size:12px; margin:0 6px 4px 0; border-radius:12px; }
+.runbox { border:1px solid var(--accent); border-radius:10px; padding:12px 14px; margin-bottom:18px; }
+.item.new { color:var(--accent); font-weight:600; }
 table { border-collapse:collapse; width:100%; } td { padding:3px 10px 3px 0; vertical-align:top; border-bottom:1px solid var(--line); font:12px ui-monospace, Menlo, monospace; word-break:break-word; }
 @media (max-width:760px) { #layout { grid-template-columns:1fr; height:auto; } aside { border-right:0; max-height:45vh; } }

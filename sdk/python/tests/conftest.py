@@ -40,6 +40,7 @@ class Daemon:
     def start(self):
         env = dict(os.environ, AETHER_HOME=str(self.home), AETHER_ADDR=self.addr)
         env["GROQ_API_KEY"] = "not-for-tools"
+        env["AETHER_TEST_MODELS"] = "1"
         self.process = subprocess.Popen([str(self.binary)], env=env, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 20
         while True:

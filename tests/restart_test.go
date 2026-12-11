@@ -66,7 +66,7 @@ func TestRunSurvivesDaemonKill(t *testing.T) {
 	}
 
 	addr := freeAddr(t)
-	env := append(os.Environ(), "AETHER_HOME="+shortHome(t), "AETHER_ADDR="+addr)
+	env := append(os.Environ(), "AETHER_HOME="+shortHome(t), "AETHER_ADDR="+addr, "AETHER_TEST_MODELS=1")
 
 	start := func() *exec.Cmd {
 		daemon := exec.Command(filepath.Join(bin, "aetherd"))

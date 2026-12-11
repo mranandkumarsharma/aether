@@ -92,9 +92,13 @@ func run(log *slog.Logger) error {
 	defer store.Close()
 
 	providers := inference.Registry{
-		"fake":   fake.Provider{},
 		"groq":   groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
 		"gemini": gemini.New(security.ProviderKey("GEMINI_API_KEY", "aether-gemini")),
+	}
+	// A stand-in model that makes no network calls, for the automated tests
+	// only.
+	if os.Getenv("AETHER_TEST_MODELS") == "1" {
+		providers["fake"] = fake.Provider{}
 	}
 	toolRuntime, err := tools.New(cfg.Home, store)
 	if err != nil {

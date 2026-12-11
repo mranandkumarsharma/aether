@@ -139,6 +139,45 @@ func TestAdminSessionMayGrantAccess(t *testing.T) {
 	}
 }
 
+func TestRemovingAgentsAndWorkflows(t *testing.T) {
+	h := newHandler(t)
+	create := func() Agent {
+		var a Agent
+		rec := call(h, "PUT", "/v1/agents", "secret", `{"name":"gone","model":"fake:echo"}`)
+		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	session := signedIn(t, h)
+	// The same name can be created and removed repeatedly.
+	for range 3 {
+		a := create()
+		var flow Workflow
+		rec := call(h, "PUT", "/v1/workflows", "secret", `{"name":"f","steps":[{"id":"a","type":"agent","agent":"gone","input":"x"}]}`)
+		if err := json.Unmarshal(rec.Body.Bytes(), &flow); err != nil || flow.ID == "" {
+			t.Fatalf("workflow = %s", rec.Body)
+		}
+		if rec := browse(h, "DELETE", "/v1/agents/"+a.ID, session, "", nil); rec.Code != http.StatusForbidden {
+			t.Fatalf("an ordinary session removed an agent: %d", rec.Code)
+		}
+		for _, path := range []string{"/v1/agents/" + a.ID, "/v1/workflows/" + flow.ID} {
+			if rec := call(h, "DELETE", path, "secret", ""); rec.Code != http.StatusOK {
+				t.Fatalf("delete %s = %d %s", path, rec.Code, rec.Body)
+			}
+			if rec := call(h, "DELETE", path, "secret", ""); rec.Code != http.StatusNotFound {
+				t.Fatalf("delete twice %s = %d", path, rec.Code)
+			}
+		}
+		if rec := call(h, "POST", "/v1/agents/"+a.ID+"/executions", "secret", `{"input":"x"}`); rec.Code != http.StatusConflict {
+			t.Fatalf("ran a removed agent: %d", rec.Code)
+		}
+		if rec := call(h, "GET", "/v1/agents", "secret", ""); strings.Contains(rec.Body.String(), "gone") {
+			t.Fatalf("still listed: %s", rec.Body)
+		}
+	}
+}
+
 func TestDashboardPages(t *testing.T) {
 	h := newHandler(t)
 	rec := browse(h, "GET", "/ui/", "", "", nil)

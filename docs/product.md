@@ -218,8 +218,7 @@ aether run notes-assistant
 aether execution inspect <execution-id>
 ```
 
-The Python API above is implemented; `examples/python` has a complete
-script. `aether daemon start` is not: start the daemon with `aetherd`.
+The Python API above is implemented. `aether daemon start` is not: start the daemon with `aetherd`.
 
 ## 9. Build strategy
 

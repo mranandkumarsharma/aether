@@ -102,10 +102,28 @@ function changeView(text) {
 }
 
 const agentNames = new Map();
+const modelOf = new Map();
+const isTest = (model) => String(model).startsWith("fake:");
+
 async function agents() {
   const { agents } = await api("GET", "/v1/agents");
-  for (const a of agents) agentNames.set(a.id, a.name);
-  return agents;
+  for (const a of agents) {
+    agentNames.set(a.id, a.name);
+    modelOf.set(a.id, a.model);
+  }
+  return agents.filter((a) => !isTest(a.model));
+}
+
+// realRuns leaves out runs of test models, including those of removed agents.
+async function realRuns(executions) {
+  for (const x of executions) {
+    if (!modelOf.has(x.agent_id)) {
+      const a = await api("GET", "/v1/agents/" + encodeURIComponent(x.agent_id));
+      agentNames.set(a.id, a.name);
+      modelOf.set(a.id, a.model);
+    }
+  }
+  return executions.filter((x) => !isTest(modelOf.get(x.agent_id)));
 }
 
 // The new-run form is built once, so typing is never interrupted.
@@ -135,7 +153,7 @@ function runForm(all) {
 
 async function showRuns(id) {
   const all = await agents();
-  const { executions } = await api("GET", "/v1/executions");
+  const executions = await realRuns((await api("GET", "/v1/executions")).executions);
   if (!form || !list.contains(form.node) || form.signature !== all.map((a) => a.id).join()) shown.delete(list);
   draw(list, executions.map((x) => [x.id, x.state]), () => [
     runForm(all),
@@ -225,73 +243,245 @@ async function showAgents(id) {
       ...grant("Web sites", agent.allowed_hosts),
       ...grant("Commands", (agent.commands || []).map((c) => c.name + ": " + c.argv.join(" "))),
       ...grant("Memory", memories.map((m) => m.text)),
+      isAdmin() && el("p", {}, act(el("button", {}, "Remove agent"), async () => {
+        if (!window.confirm("Remove the agent " + agent.name + "? Its memory is deleted; past runs are kept.")) return;
+        await api("DELETE", "/v1/agents/" + encodeURIComponent(agent.id));
+        location.hash = "agents";
+      })),
     ];
   });
 }
 
-let flowForm;
-function workflowForm(all) {
-  if (!flowForm) {
-    const select = el("select", {});
-    const input = el("textarea", { rows: "3", placeholder: "Input for the workflow" });
-    const start = el("button", { class: "primary", type: "button" }, "Start workflow");
-    act(start, async () => {
-      if (!input.value.trim()) throw new Error("Enter an input first.");
-      const run = await api("POST", "/v1/workflows/" + encodeURIComponent(select.value) + "/runs", { input: input.value });
-      input.value = "";
-      start.disabled = false;
-      location.hash = "workflows/" + run.id;
+// ---- Workflows: a builder for the steps, and a view of each run.
+
+const isAdmin = () => !!sessionStorage.getItem(KEY + "-admin");
+const stepTitle = { agent: "Agent step", approval: "Approval step" };
+
+// draft is the workflow being edited. It lives here, not in the page, so that
+// redrawing never loses what you typed.
+let draft = null;
+
+function newDraft(key, definition) {
+  const steps = (definition ? definition.steps : [{ id: "task1", type: "agent", agent: "", input: "{{input}}" }])
+    .map((step) => ({ agent: "", input: "", message: "", ...step }));
+  return { key, id: definition ? definition.id : "", name: definition ? definition.name : "", steps, version: 0, dirty: false };
+}
+
+function changed(redraw) {
+  draft.dirty = true;
+  if (redraw) {
+    draft.version++;
+    refresh();
+  }
+}
+
+// A new step is named for what it does, so names still read well after moving.
+function freeStepId(type) {
+  const word = type === "agent" ? "task" : "approval";
+  for (let n = 1; ; n++) {
+    if (!draft.steps.some((s) => s.id === word + n)) return word + n;
+  }
+}
+
+// bound is a text box that writes straight into a step.
+function bound(tag, attrs, target, key) {
+  const node = el(tag, { ...attrs, oninput: () => { target[key] = node.value; draft.dirty = true; } });
+  node.value = target[key];
+  return node;
+}
+
+// inserts offers the values a step may use: the input, and earlier answers.
+function inserts(box, target, key, index) {
+  const values = [["the workflow input", "{{input}}"], ...draft.steps.slice(0, index)
+    .filter((s) => s.type === "agent")
+    .map((s) => ["answer of " + s.id, "{{steps." + s.id + ".output}}"])];
+  return el("div", { class: "inserts" }, el("span", { class: "muted" }, "Insert: "), values.map(([label, value]) =>
+    el("button", {
+      type: "button", class: "chip", onclick: () => {
+        box.setRangeText(value, box.selectionStart, box.selectionEnd, "end");
+        target[key] = box.value;
+        draft.dirty = true;
+        box.focus();
+      },
+    }, label)));
+}
+
+function move(index, by) {
+  const [step] = draft.steps.splice(index, 1);
+  draft.steps.splice(index + by, 0, step);
+  changed(true);
+}
+
+function stepCard(step, index, agentList) {
+  const name = el("input", { type: "text", class: "stepname", "aria-label": "Step name" });
+  name.value = step.id;
+  name.addEventListener("change", () => {
+    const from = "{{steps." + step.id + ".output}}";
+    const next = name.value.trim();
+    // Later steps that used this one keep pointing at it.
+    for (const s of draft.steps) {
+      for (const key of ["input", "message"]) s[key] = s[key].split(from).join("{{steps." + next + ".output}}");
+    }
+    step.id = next;
+    changed(true);
+  });
+
+  const key = step.type === "agent" ? "input" : "message";
+  const box = bound("textarea", {
+    rows: "3",
+    placeholder: step.type === "agent" ? "What should this agent do?" : "What should you be asked before continuing?",
+  }, step, key);
+
+  let agentPicker = null;
+  if (step.type === "agent") {
+    const select = el("select", { "aria-label": "Agent" },
+      el("option", { value: "" }, "Choose an agent…"),
+      agentList.map((a) => el("option", { value: a.name }, a.name + "  (" + a.model + ")")));
+    select.value = step.agent;
+    select.addEventListener("change", () => { step.agent = select.value; draft.dirty = true; });
+    agentPicker = field("Agent", select);
+  }
+
+  return el("div", { class: "step " + step.type },
+    el("div", { class: "stephead" },
+      el("strong", {}, index + 1 + "."), name, el("span", { class: "badge" }, stepTitle[step.type]),
+      el("span", { class: "grow" }),
+      el("button", { type: "button", title: "Move up", disabled: index === 0, onclick: () => move(index, -1) }, "↑"),
+      el("button", { type: "button", title: "Move down", disabled: index === draft.steps.length - 1, onclick: () => move(index, 1) }, "↓"),
+      el("button", { type: "button", title: "Remove step", disabled: draft.steps.length === 1,
+        onclick: () => { draft.steps.splice(index, 1); changed(true); } }, "✕")),
+    agentPicker,
+    field(step.type === "agent" ? "Instruction to the agent" : "Question for you", box),
+    inserts(box, step, key, index));
+}
+
+// startBox runs a saved workflow.
+function startBox(workflowId) {
+  const input = el("textarea", { rows: "2", placeholder: "Input for this run (what {{input}} stands for)" });
+  const start = el("button", { class: "primary", type: "button" }, "Run workflow");
+  act(start, async () => {
+    if (!input.value.trim()) throw new Error("Enter an input first.");
+    const run = await api("POST", "/v1/workflows/" + encodeURIComponent(workflowId) + "/runs", { input: input.value });
+    location.hash = "workflows/" + run.id;
+  });
+  return el("div", { class: "runbox" }, field("Run it", input), start);
+}
+
+function editor(agentList) {
+  const name = bound("input", { type: "text", placeholder: "my-workflow" }, draft, "name");
+  const add = (type) => el("button", { type: "button", onclick: () => {
+    draft.steps.push({ id: freeStepId(type), type, agent: "", input: "", message: "" });
+    changed(true);
+  } }, "+ " + stepTitle[type]);
+
+  const notice = el("span", { class: "notice" }, draft.saved || "");
+  const save = el("button", { class: "primary", type: "button", disabled: !isAdmin() }, "Save workflow");
+  act(save, async () => {
+    const steps = draft.steps.map((s) => s.type === "agent"
+      ? { id: s.id, type: s.type, agent: s.agent, input: s.input }
+      : { id: s.id, type: s.type, message: s.message });
+    const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), steps });
+    // Kept on the draft, since saving redraws the page.
+    draft = newDraft(saved.id, saved);
+    draft.saved = "Saved, version " + saved.version;
+    if (location.hash === "#workflows/" + saved.id) draft.version++;
+    location.hash = "workflows/" + saved.id;
+    save.disabled = false;
+  });
+
+  let remove = null;
+  if (draft.id && isAdmin()) {
+    remove = act(el("button", { type: "button" }, "Delete workflow"), async () => {
+      if (!window.confirm("Delete the workflow " + draft.name + "? Past runs are kept.")) return;
+      await api("DELETE", "/v1/workflows/" + encodeURIComponent(draft.id));
+      draft = null;
+      location.hash = "workflows";
     });
-    flowForm = { node: el("form", {}, select, input, start), select, signature: "" };
-    flowForm.node.addEventListener("submit", (event) => event.preventDefault());
   }
-  const signature = all.map((w) => w.id).join();
-  if (flowForm.signature !== signature) {
-    flowForm.signature = signature;
-    flowForm.select.replaceChildren(...all.map((w) => el("option", { value: w.id }, w.name + "  (" + w.steps.length + " steps)")));
+
+  return el("div", { class: "editor" },
+    el("h2", {}, draft.id ? "Edit workflow" : "New workflow"),
+    draft.id && startBox(draft.id),
+    !agentList.length && el("p", { class: "card" }, "Create an agent first, on the Create tab."),
+    field("Name", name),
+    el("div", { class: "steps" }, draft.steps.map((step, i) => stepCard(step, i, agentList))),
+    el("p", {}, add("agent"), add("approval")),
+    el("p", {}, save, remove, " ", notice,
+      !isAdmin() && el("span", { class: "muted" }, "To save, open the page with ./scripts/start.sh")));
+}
+
+async function showRunOfWorkflow(id) {
+  const path = "/v1/workflow-runs/" + encodeURIComponent(id);
+  const run = await api("GET", path);
+  // Changes an agent step is waiting on are answered here, in place.
+  const pending = {};
+  for (const step of run.steps) {
+    if (step.execution_state === "WAITING_FOR_APPROVAL") {
+      const { approvals } = await api("GET", "/v1/executions/" + encodeURIComponent(step.execution_id) + "/approvals");
+      pending[step.id] = approvals.filter((a) => a.state === "PENDING");
+    }
   }
-  return flowForm.node;
+  draw(detail, [run, pending], () => {
+    const finished = ["COMPLETED", "FAILED", "CANCELLED"].includes(run.state);
+    return [
+      el("h2", {}, run.name, " ", badge(run.state)),
+      el("div", { class: "muted" }, run.id, " · ", time(run.created_at)),
+      el("p", {},
+        el("a", { href: "#workflows/" + run.workflow_id }, "Edit or run again"), "  ",
+        !finished && act(el("button", {}, "Cancel run"), () => api("POST", path + "/cancel"))),
+      el("h3", {}, "Input"), el("pre", {}, run.input),
+      run.error && el("div", {}, el("h3", {}, "Error"), el("pre", {}, run.error)),
+      el("h3", {}, "Steps"),
+      el("div", { class: "steps" }, run.steps.map((step, i) => {
+        const answer = (value) => () => api("POST", path + "/decision", { step: step.id, decision: value });
+        const waiting = step.state === "WAITING_FOR_APPROVAL";
+        const state = step.execution_state || step.state;
+        return el("div", { class: "step " + step.type },
+          el("div", { class: "stephead" }, el("strong", {}, i + 1 + ". " + step.id), badge(state),
+            el("span", { class: "grow" }),
+            step.execution_id && el("a", { href: "#runs/" + step.execution_id }, "Details")),
+          waiting && el("pre", {}, step.prompt),
+          waiting && decision(el("button", { class: "primary" }, "Approve"), answer("approve")),
+          waiting && decision(el("button", {}, "Deny"), answer("deny")),
+          (pending[step.id] || []).map((a) => {
+            const decide = (value) => () =>
+              api("POST", "/v1/approvals/" + encodeURIComponent(a.id) + "/decision", { decision: value });
+            return el("div", { class: "card" },
+              el("strong", {}, a.tool_name + " wants approval"),
+              changeView(a.summary),
+              decision(el("button", { class: "primary" }, "Approve"), decide("approve")),
+              decision(el("button", {}, "Deny"), decide("deny")));
+          }),
+          step.execution_state === "RECOVERY_REQUIRED" && el("p", {}, "Open Details to say what happened."),
+          step.type === "agent" && step.output && el("pre", {}, step.output));
+      })),
+    ];
+  });
 }
 
 async function showWorkflows(id) {
-  const [{ workflows }, { runs }] = await Promise.all([api("GET", "/v1/workflows"), api("GET", "/v1/workflow-runs")]);
-  if (!flowForm || !list.contains(flowForm.node) || flowForm.signature !== workflows.map((w) => w.id).join()) shown.delete(list);
-  draw(list, runs.map((r) => [r.id, r.state]), () => [
-    workflows.length ? workflowForm(workflows) : el("p", { class: "item muted" }, "Add one with `aether workflow add FILE.json`."),
+  const [{ workflows }, { runs }, agentList] = await Promise.all(
+    [api("GET", "/v1/workflows"), api("GET", "/v1/workflow-runs"), agents()]);
+  draw(list, [workflows.map((w) => w.id), runs.map((r) => [r.id, r.state])], () => [
+    el("a", { class: "item new" + (id === "new" ? " on" : ""), href: "#workflows/new" }, "+ New workflow"),
+    workflows.length ? el("p", { class: "item muted" }, "Saved workflows") : null,
+    ...workflows.map((w) =>
+      el("a", { class: "item" + (w.id === id ? " on" : ""), href: "#workflows/" + w.id },
+        el("div", {}, w.name), el("span", { class: "muted" }, w.steps.map((s) => s.id).join(" → ")))),
+    runs.length ? el("p", { class: "item muted" }, "Runs") : null,
     ...runs.map((r) =>
       el("a", { class: "item" + (r.id === id ? " on" : ""), href: "#workflows/" + r.id },
         el("div", {}, r.name + ": " + r.input),
         badge(r.state), " ", el("span", { class: "muted" }, time(r.created_at)))),
   ]);
-  if (!id) return draw(detail, "none", () => el("p", { class: "muted" }, "Choose a run, or start one."));
 
-  const path = "/v1/workflow-runs/" + encodeURIComponent(id);
-  const run = await api("GET", path);
-  draw(detail, run, () => {
-    const finished = ["COMPLETED", "FAILED", "CANCELLED"].includes(run.state);
-    return [
-      el("h2", {}, run.name, " ", badge(run.state)),
-      el("div", { class: "muted" }, run.id, " · ", time(run.created_at)),
-      !finished && el("p", {}, act(el("button", {}, "Cancel workflow"), () => api("POST", path + "/cancel"))),
-      el("h3", {}, "Input"), el("pre", {}, run.input),
-      run.error && el("div", {}, el("h3", {}, "Error"), el("pre", {}, run.error)),
-      el("h3", {}, "Steps"),
-      ...run.steps.map((step, i) => {
-        const decide = (decision) => () => api("POST", path + "/decision", { step: step.id, decision });
-        const waiting = step.state === "WAITING_FOR_APPROVAL";
-        const state = step.execution_state || step.state;
-        return el("div", { class: waiting ? "card" : "" },
-          el("p", {}, el("strong", {}, i + 1 + ". " + step.id), " ", badge(state), " ",
-            step.execution_id && el("a", { href: "#runs/" + step.execution_id },
-              step.execution_state === "WAITING_FOR_APPROVAL" || step.execution_state === "RECOVERY_REQUIRED"
-                ? "Open to respond" : "Open run")),
-          waiting && el("pre", {}, step.prompt),
-          waiting && decision(el("button", { class: "primary" }, "Approve"), decide("approve")),
-          waiting && decision(el("button", {}, "Deny"), decide("deny")),
-          step.type === "agent" && step.output && el("pre", {}, step.output));
-      }),
-    ];
-  });
+  if (id.startsWith("run_")) return showRunOfWorkflow(id);
+  const definition = workflows.find((w) => w.id === id);
+  if (id !== "new" && !definition) {
+    return draw(detail, "none", () => el("p", { class: "muted" }, "Choose a workflow or a run, or make a new one."));
+  }
+  if (!draft || draft.key !== id) draft = newDraft(id, definition);
+  draw(detail, [draft.version, agentList.map((a) => a.id)], () => editor(agentList));
 }
 
 // Create: only an admin session sees this, and the daemon enforces it.
@@ -359,24 +549,6 @@ function agentForm() {
   });
 }
 
-function workflowBuilder(agentNames) {
-  // The starting text uses your own agents.
-  const [first = "your-agent", second = first] = agentNames;
-  const definition = area(12, "");
-  definition.value = JSON.stringify({
-    name: "my-workflow",
-    steps: [
-      { id: "find", type: "agent", agent: first, input: "Find information about {{input}}" },
-      { id: "check", type: "approval", message: "Continue with this?\n{{steps.find.output}}" },
-      { id: "finish", type: "agent", agent: second, input: "Write a short report from:\n{{steps.find.output}}" },
-    ],
-  }, null, 2);
-  return builder("New workflow", [field("Definition (JSON)", definition)], "Save workflow", async () => {
-    const saved = await api("PUT", "/v1/workflows", JSON.parse(definition.value));
-    return "Saved " + saved.name + " (version " + saved.version + "). Start it from the Workflows tab.";
-  });
-}
-
 function serverForm() {
   const name = text("files");
   const command = area(4, "npx\n-y\n@modelcontextprotocol/server-filesystem\n~/Documents/notes");
@@ -394,7 +566,6 @@ function serverForm() {
 }
 
 async function showCreate() {
-  const mine = (await agents()).map((a) => a.name);
   const { servers } = await api("GET", "/v1/mcp/servers");
   draw(list, servers, () => [
     el("p", { class: "item muted" }, "MCP servers"),
@@ -403,7 +574,7 @@ async function showCreate() {
       act(el("button", {}, "Remove"), () => api("DELETE", "/v1/mcp/servers/" + encodeURIComponent(s.name))))),
   ]);
   // Built once per visit, so typing is never lost.
-  draw(detail, "forms", () => [agentForm(), workflowBuilder(mine), serverForm()]);
+  draw(detail, "forms", () => [agentForm(), serverForm()]);
 }
 
 const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows, create: showCreate };

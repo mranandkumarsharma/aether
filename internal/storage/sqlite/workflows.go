@@ -56,7 +56,7 @@ func (s *Store) PutWorkflow(ctx context.Context, d workflow.Definition) (workflo
 				return nil
 			}
 			d.Version = current.Version + 1
-			_, err = tx.ExecContext(ctx, `UPDATE workflows SET name = name || '~' || version WHERE id = ?`, current.ID)
+			_, err = tx.ExecContext(ctx, `UPDATE workflows SET name = name || '~' || id WHERE id = ?`, current.ID)
 			if err != nil {
 				return fmt.Errorf("retire workflow version: %w", err)
 			}
@@ -144,6 +144,19 @@ func (s *Store) CancelRun(ctx context.Context, runID string) (string, error) {
 		return "", err
 	}
 	return executionID, nil
+}
+
+// RemoveWorkflow retires a workflow. Its runs are kept.
+func (s *Store) RemoveWorkflow(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE workflows SET name = name || '~' || id WHERE id = ? AND name NOT LIKE '%~%'`, id)
+	if err != nil {
+		return fmt.Errorf("remove workflow: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return workflow.ErrNotFound
+	}
+	return nil
 }
 
 const runColumns = `id, workflow_id, state, input, error, created_at, updated_at`

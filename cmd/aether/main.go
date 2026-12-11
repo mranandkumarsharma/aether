@@ -38,6 +38,7 @@ const usage = `usage:
                       [-command NAME="PROG ARGS" -command-dir DIR] [-skills DIR]
                       [-mcp SERVER/TOOL ...]
   aether agent list
+  aether agent remove NAME
   aether run AGENT_NAME INPUT
   aether ui [-print] [-admin]
   aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
@@ -164,6 +165,8 @@ func run(ctx context.Context, args []string) error {
 		return openDashboard(ctx, args[1:])
 	case command == "agent create":
 		return createAgent(ctx, args[2:])
+	case command == "agent remove" && len(args) == 3:
+		return removeAgent(ctx, args[2])
 	case command == "agent list" && len(args) == 2:
 		return listAgents(ctx)
 	case len(args) == 3 && args[0] == "run":
@@ -618,6 +621,19 @@ func agentID(ctx context.Context, c *client, name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no agent named %q", name)
+}
+
+func removeAgent(ctx context.Context, name string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	id, err := agentID(ctx, c, name)
+	if err != nil {
+		return err
+	}
+	var out map[string]string
+	return c.do(ctx, http.MethodDelete, "/v1/agents/"+url.PathEscape(id), nil, &out)
 }
 
 func listMemories(ctx context.Context, name string) error {

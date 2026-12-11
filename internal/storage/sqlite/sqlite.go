@@ -212,7 +212,7 @@ func (s *Store) PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error
 			return nil
 		default:
 			out.Version = current.Version + 1
-			_, err := tx.ExecContext(ctx, `UPDATE agents SET name = name || '~' || version WHERE id = ?`, current.ID)
+			_, err := tx.ExecContext(ctx, `UPDATE agents SET name = name || '~' || id WHERE id = ?`, current.ID)
 			if err != nil {
 				return fmt.Errorf("retire agent version: %w", err)
 			}
@@ -276,6 +276,29 @@ func (s *Store) current(ctx context.Context, table, id string, missing error) (b
 
 func (s *Store) IsCurrentAgent(ctx context.Context, id string) (bool, error) {
 	return s.current(ctx, "agents", id, agent.ErrNotFound)
+}
+
+// RemoveAgent retires the current version of an agent and forgets its memory.
+// Its history is kept, and the name can be used again.
+func (s *Store) RemoveAgent(ctx context.Context, id string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var name string
+		err := tx.QueryRowContext(ctx,
+			`SELECT name FROM agents WHERE id = ? AND name NOT LIKE '%~%'`, id).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return agent.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read agent: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE agent_name = ?`, name); err != nil {
+			return fmt.Errorf("delete memories: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE agents SET name = name || '~' || id WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("remove agent: %w", err)
+		}
+		return nil
+	})
 }
 
 // ListAgents returns the current version of each agent.

@@ -413,7 +413,6 @@ aether/
 ├── sdk/python/
 ├── contracts/
 ├── migrations/
-├── examples/
 ├── tests/
 ├── docs/
 └── go.mod

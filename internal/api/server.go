@@ -37,6 +37,8 @@ type Store interface {
 	CreateAgent(ctx context.Context, a agent.Agent) error
 	PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error)
 	IsCurrentAgent(ctx context.Context, id string) (bool, error)
+	RemoveAgent(ctx context.Context, id string) error
+	RemoveWorkflow(ctx context.Context, id string) error
 	IsCurrentWorkflow(ctx context.Context, id string) (bool, error)
 	ListAllAgents(ctx context.Context) ([]agent.Agent, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
@@ -116,6 +118,8 @@ func (s *Server) routes() []route {
 		{"PUT /v1/agents", s.createAgent, false},
 		{"GET /v1/agents", s.listAgents, true},
 		{"GET /v1/agents/{id}", s.getAgent, true},
+		{"DELETE /v1/agents/{id}", s.removeAgent, false},
+		{"DELETE /v1/workflows/{id}", s.removeWorkflow, false},
 		{"GET /v1/agents/{id}/memories", s.listMemories, true},
 		{"DELETE /v1/memories/{id}", s.deleteMemory, false},
 		{"POST /v1/agents/{id}/executions", s.createExecution, true},
@@ -353,6 +357,22 @@ func (s *Server) deleteMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respond(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) removeAgent(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.RemoveAgent(r.Context(), r.PathValue("id")); err != nil {
+		s.error(w, err)
+		return
+	}
+	s.respond(w, http.StatusOK, map[string]string{"status": "removed"})
+}
+
+func (s *Server) removeWorkflow(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.RemoveWorkflow(r.Context(), r.PathValue("id")); err != nil {
+		s.error(w, err)
+		return
+	}
+	s.respond(w, http.StatusOK, map[string]string{"status": "removed"})
 }
 
 func (s *Server) listExecutions(w http.ResponseWriter, r *http.Request) {

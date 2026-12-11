@@ -170,7 +170,7 @@ A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 `./scripts/start.sh`, or `./bin/aether ui` with Aether already running.
 
 -   **Runs:** give an agent a task, follow what it does, approve or deny
-    changes, and resolve unknown outcomes.
+    changes, and resolve unknown outcomes. Answers appear as they are written.
 -   **Workflows:** build steps, run them, and approve along the way.
 -   **Agents:** see what each may do. Create, edit, and remove them.
 -   **Connections:** add and remove MCP servers.

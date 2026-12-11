@@ -7,7 +7,7 @@ import { act, decision, detail, draw, folding, list, refresh, route } from "../c
 import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
-import { addStep, editorContext, stepList, triggerEditor } from "../parts/step-editor.js";
+import { addStep, editorContext, stepList, timerActivity, triggerEditor } from "../parts/step-editor.js";
 import { fromDefinition, newStep, toDefinition } from "../parts/workflow-model.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
@@ -52,7 +52,7 @@ function startBox(workflowId) {
   return el("div", { class: "card" }, field("Run it", input), el("div", { class: "actions" }, start));
 }
 
-function editor(agentList, nodeKinds, workflowList) {
+function editor(agentList, nodeKinds, workflowList, activity) {
   const name = bound(textBox("my-workflow"), draft, "name");
   const context = editorContext(draft, agentList, nodeKinds, changed, workflowList);
 
@@ -92,6 +92,7 @@ function editor(agentList, nodeKinds, workflowList) {
     !agentList.length && el("div", { class: "card attention" }, "Create an agent first, on the Agents page."),
     field("Name", name),
     triggerEditor(context),
+    activity.length > 0 && timerActivity(activity),
     el("h3", {}, "Steps"),
     stepList(context, draft.steps, 1),
     addStep(context, draft.steps),
@@ -174,5 +175,10 @@ export async function showWorkflows(id) {
       el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow"))));
   }
   if (!draft || draft.key !== id) draft = newDraft(id, definition);
-  draw(detail, [draft.version, agentList.map((a) => a.id), workflows.map((w) => w.name)], () => editor(agentList, kinds, workflows));
+  // What the saved timers have done, kept current with the rest of the page.
+  const activity = definition && definition.triggers.length
+    ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/timers")).timers : [];
+  if (route().id !== id) return;
+  draw(detail, [draft.version, agentList.map((a) => a.id), workflows.map((w) => w.name), activity],
+    () => editor(agentList, kinds, workflows, activity));
 }

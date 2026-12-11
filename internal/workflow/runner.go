@@ -55,6 +55,10 @@ type Store interface {
 	StartTimer(ctx context.Context, key string, next time.Time) error
 	ClaimTimer(ctx context.Context, key string, due, next time.Time) (bool, error)
 	NoteTimerRun(ctx context.Context, key, runID string) error
+	// LogTimer adds to a timer's history, keeping the latest few events.
+	LogTimer(ctx context.Context, key string, e TimerEvent) error
+	// TimerLog returns a timer's latest events, the newest first.
+	TimerLog(ctx context.Context, key string, limit int) ([]TimerEvent, error)
 	Agents
 	// CancelRun atomically cancels a run, the runs its workflow steps started
 	// that are still going, and the executions they were running. It returns
@@ -515,17 +519,28 @@ func (r *Runner) fire(ctx context.Context, d Definition, t Trigger, now time.Tim
 		last, _, err := r.store.GetRun(ctx, timer.LastRun)
 		if err == nil && !last.State.Terminal() {
 			r.log.Info("a timer waits for its last run", "workflow", d.Name, "run", last.ID)
+			r.note(ctx, key, TimerEvent{At: now, Outcome: TimerSkipped, RunID: last.ID, Detail: "the last run was still going"})
 			return nil
 		}
 	}
 	run, err := StartRun(ctx, r.store, d, t.RunInput())
-	if err != nil {
-		return err
+	if err == nil {
+		run.TriggerID = t.ID
+		err = r.store.CreateRun(ctx, run)
 	}
-	run.TriggerID = t.ID
-	if err := r.store.CreateRun(ctx, run); err != nil {
+	if err != nil {
+		r.note(ctx, key, TimerEvent{At: now, Outcome: TimerFailed, Detail: truncate(err.Error(), 300)})
 		return err
 	}
 	r.log.Info("a timer started a run", "workflow", d.Name, "run", run.ID)
+	r.note(ctx, key, TimerEvent{At: now, Outcome: TimerStarted, RunID: run.ID})
 	return r.store.NoteTimerRun(ctx, key, run.ID)
+}
+
+// note adds to a timer's history. Failing to is logged, not fatal: the history
+// is for people, and must not stop a timer.
+func (r *Runner) note(ctx context.Context, key string, e TimerEvent) {
+	if err := r.store.LogTimer(ctx, key, e); err != nil {
+		r.log.Warn("could not record what a timer did", "timer", key, "error", err)
+	}
 }

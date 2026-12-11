@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"aether/internal/execution"
 	"aether/internal/workflow"
@@ -193,6 +194,48 @@ func TestWorkflowStepRunsAnotherWorkflow(t *testing.T) {
 	child = decodeAs[WorkflowRun](t, call(h, "GET", "/v1/workflow-runs/"+child.ID, "secret", ""), http.StatusOK)
 	if child.State != "CANCELLED" {
 		t.Fatalf("the inner run is %s", child.State)
+	}
+}
+
+func TestTimersShowWhatTheyDid(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`)
+	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"t","steps":[{"id":"a","type":"agent","agent":"e","input":"hi"}],
+		  "triggers":[{"id":"hourly","type":"timer","every":"1h","enabled":true},
+		              {"id":"mornings","type":"timer","cron":"0 9 * * MON-FRI","zone":"UTC"}]}`), http.StatusOK)
+	path := "/v1/workflows/" + flow.ID + "/timers"
+	got := decodeAs[WorkflowTimerList](t, call(h, "GET", path, "secret", ""), http.StatusOK)
+	if len(got.Timers) != 2 || got.Timers[0].Events == nil || len(got.Timers[0].Events) != 0 || got.Timers[0].NextAt != nil {
+		t.Fatalf("before any run: %+v", got)
+	}
+
+	ctx := context.Background()
+	key := workflow.TimerKey("t", "hourly")
+	next := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if err := s.Store.StartTimer(ctx, key, next); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []workflow.TimerEvent{
+		{At: next.Add(-2 * time.Hour), Outcome: workflow.TimerStarted, RunID: "run_1"},
+		{At: next.Add(-time.Hour), Outcome: workflow.TimerSkipped, RunID: "run_1", Detail: "the last run was still going"},
+	} {
+		if err := s.Store.LogTimer(ctx, key, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got = decodeAs[WorkflowTimerList](t, call(h, "GET", path, "secret", ""), http.StatusOK)
+	hourly, mornings := got.Timers[0], got.Timers[1]
+	if hourly.NextAt == nil || !hourly.NextAt.Equal(next) || len(hourly.Events) != 2 ||
+		hourly.Events[0].Outcome != "SKIPPED" || hourly.Events[1].RunID != "run_1" {
+		t.Fatalf("hourly = %+v", hourly)
+	}
+	if mornings.Cron != "0 9 * * MON-FRI" || mornings.Zone != "UTC" || mornings.Enabled || mornings.NextAt != nil || len(mornings.Events) != 0 {
+		t.Fatalf("mornings = %+v", mornings)
+	}
+	if rec := call(h, "GET", "/v1/workflows/none/timers", "secret", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("a missing workflow = %d", rec.Code)
 	}
 }
 

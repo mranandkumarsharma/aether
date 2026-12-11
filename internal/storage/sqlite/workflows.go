@@ -413,6 +413,44 @@ func (s *Workflows) ClaimTimer(ctx context.Context, key string, due, next time.T
 	return n == 1, err
 }
 
+// LogTimer adds an event to a timer's history, and drops the oldest beyond the
+// latest fifty.
+func (s *Workflows) LogTimer(ctx context.Context, key string, e workflow.TimerEvent) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO workflow_timer_log (key, at, outcome, run_id, detail) VALUES (?, ?, ?, ?, ?)`,
+			key, e.At.UnixNano(), e.Outcome, e.RunID, e.Detail); err != nil {
+			return fmt.Errorf("log timer: %w", err)
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM workflow_timer_log WHERE key = ? AND id NOT IN
+			(SELECT id FROM workflow_timer_log WHERE key = ? ORDER BY id DESC LIMIT 50)`, key, key)
+		if err != nil {
+			return fmt.Errorf("trim timer log: %w", err)
+		}
+		return nil
+	})
+}
+
+// TimerLog returns the latest events of a timer, the newest first.
+func (s *Workflows) TimerLog(ctx context.Context, key string, limit int) ([]workflow.TimerEvent, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT at, outcome, run_id, detail FROM workflow_timer_log WHERE key = ? ORDER BY id DESC LIMIT ?`, key, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read timer log: %w", err)
+	}
+	defer rows.Close()
+	var out []workflow.TimerEvent
+	for rows.Next() {
+		var e workflow.TimerEvent
+		var at int64
+		if err := rows.Scan(&at, &e.Outcome, &e.RunID, &e.Detail); err != nil {
+			return nil, fmt.Errorf("read timer event: %w", err)
+		}
+		e.At = fromNanos(at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // NoteTimerRun records the run a timer started.
 func (s *Workflows) NoteTimerRun(ctx context.Context, key, runID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE workflow_timers SET last_run_id = ? WHERE key = ?`, runID, key)

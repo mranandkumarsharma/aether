@@ -83,6 +83,12 @@ tries and `wait` a pause of `1s` to `1h` (10s if absent). A try is repeated only
 if it changed nothing; see `docs/design-workflows.md`. A step waiting to try
 again is `SLEEPING` with `wake_at` and the reason in `error`.
 
+`GET /v1/workflows/{id}/timers` returns `{timers: [{id, every?, cron?, zone?,
+enabled, next_at?, events: [{at, outcome, run_id?, detail?}]}]}`, the newest
+event first, at most 20 of each. `outcome` is `STARTED`, `SKIPPED` (the last run
+was still going), or `FAILED` (`detail` says why). `next_at` is present once an
+enabled timer has been seen running.
+
 A `workflow` step is `{id, type: "workflow", workflow, input}`: it makes a run of
 the newest version of the workflow named `workflow`, which must exist when it is
 saved, and waits. Its answer is the child's last agent, tool, or workflow

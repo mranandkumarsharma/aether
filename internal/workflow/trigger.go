@@ -130,6 +130,27 @@ func checkSchedule(t Trigger) error {
 	return nil
 }
 
+// What a timer did when it came due.
+const (
+	// TimerStarted means it started a run.
+	TimerStarted = "STARTED"
+	// TimerSkipped means its last run was still going, so it started none.
+	TimerSkipped = "SKIPPED"
+	// TimerFailed means it could not start a run.
+	TimerFailed = "FAILED"
+)
+
+// maxTimerLog is how many events are kept for each timer.
+const maxTimerLog = 50
+
+// TimerEvent is one time a timer came due.
+type TimerEvent struct {
+	At      time.Time
+	Outcome string
+	RunID   string
+	Detail  string
+}
+
 // Timer is when a timer fires next, and the run it last started.
 type Timer struct {
 	Key     string

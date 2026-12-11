@@ -221,6 +221,24 @@ export function editorContext(draft, agents, kinds, changed, workflows) {
 
 const MAX_TIMERS = 5;
 
+const OUTCOMES = { STARTED: "started a run", SKIPPED: "waited", FAILED: "could not start a run" };
+
+// timerActivity shows when each saved timer fires next, and what the timers did
+// when they came due. Everything is text.
+export function timerActivity(timers) {
+  const events = timers.flatMap((t) => t.events.map((e) => ({ ...e, timer: t.id })))
+    .sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 20);
+  return el("div", { class: "card timeractivity" },
+    el("h3", {}, "Timer activity"),
+    timers.map((t) => el("p", { class: "muted" }, t.id + ": " + (!t.enabled ? "switched off"
+      : t.next_at ? "next at " + new Date(t.next_at).toLocaleString() : "on; it starts counting when Aether next looks"))),
+    events.length ? el("table", { class: "events" }, events.map((e) => el("tr", {},
+      el("td", {}, new Date(e.at).toLocaleString()), el("td", {}, e.timer),
+      el("td", {}, (OUTCOMES[e.outcome] || e.outcome) + (e.detail ? ": " + e.detail : "")),
+      el("td", {}, e.run_id ? el("a", { href: "#workflows/" + e.run_id }, "Open run") : ""))))
+      : el("p", { class: "muted" }, "No timer has come due yet."));
+}
+
 // triggerEditor is the part of the builder that says when a workflow starts by
 // itself. Starting it by hand always works, so only timers are set up.
 export function triggerEditor(ctx) {

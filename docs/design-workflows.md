@@ -221,6 +221,12 @@ the next five years, such as 30 February, is refused. The parser is in
     lose a firing but never repeat one, and two runners cannot both fire.
 -   A timer belongs to a workflow name and trigger id, so it keeps its schedule
     through new versions, and starts runs of the newest.
+-   Each time a timer comes due it writes one line of history: `STARTED` (with
+    the run), `SKIPPED` (its last run was still going), or `FAILED` (no run could
+    be made, with why). The latest 50 of each timer are kept, in
+    `workflow_timer_log`. `GET /v1/workflows/{id}/timers`, `aether workflow timers
+    NAME`, and the builder's "Timer activity" show them, with when each timer fires
+    next. A write to the history that fails is logged and never stops a timer.
 -   A run it starts records the trigger's id, and the page marks such runs with
     ⏰ in the list and says so in the run.
 

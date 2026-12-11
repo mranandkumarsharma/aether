@@ -86,6 +86,36 @@ type WorkflowRunList struct {
 	Runs []WorkflowRun `json:"runs"`
 }
 
+// WorkflowTimer is a timer of a workflow with what it has done lately.
+type WorkflowTimer struct {
+	ID      string `json:"id"`
+	Every   string `json:"every,omitempty"`
+	Cron    string `json:"cron,omitempty"`
+	Zone    string `json:"zone,omitempty"`
+	Enabled bool   `json:"enabled"`
+	// NextAt is when it fires next, once it has been seen running.
+	NextAt *time.Time `json:"next_at,omitempty"`
+	// Events are the latest times it came due, the newest first.
+	Events []TimerEvent `json:"events"`
+}
+
+// TimerEvent is one time a timer came due: it started a run (STARTED), waited
+// because the last run was still going (SKIPPED), or could not start one
+// (FAILED).
+type TimerEvent struct {
+	At      time.Time `json:"at"`
+	Outcome string    `json:"outcome"`
+	RunID   string    `json:"run_id,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
+}
+
+type WorkflowTimerList struct {
+	Timers []WorkflowTimer `json:"timers"`
+}
+
+// timerEvents is how many events of each timer are shown.
+const timerEvents = 20
+
 // StepDecisionRequest answers an approval step, named so that the answer
 // cannot apply to a different question.
 type StepDecisionRequest struct {
@@ -120,6 +150,7 @@ func (h *workflowAPI) routes() []route {
 		{"GET /v1/workflow-nodes", h.nodes, true},
 		{"PUT /v1/workflows", h.put, false},
 		{"GET /v1/workflows", h.list, true},
+		{"GET /v1/workflows/{id}/timers", h.timers, true},
 		{"DELETE /v1/workflows/{id}", h.remove, false},
 		{"POST /v1/workflows/{id}/runs", h.startRun, true},
 		{"GET /v1/workflow-runs", h.listRuns, true},
@@ -181,6 +212,38 @@ func (h *workflowAPI) list(w http.ResponseWriter, r *http.Request) {
 	out := WorkflowList{Workflows: make([]Workflow, 0, len(all))}
 	for _, d := range all {
 		out.Workflows = append(out.Workflows, toWorkflow(d))
+	}
+	h.respond(w, http.StatusOK, out)
+}
+
+func (h *workflowAPI) timers(w http.ResponseWriter, r *http.Request) {
+	d, err := h.store.GetWorkflow(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	out := WorkflowTimerList{Timers: []WorkflowTimer{}}
+	for _, t := range d.Triggers {
+		key := workflow.TimerKey(d.Name, t.ID)
+		item := WorkflowTimer{ID: t.ID, Every: t.Every, Cron: t.Cron, Zone: t.Zone, Enabled: t.Enabled, Events: []TimerEvent{}}
+		timer, found, err := h.store.Timer(r.Context(), key)
+		if err != nil {
+			h.error(w, err)
+			return
+		}
+		if found && t.Enabled {
+			next := timer.Next
+			item.NextAt = &next
+		}
+		events, err := h.store.TimerLog(r.Context(), key, timerEvents)
+		if err != nil {
+			h.error(w, err)
+			return
+		}
+		for _, e := range events {
+			item.Events = append(item.Events, TimerEvent{At: e.At, Outcome: e.Outcome, RunID: e.RunID, Detail: e.Detail})
+		}
+		out.Timers = append(out.Timers, item)
 	}
 	h.respond(w, http.StatusOK, out)
 }

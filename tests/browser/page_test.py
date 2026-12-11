@@ -264,6 +264,9 @@ def check(url, work):
             .map((s) => s.retry || null)""")
         assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
         expect(page.locator("#list")).to_contain_text("⏰")
+        expect(page.locator(".timeractivity")).to_contain_text("timer1: next at")
+        expect(page.locator(".timeractivity")).to_contain_text("timer2: switched off")
+        expect(page.locator(".timeractivity")).to_contain_text("No timer has come due yet.")
         page.get_by_placeholder("Input for this run").fill("go")
         page.get_by_role("button", name="Run workflow").click()
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")

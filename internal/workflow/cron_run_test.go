@@ -2,6 +2,8 @@ package workflow_test
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,5 +41,83 @@ func TestCronTimerFiresAtItsTime(t *testing.T) {
 	// It is not made up for, and the next time is Tuesday.
 	if n := tick(time.Minute); n != 1 {
 		t.Fatalf("fired again at once: %d runs", n)
+	}
+}
+
+func TestTimerLogRecordsStartsSkipsAndFailures(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	d := e.put(t, every("1h", true), agentStep("a", "echo", "{{input}}"))
+	key := workflow.TimerKey(d.Name, "hourly")
+	tick := func(after time.Duration) {
+		e.pass(after)
+		if err := e.runner.Tick(ctx); err != nil {
+			// A failed start is reported; the log is what these tests look at.
+			t.Log(err)
+		}
+	}
+	events := func() []workflow.TimerEvent {
+		t.Helper()
+		got, err := e.store.TimerLog(ctx, key, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	tick(0)
+	if len(events()) != 0 {
+		t.Fatalf("logged before it was due: %+v", events())
+	}
+	tick(61 * time.Minute)
+	got := events()
+	if len(got) != 1 || got[0].Outcome != workflow.TimerStarted || got[0].RunID == "" || !got[0].At.Equal(e.now) {
+		t.Fatalf("events = %+v", got)
+	}
+	// The run has not finished, so the next time it waits.
+	tick(61 * time.Minute)
+	got = events()
+	if len(got) != 2 || got[0].Outcome != workflow.TimerSkipped || got[0].RunID != got[1].RunID {
+		t.Fatalf("events = %+v", got)
+	}
+	e.drive(t, got[1].RunID)
+	tick(61 * time.Minute)
+	if got = events(); len(got) != 3 || got[0].Outcome != workflow.TimerStarted || got[0].RunID == got[2].RunID {
+		t.Fatalf("events = %+v", got)
+	}
+
+	// An agent that has gone means no run can be made.
+	e.drive(t, got[0].RunID)
+	agents, err := e.store.ListAgents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if a.Name == "echo" {
+			if err := e.store.RemoveAgent(ctx, a.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tick(61 * time.Minute)
+	if got = events(); len(got) != 4 || got[0].Outcome != workflow.TimerFailed || !strings.Contains(got[0].Detail, "echo") {
+		t.Fatalf("events = %+v", got)
+	}
+}
+
+func TestTimerLogKeepsOnlyTheLatest(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	for i := range 60 {
+		if err := e.store.LogTimer(ctx, "w/t", workflow.TimerEvent{At: e.now, Outcome: workflow.TimerSkipped, Detail: strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := e.store.TimerLog(ctx, "w/t", 100)
+	if err != nil || len(got) != 50 || got[0].Detail != "59" || got[49].Detail != "10" {
+		t.Fatalf("%d events, first %q, %v", len(got), got[0].Detail, err)
+	}
+	// Another timer's history is its own.
+	if other, _ := e.store.TimerLog(ctx, "w/other", 10); len(other) != 0 {
+		t.Fatalf("other = %+v", other)
 	}
 }

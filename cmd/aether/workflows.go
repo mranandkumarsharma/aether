@@ -138,6 +138,53 @@ func where(step api.WorkflowStep) string {
 	return step.ID + " (" + step.Block + ")"
 }
 
+// showTimers prints the timers of a workflow, when each fires next, and what
+// each did lately.
+func showTimers(ctx context.Context, name string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.WorkflowList
+	if err := c.do(ctx, http.MethodGet, "/v1/workflows", nil, &list); err != nil {
+		return err
+	}
+	for _, d := range list.Workflows {
+		if d.Name != name {
+			continue
+		}
+		var timers api.WorkflowTimerList
+		if err := c.do(ctx, http.MethodGet, "/v1/workflows/"+url.PathEscape(d.ID)+"/timers", nil, &timers); err != nil {
+			return err
+		}
+		if len(timers.Timers) == 0 {
+			fmt.Println("no timers")
+		}
+		for _, t := range timers.Timers {
+			state := "off"
+			switch {
+			case t.Enabled && t.NextAt != nil:
+				state = "next " + t.NextAt.Local().Format("2006-01-02 15:04")
+			case t.Enabled:
+				state = "on, not yet seen running"
+			}
+			fmt.Printf("%s (%s)\n", printable(t.ID), state)
+			for _, e := range t.Events {
+				line := "  " + e.At.Local().Format("2006-01-02 15:04") + "  " + e.Outcome
+				if e.RunID != "" {
+					line += "  " + printable(e.RunID)
+				}
+				if e.Detail != "" {
+					line += "  " + printable(e.Detail)
+				}
+				fmt.Println(line)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("no workflow named %q", name)
+}
+
 // listWorkflows prints each workflow with its timers.
 func listWorkflows(ctx context.Context) error {
 	c, err := newClient()

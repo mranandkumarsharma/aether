@@ -24,6 +24,7 @@ type Kind struct {
 
 var kinds = []Kind{
 	{StepAgent, CategoryAction, "Run an agent", "Give an agent a task. Its answer is {{steps.ID.output}}."},
+	{StepTool, CategoryAction, "Run a tool", "Run one tool of an agent with fixed arguments and no model. The agent's permissions and approvals apply."},
 	{StepSetVariable, CategoryControl, "Set a variable", "Keep a value for later steps, as {{vars.NAME}}."},
 	{StepIfElse, CategoryControl, "If / else", "Run one list of steps or another, depending on a condition."},
 	{StepForEach, CategoryControl, "For each", "Repeat steps for every item of a list."},

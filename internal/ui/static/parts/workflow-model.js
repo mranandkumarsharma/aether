@@ -5,6 +5,7 @@
 
 export const FIELDS = {
   agent: ["agent", "input"],
+  tool: ["agent", "tool", "arguments"],
   approval: ["message"],
   set_variable: ["name", "value", "value_type"],
   if_else: ["condition", "then", "else"],
@@ -24,7 +25,7 @@ export const COMPARISONS = [
 export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
 
 const WORDS = {
-  agent: "task", approval: "approval", set_variable: "variable", if_else: "if", for_each: "each",
+  agent: "task", tool: "tool", approval: "approval", set_variable: "variable", if_else: "if", for_each: "each",
   while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
 };
 
@@ -32,7 +33,7 @@ const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false 
 
 export function newStep(type, id) {
   return {
-    id, type, agent: "", input: "", message: "", name: "", value: "", value_type: "text",
+    id, type, agent: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
     mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
     body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
   };
@@ -60,6 +61,8 @@ export function fromDefinition(s) {
   for (const field of ["agent", "input", "message", "name", "value", "items", "as", "duration", "until"]) {
     if (s[field] != null) step[field] = s[field];
   }
+  if (s.tool) step.tool = s.tool;
+  if (s.arguments) step.arguments = JSON.stringify(s.arguments, null, 2);
   if (s.value_type) step.value_type = s.value_type;
   if (s.format) step.format = s.format;
   if (s.max_items) step.max_items = s.max_items;
@@ -86,6 +89,17 @@ export function toDefinition(step) {
           return row;
         }),
       };
+    } else if (field === "arguments") {
+      let args;
+      try {
+        args = JSON.parse(step.arguments || "{}");
+      } catch (error) {
+        throw new Error("The arguments of " + step.id + " are not valid JSON: " + error.message);
+      }
+      if (args === null || typeof args !== "object" || Array.isArray(args)) {
+        throw new Error("The arguments of " + step.id + " must be a JSON object, such as {\"path\": \"notes/a.md\"}");
+      }
+      if (Object.keys(args).length) out.arguments = args;
     } else if (["then", "else", "body"].includes(field)) {
       if (step[field].length) out[field] = step[field].map(toDefinition);
     } else if (field === "max_items" || field === "max_iterations") {
@@ -115,7 +129,7 @@ export function scopes(root) {
       visit(s.then, locals);
       visit(s.else, locals);
       visit(s.body, [...locals, ...loop]);
-      if (s.type === "agent") outputs.push(s.id);
+      if (s.type === "agent" || s.type === "tool") outputs.push(s.id);
       if (s.type === "set_variable" && s.name && !variables.includes(s.name)) variables.push(s.name);
       visit(s.on_error, [...locals, "error", "error_step", ...loop]);
     }

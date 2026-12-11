@@ -20,7 +20,9 @@ var (
 type StepType string
 
 const (
-	StepAgent    StepType = "agent"
+	StepAgent StepType = "agent"
+	// StepTool runs one tool of an agent, with no model.
+	StepTool     StepType = "tool"
 	StepApproval StepType = "approval"
 	// Control steps run inside the engine and touch nothing outside it.
 	StepSetVariable StepType = "set_variable"
@@ -40,9 +42,13 @@ type Step struct {
 	ID   string   `json:"id"`
 	Type StepType `json:"type"`
 
-	// Agent is the name of the agent to run, and Input what to ask it.
-	Agent string `json:"agent,omitempty"`
-	Input string `json:"input,omitempty"`
+	// Agent is the name of the agent to run, and Input what to ask it. A tool
+	// step names the agent whose permissions the tool is run with, the Tool, and
+	// its Arguments: a JSON object whose text values may hold placeholders.
+	Agent     string         `json:"agent,omitempty"`
+	Input     string         `json:"input,omitempty"`
+	Tool      string         `json:"tool,omitempty"`
+	Arguments map[string]any `json:"arguments,omitempty"`
 	// Message is what an approval step asks, or why a fail step stops the run.
 	Message string `json:"message,omitempty"`
 

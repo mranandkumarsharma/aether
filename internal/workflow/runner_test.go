@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -26,12 +27,17 @@ type env struct {
 	runner *workflow.Runner
 	now    time.Time
 	mu     sync.Mutex
+	docs   string
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	data := t.TempDir()
+	base := t.TempDir()
+	data := filepath.Join(base, "data")
+	if err := os.Mkdir(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	store, err := sqlite.Open(ctx, filepath.Join(data, "aether.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +56,27 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
-	e := &env{store: store, now: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)}
+	// An agent that may read and write a folder, for steps that run its tools.
+	e := &env{store: store, now: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC), docs: filepath.Join(base, "docs")}
+	if err := os.Mkdir(e.docs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"a.txt": "alpha", "b.txt": "beta"} {
+		if err := os.WriteFile(filepath.Join(e.docs, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := agent.New("files", "", "fake:echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files.Tools, files.AllowedPaths, files.WritePaths = []string{"read_file", "write_file"}, []string{e.docs}, []string{e.docs}
+	if err := runtime.Prepare(&files); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAgent(ctx, files); err != nil {
+		t.Fatal(err)
+	}
 	e.engine = execution.NewEngine(store, inference.Registry{"fake": fake.Provider{}}, runtime, execution.DefaultLimits())
 	e.runner = e.newRunner()
 	return e
@@ -425,5 +451,80 @@ func TestAgentsMustExist(t *testing.T) {
 	}
 	if _, err := workflow.StartRun(ctx, e.store, d, "  "); !errors.Is(err, workflow.ErrInvalid) {
 		t.Fatalf("started without input: %v", err)
+	}
+}
+
+func toolStep(id, tool string, args map[string]any) workflow.Step {
+	return workflow.Step{ID: id, Type: workflow.StepTool, Agent: "files", Tool: tool, Arguments: args}
+}
+
+func TestToolStepsReadFilesInALoop(t *testing.T) {
+	e := newEnv(t)
+	id := e.start(t, "x",
+		workflow.Step{ID: "each", Type: workflow.StepForEach, Items: "a\nb", Format: "lines", Body: []workflow.Step{
+			toolStep("read", "read_file", map[string]any{"path": "docs/{{vars.item}}.txt"}),
+			agentStep("say", "echo", "read {{steps.read.output}}")}})
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunCompleted || ids(steps) != "read:DONE say:DONE read:DONE say:DONE" {
+		t.Fatalf("run = %s %s, steps = %s", run.State, run.Error, ids(steps))
+	}
+	if steps[0].Output != "alpha" || steps[3].Output != "echo: read beta" || steps[0].Block != "each[1]" {
+		t.Fatalf("outputs %q, %q, place %q", steps[0].Output, steps[3].Output, steps[0].Block)
+	}
+}
+
+func TestToolStepsNeedTheApprovalTheAgentWouldNeed(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id := e.start(t, "x", toolStep("save", "write_file", map[string]any{"path": "docs/out.txt", "content": "{{input}}!"}),
+		agentStep("after", "echo", "saved"))
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunRunning || ids(steps) != "save:RUNNING" {
+		t.Fatalf("run = %s, steps = %s", run.State, ids(steps))
+	}
+	if _, err := os.Stat(filepath.Join(e.docs, "out.txt")); err == nil {
+		t.Fatal("wrote without approval")
+	}
+	// The person is asked, as they would be of the agent.
+	approvals, err := e.store.ListApprovals(ctx, steps[0].ExecutionID)
+	if err != nil || len(approvals) != 1 || !strings.Contains(approvals[0].Summary, "Create new file docs/out.txt") {
+		t.Fatalf("approvals = %+v, %v", approvals, err)
+	}
+	if _, err := e.engine.Decide(ctx, approvals[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	run, steps = e.drive(t, id)
+	data, _ := os.ReadFile(filepath.Join(e.docs, "out.txt"))
+	if run.State != workflow.RunCompleted || ids(steps) != "save:DONE after:DONE" || string(data) != "x!" {
+		t.Fatalf("run = %s %s, steps = %s, file %q", run.State, run.Error, ids(steps), data)
+	}
+}
+
+func TestToolStepFailuresAreCaught(t *testing.T) {
+	e := newEnv(t)
+	outside := toolStep("peek", "read_file", map[string]any{"path": "../secret.txt"})
+	outside.OnError = []workflow.Step{agentStep("sorry", "echo", "{{vars.error_step}}: {{vars.error}}")}
+	id := e.start(t, "x", outside)
+	run, steps := e.drive(t, id)
+	if run.State != workflow.RunCompleted || ids(steps) != "peek:FAILED sorry:DONE" || !strings.Contains(steps[1].Output, "peek: ended FAILED") {
+		t.Fatalf("run = %s %s, steps = %s %q", run.State, run.Error, ids(steps), steps[1].Output)
+	}
+
+	// Without a handler the run fails, and says which tool.
+	id = e.start(t, "x", toolStep("peek", "read_file", map[string]any{"path": "docs/none.txt"}))
+	if run, _ = e.drive(t, id); run.State != workflow.RunFailed || !strings.Contains(run.Error, "read_file") {
+		t.Fatalf("run = %s %q", run.State, run.Error)
+	}
+}
+
+func TestToolStepNeedsAToolTheAgentHas(t *testing.T) {
+	e := newEnv(t)
+	d, err := workflow.New("flow", []workflow.Step{toolStep("g", "git_log", map[string]any{"path": "docs"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.CheckAgents(context.Background(), e.store, d); !errors.Is(err, workflow.ErrInvalid) ||
+		!strings.Contains(err.Error(), "git_log") {
+		t.Fatalf("a tool the agent lacks was accepted: %v", err)
 	}
 }

@@ -24,6 +24,14 @@ type Session struct {
 	CreatedAt time.Time
 }
 
+// Script is a single tool call made with no model, which a workflow step uses
+// to run one tool of an agent. Everything else about the execution is as usual:
+// the agent's permissions, approvals, limits, and recovery all apply.
+type Script struct {
+	Tool      string
+	Arguments string
+}
+
 type Execution struct {
 	ID           string
 	AgentID      string
@@ -33,8 +41,10 @@ type Execution struct {
 	Input        string
 	Output       string
 	Error        string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Script is set when the execution calls one tool and no model.
+	Script    Script
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// StartedAt is when the execution first ran. It is zero before then and is
 	// not reset by recovery, so the duration limit survives restarts.
 	StartedAt time.Time

@@ -121,6 +121,8 @@ func (e *Engine) drive(ctx context.Context, x Execution) error {
 		var done bool
 		if pending := h.pending(); len(pending) > 0 {
 			done, err = e.runTools(ctx, callCtx, x.ID, a, pending)
+		} else if x.Script.Tool != "" {
+			done, err = e.scripted(ctx, x, a, h)
 		} else if len(h.responses) >= e.limits.MaxModelCall {
 			return e.fail(ctx, x.ID, StateRunning, "execution reached its model call limit")
 		} else {
@@ -209,6 +211,47 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 	data, err := json.Marshal(resp)
 	if err != nil {
 		return failed("model response could not be encoded")
+	}
+	_, err = e.store.Transition(persistCtx, Transition{
+		ExecutionID: x.ID, From: StateWaitingForModel, To: StateRunning,
+		Event: EventModelResponded, Payload: data, Invocations: invocations,
+	})
+	return false, err
+}
+
+// scripted makes the one call of a scripted execution, and ends the execution
+// with its result. The call is saved as a model response would be, so that it
+// is recovered and approved in the same way.
+func (e *Engine) scripted(ctx context.Context, x Execution, a agent.Agent, h history) (done bool, err error) {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
+	if len(h.responses) > 0 {
+		// The call has been made.
+		i := h.invocations[0]
+		if i.State == InvocationSucceeded {
+			_, err = e.store.Transition(persistCtx, Transition{
+				ExecutionID: x.ID, From: StateRunning, To: StateCompleted, Event: EventCompleted, Output: i.Output,
+			})
+			return true, err
+		}
+		return true, e.fail(persistCtx, x.ID, StateRunning, "the tool "+i.Name+": "+i.Error)
+	}
+
+	_, err = e.store.Transition(ctx, Transition{
+		ExecutionID: x.ID, From: StateRunning, To: StateWaitingForModel, Event: EventModelRequested,
+		Payload: payload(map[string]any{"provider": "scripted", "model": x.Script.Tool}),
+	})
+	if err != nil {
+		return false, err
+	}
+	call := inference.ToolCall{ID: "call_1", Name: x.Script.Tool, Arguments: x.Script.Arguments}
+	invocations, err := e.newInvocations(a, x.ID, 1, []inference.ToolCall{call})
+	if err != nil {
+		return true, e.fail(persistCtx, x.ID, StateWaitingForModel, err.Error())
+	}
+	data, err := json.Marshal(inference.GenerateResponse{ToolCalls: []inference.ToolCall{call}, FinishReason: inference.FinishToolCalls})
+	if err != nil {
+		return true, e.fail(persistCtx, x.ID, StateWaitingForModel, "the call could not be encoded")
 	}
 	_, err = e.store.Transition(persistCtx, Transition{
 		ExecutionID: x.ID, From: StateWaitingForModel, To: StateRunning,

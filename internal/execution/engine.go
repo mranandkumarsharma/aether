@@ -105,6 +105,15 @@ func (e *Engine) Prepare(ctx context.Context, agentID, input string) (Session, E
 	}, nil
 }
 
+// PrepareTool builds the records of a queued execution that makes one call of
+// one of the agent's tools and no model request. The agent's permissions,
+// approvals, and limits apply as to a call a model proposed.
+func (e *Engine) PrepareTool(ctx context.Context, agentID, tool, arguments string) (Session, Execution, error) {
+	s, x, err := e.Prepare(ctx, agentID, "Run the tool "+tool)
+	x.Script = Script{Tool: tool, Arguments: arguments}
+	return s, x, err
+}
+
 // Create persists a new queued execution of an agent.
 func (e *Engine) Create(ctx context.Context, agentID, input string) (Execution, error) {
 	s, x, err := e.Prepare(ctx, agentID, input)

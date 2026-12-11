@@ -123,6 +123,9 @@ const (
 	ActionFail
 	// ActionAgent means start an execution of an agent, with Text as its input.
 	ActionAgent
+	// ActionTool means start an execution that calls Tool of an agent with no
+	// model, with Text as the arguments.
+	ActionTool
 	// ActionApproval means ask a person Text.
 	ActionApproval
 	// ActionSleep means wait until Until.
@@ -139,7 +142,9 @@ type Action struct {
 	Label   string
 	Text    string
 	AgentID string
-	Until   time.Time
+	// Tool is the tool of an ActionTool.
+	Tool  string
+	Until time.Time
 }
 
 // Env is what carrying out a run needs from outside.
@@ -268,6 +273,13 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		}
 		return &Action{Kind: ActionAgent, StepID: s.ID, Type: s.Type, Text: text, AgentID: st.Agents[s.ID]}, nil
 
+	case StepTool:
+		args, err := renderArguments(sc, s.Arguments)
+		if err != nil {
+			return nil, err
+		}
+		return &Action{Kind: ActionTool, StepID: s.ID, Type: s.Type, Text: args, Tool: s.Tool, AgentID: st.Agents[s.ID]}, nil
+
 	case StepApproval:
 		text, err := sc.Render(s.Message)
 		if err != nil {
@@ -347,7 +359,7 @@ func (p *Program) leave(st *State, env Env) (failed string, err error) {
 // Settle records that the step record at position finished well.
 func (p *Program) Settle(st *State, stepID string, position int) {
 	st.Open = nil
-	if p.steps[stepID].Type == StepAgent {
+	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool {
 		if st.Outputs == nil {
 			st.Outputs = map[string]int{}
 		}
@@ -504,4 +516,48 @@ func listOf(text, format string, limit int) ([]json.RawMessage, error) {
 		}
 	}
 	return slices.Clone(items), nil
+}
+
+// renderArguments fills in the text values of a tool's arguments. The
+// structure is the definition's, so text from a run can change a value but never
+// add, remove, or rename an argument.
+func renderArguments(sc Scope, args map[string]any) (string, error) {
+	var fill func(v any) (any, error)
+	fill = func(v any) (any, error) {
+		switch v := v.(type) {
+		case string:
+			return sc.Render(v)
+		case map[string]any:
+			out := make(map[string]any, len(v))
+			for k, inner := range v {
+				var err error
+				if out[k], err = fill(inner); err != nil {
+					return nil, err
+				}
+			}
+			return out, nil
+		case []any:
+			out := make([]any, len(v))
+			for i, inner := range v {
+				var err error
+				if out[i], err = fill(inner); err != nil {
+					return nil, err
+				}
+			}
+			return out, nil
+		}
+		return v, nil
+	}
+	filled, err := fill(args)
+	if err != nil {
+		return "", err
+	}
+	if args == nil {
+		filled = map[string]any{}
+	}
+	data, err := json.Marshal(filled)
+	if err != nil || len(data) > maxToolArguments {
+		return "", fmt.Errorf("the arguments are larger than %d KiB", maxToolArguments>>10)
+	}
+	return string(data), nil
 }

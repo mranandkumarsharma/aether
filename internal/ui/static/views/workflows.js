@@ -118,7 +118,8 @@ async function showWorkflowRun(id) {
           decision(button("Deny"), answer("deny"))),
         (pending[step.position] || []).map(approvalCard),
         step.execution_state === "RECOVERY_REQUIRED" && el("p", {}, "Open Details to say what happened."),
-        step.type === "agent" && step.output && markdown(step.output));
+        step.type === "agent" && step.output && markdown(step.output),
+        step.type === "tool" && step.output && el("pre", {}, step.output));
     })),
     variables.length ? folding(run.id + "-variables", { class: "more" }, "Variables",
       el("table", { class: "events" }, variables.map(([name, value]) => el("tr", {}, el("td", {}, name), el("td", {}, value))))) : null));

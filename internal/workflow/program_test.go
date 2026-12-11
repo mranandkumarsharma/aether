@@ -35,7 +35,7 @@ func newWorld(t *testing.T, steps []Step, input string) *world {
 	}
 	agents := map[string]string{}
 	walk(d.Steps, func(s *Step) {
-		if s.Type == StepAgent {
+		if s.Type == StepAgent || s.Type == StepTool {
 			agents[s.ID] = "agent_" + s.Agent
 		}
 	})
@@ -88,6 +88,18 @@ func (w *world) run() Action {
 				continue
 			}
 			w.rows[a.Position] = w.answer(a.StepID, a.Text, w.passes[a.StepID])
+			w.p.Settle(&w.st, a.StepID, a.Position)
+		case ActionTool:
+			w.passes[a.StepID]++
+			w.trace = append(w.trace, a.StepID+" "+a.Tool+" "+a.Text)
+			if why := w.failing(a.StepID, w.passes[a.StepID]); why != "" {
+				if stop, unhandled := w.p.Fail(&w.st, a.StepID, why); unhandled {
+					w.trace = append(w.trace, "FAIL "+stop.Text)
+					return stop
+				}
+				continue
+			}
+			w.rows[a.Position] = "result " + a.Text
 			w.p.Settle(&w.st, a.StepID, a.Position)
 		case ActionApproval:
 			w.trace = append(w.trace, a.StepID+"? "+a.Text)
@@ -435,4 +447,45 @@ func TestResumeFromStepRecords(t *testing.T) {
 	if st.Open != nil || st.Next != 2 || st.Stack[0].At != 2 {
 		t.Fatalf("run between steps resumed as %+v", st)
 	}
+}
+
+func toolStep(id, tool string, args map[string]any) Step {
+	return Step{ID: id, Type: StepTool, Agent: "echo", Tool: tool, Arguments: args}
+}
+
+func TestToolArguments(t *testing.T) {
+	flow := []Step{
+		set("v", "name", "{{input}}"),
+		toolStep("read", "read_file", map[string]any{
+			"path": "docs/{{vars.name}}.txt", "offset": 0.0, "deep": map[string]any{"list": []any{"{{input}}", true}},
+		}),
+		agentStep("after", "{{steps.read.output}}"),
+	}
+	// Text with quotes and braces stays text: it cannot add an argument.
+	input := `x","evil":"1"},{"y":"{{vars.name}}`
+	w := newWorld(t, flow, input)
+	w.run()
+	var sent map[string]any
+	_, body, _ := strings.Cut(w.trace[0], "read_file ")
+	if err := json.Unmarshal([]byte(body), &sent); err != nil {
+		t.Fatalf("arguments %q: %v", body, err)
+	}
+	if len(sent) != 3 || sent["path"] != "docs/"+input+".txt" || sent["offset"] != 0.0 {
+		t.Fatalf("arguments = %v", sent)
+	}
+	if list := sent["deep"].(map[string]any)["list"].([]any); list[0] != input || list[1] != true {
+		t.Fatalf("nested = %v", sent["deep"])
+	}
+	if !strings.HasPrefix(w.trace[1], "after: result ") {
+		t.Fatalf("the answer did not reach the next step: %q", w.trace[1])
+	}
+
+	// No arguments means an empty object.
+	bare := []Step{toolStep("t", "list_files", nil)}
+	check(t, bare, "x", "t list_files {}")
+
+	// A failing tool goes to the error handler.
+	handled := toolStep("t", "read_file", map[string]any{"path": "a"})
+	handled.OnError = []Step{agentStep("sorry", "{{vars.error}}")}
+	check(t, []Step{handled}, "x", `t read_file {"path":"a"}`+"\nsorry: no file", failsAlways(map[string]string{"t": "no file"}))
 }

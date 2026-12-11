@@ -94,6 +94,26 @@ function fieldsOf(ctx, step) {
       choose.addEventListener("change", () => { step.agent = choose.value; });
       return [field("Agent", choose), text(ctx, step, step, "input", "Instruction", 3)];
     }
+    case "tool": {
+      const choose = el("select", { "aria-label": "Agent" }, el("option", { value: "" }, "Choose an agent…"),
+        ctx.agents.map((a) => el("option", { value: a.name }, a.name)));
+      choose.value = step.agent;
+      choose.addEventListener("change", () => {
+        step.agent = choose.value;
+        step.tool = "";
+        ctx.changed();
+      });
+      const owner = ctx.agents.find((a) => a.name === step.agent);
+      const tools = owner ? owner.tools : [];
+      const pick = el("select", { "aria-label": "Tool", disabled: !tools.length },
+        el("option", { value: "" }, tools.length ? "Choose a tool…" : "Choose an agent first"),
+        tools.map((t) => el("option", { value: t }, t)));
+      pick.value = step.tool;
+      pick.addEventListener("change", () => { step.tool = pick.value; });
+      return [el("div", { class: "two" }, field("Agent whose permissions it uses", choose), field("Tool", pick)),
+        text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 4),
+        el("p", { class: "muted" }, "Runs without a model. Anything that changes something asks you first, as it would for the agent.")];
+    }
     case "approval":
       return [text(ctx, step, step, "message", "Question for you", 3)];
     case "fail":

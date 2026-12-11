@@ -61,6 +61,13 @@ func TestDefinitionsAreChecked(t *testing.T) {
 		"until missing":         {{ID: "s", Type: StepSleepUntil}},
 		"fail without message":  {{ID: "f", Type: StepFail}},
 		"stop with a field":     {{ID: "s", Type: StepStop, Message: "x"}},
+		"tool without agent":    {{ID: "t", Type: StepTool, Tool: "read_file"}},
+		"tool without a tool":   {{ID: "t", Type: StepTool, Agent: "echo"}},
+		"odd tool name":         {{ID: "t", Type: StepTool, Agent: "echo", Tool: "read file"}},
+		"tool with input":       {{ID: "t", Type: StepTool, Agent: "echo", Tool: "x", Input: "hi"}},
+		"argument reference":    {{ID: "t", Type: StepTool, Agent: "echo", Tool: "x", Arguments: map[string]any{"a": "{{vars.no}}"}}},
+		"nested reference":      {{ID: "t", Type: StepTool, Agent: "echo", Tool: "x", Arguments: map[string]any{"a": []any{map[string]any{"b": "{{steps.later.output}}"}}}}},
+		"arguments too large":   {{ID: "t", Type: StepTool, Agent: "echo", Tool: "x", Arguments: map[string]any{"a": strings.Repeat("a", maxToolArguments)}}},
 		"too deep":              {deep},
 		"too many steps":        many,
 		"text too long":         {agentStep("x", strings.Repeat("a", maxTemplate+1))},
@@ -83,7 +90,8 @@ func TestGoodDefinitionsAreAccepted(t *testing.T) {
 				Then: []Step{{ID: "stop", Type: StepStop}}},
 		}, OnError: []Step{agentStep("sorry", "{{vars.error}} at {{vars.file}}")}},
 		{ID: "nap", Type: StepSleepFor, Duration: "5m"},
-		{ID: "ask", Type: StepApproval, Message: "{{steps.sorry.output}}"},
+		{ID: "peek", Type: StepTool, Agent: "echo", Tool: "read_file", Arguments: map[string]any{"path": "docs/{{vars.topic}}.md"}},
+		{ID: "ask", Type: StepApproval, Message: "{{steps.sorry.output}} {{steps.peek.output}}"},
 	}
 	if _, err := New("flow", flow); err != nil {
 		t.Fatal(err)

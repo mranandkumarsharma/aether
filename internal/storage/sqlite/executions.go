@@ -37,14 +37,15 @@ func (s *Executions) ListRecentExecutions(ctx context.Context, limit int) ([]exe
 	return out, rows.Err()
 }
 
-const executionColumns = `id, agent_id, agent_version, session_id, state, input, output, error, created_at, updated_at, started_at, paused_nanos`
+const executionColumns = `id, agent_id, agent_version, session_id, state, input, output, error, created_at, updated_at, started_at, paused_nanos, script_tool, script_arguments`
 
 func scanExecution(r row) (execution.Execution, error) {
 	var x execution.Execution
 	var created, updated int64
 	var started sql.NullInt64
 	err := r.Scan(&x.ID, &x.AgentID, &x.AgentVersion, &x.SessionID, &x.State,
-		&x.Input, &x.Output, &x.Error, &created, &updated, &started, &x.Paused)
+		&x.Input, &x.Output, &x.Error, &created, &updated, &started, &x.Paused,
+		&x.Script.Tool, &x.Script.Arguments)
 	x.CreatedAt, x.UpdatedAt = fromNanos(created), fromNanos(updated)
 	if started.Valid {
 		x.StartedAt = fromNanos(started.Int64)
@@ -63,10 +64,11 @@ func createExecution(ctx context.Context, tx *sql.Tx, sess execution.Session, x 
 		return fmt.Errorf("insert session: %w", err)
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO executions (id, agent_id, agent_version, session_id, state, input, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO executions (id, agent_id, agent_version, session_id, state, input, created_at, updated_at,
+			                     script_tool, script_arguments)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		x.ID, x.AgentID, x.AgentVersion, x.SessionID, x.State, x.Input,
-		x.CreatedAt.UnixNano(), x.UpdatedAt.UnixNano())
+		x.CreatedAt.UnixNano(), x.UpdatedAt.UnixNano(), x.Script.Tool, x.Script.Arguments)
 	if err != nil {
 		return fmt.Errorf("insert execution: %w", err)
 	}

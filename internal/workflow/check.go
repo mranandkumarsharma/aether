@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +22,9 @@ const (
 	maxVariables       = 64
 	maxVariableBytes   = 64 << 10
 	maxAllVariableSize = 256 << 10
+	// maxToolArguments is the most the engine passes to a tool; the tool runtime
+	// has the same limit.
+	maxToolArguments = 32 << 10
 )
 
 // scope is what the templates of a step may refer to, found by reading the
@@ -60,6 +65,7 @@ func (sc *scope) template(text string) error {
 // the on_error handler, which any step may have.
 var fields = map[StepType][]string{
 	StepAgent:       {"agent", "input"},
+	StepTool:        {"agent", "tool", "arguments"},
 	StepApproval:    {"message"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepIfElse:      {"condition", "then", "else"},
@@ -81,6 +87,8 @@ func present(s *Step) []string {
 	}
 	add("agent", s.Agent != "")
 	add("input", s.Input != "")
+	add("tool", s.Tool != "")
+	add("arguments", len(s.Arguments) > 0)
 	add("message", s.Message != "")
 	add("name", s.Name != "")
 	add("value", s.Value != "")
@@ -163,6 +171,13 @@ func (sc *scope) step(s *Step, depth int) error {
 		}
 		if err := templates(s.Input); err != nil {
 			return err
+		}
+	case StepTool:
+		if s.Agent == "" || !toolName.MatchString(s.Tool) {
+			return fail("a tool step needs an agent and the name of one of its tools")
+		}
+		if err := sc.arguments(s.Arguments); err != nil {
+			return fail("%v", err)
 		}
 	case StepApproval:
 		if s.Message == "" {
@@ -265,7 +280,7 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	// What the step produces is not there for its own templates.
 	switch s.Type {
-	case StepAgent:
+	case StepAgent, StepTool:
 		sc.outputs[s.ID] = true
 	case StepSetVariable:
 		sc.vars[s.Name] = true
@@ -279,6 +294,42 @@ func (sc *scope) step(s *Step, depth int) error {
 		err := sc.block(s.OnError, depth+1)
 		restore()
 		return err
+	}
+	return nil
+}
+
+var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// arguments checks the placeholders in the text values of a tool's arguments.
+func (sc *scope) arguments(args map[string]any) error {
+	var check func(v any, depth int) error
+	check = func(v any, depth int) error {
+		if depth > 5 {
+			return fmt.Errorf("arguments are nested more than 5 deep")
+		}
+		switch v := v.(type) {
+		case string:
+			return sc.template(v)
+		case map[string]any:
+			for _, inner := range v {
+				if err := check(inner, depth+1); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, inner := range v {
+				if err := check(inner, depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := check(args, 0); err != nil {
+		return err
+	}
+	if data, err := json.Marshal(args); err != nil || len(data) > maxToolArguments {
+		return fmt.Errorf("arguments are larger than %d KiB", maxToolArguments>>10)
 	}
 	return nil
 }
@@ -301,16 +352,16 @@ type Agents interface {
 	ListAgents(ctx context.Context) ([]agent.Agent, error)
 }
 
-func agentIDs(ctx context.Context, agents Agents) (map[string]string, error) {
+func agentsByName(ctx context.Context, agents Agents) (map[string]agent.Agent, error) {
 	all, err := agents.ListAgents(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
-	ids := make(map[string]string, len(all))
+	byName := make(map[string]agent.Agent, len(all))
 	for _, a := range all {
-		ids[a.Name] = a.ID
+		byName[a.Name] = a
 	}
-	return ids, nil
+	return byName, nil
 }
 
 // walk visits every step, inside blocks too.
@@ -330,25 +381,27 @@ func CheckAgents(ctx context.Context, agents Agents, d Definition) error {
 	return err
 }
 
-// resolveAgents finds the agent of every agent step.
+// resolveAgents finds the agent of every agent and tool step, and checks that
+// a tool step's agent has the tool.
 func resolveAgents(ctx context.Context, agents Agents, d Definition) (map[string]string, error) {
-	ids, err := agentIDs(ctx, agents)
+	byName, err := agentsByName(ctx, agents)
 	if err != nil {
 		return nil, err
 	}
 	pinned := make(map[string]string)
-	var missing string
+	var problem error
 	walk(d.Steps, func(s *Step) {
-		if s.Type != StepAgent {
+		if (s.Type != StepAgent && s.Type != StepTool) || problem != nil {
 			return
 		}
-		if ids[s.Agent] == "" && missing == "" {
-			missing = s.Agent
+		a, found := byName[s.Agent]
+		switch {
+		case !found:
+			problem = fmt.Errorf("%w: no agent named %q", ErrInvalid, s.Agent)
+		case s.Type == StepTool && !slices.Contains(a.Tools, s.Tool):
+			problem = fmt.Errorf("%w: step %q: the agent %q has no tool %q", ErrInvalid, s.ID, s.Agent, s.Tool)
 		}
-		pinned[s.ID] = ids[s.Agent]
+		pinned[s.ID] = a.ID
 	})
-	if missing != "" {
-		return nil, fmt.Errorf("%w: no agent named %q", ErrInvalid, missing)
-	}
-	return pinned, nil
+	return pinned, problem
 }

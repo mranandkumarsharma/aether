@@ -227,6 +227,32 @@ def check(url, work):
         page.get_by_role("button", name="Delete").click()
         step("branch, loop, and approval built on the page and run")
 
+        # A step that runs one tool of an agent, with no model.
+        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_placeholder("my-workflow").fill("tooled")
+        page.get_by_label("Agent", exact=True).first.select_option("echoer")
+        page.locator(".step").first.locator("textarea").first.fill("warm up")
+        add("tool")
+        tool = page.locator(".step.tool")
+        tool.get_by_label("Agent", exact=True).select_option("assistant")
+        tool.get_by_label("Tool", exact=True).select_option("read_file")
+        tool.locator("textarea").fill('{"path": "work/note.txt"}')
+        add("agent")
+        expect(page.locator(".step.agent")).to_have_count(2)
+        last = page.locator(".step.agent").last
+        last.get_by_label("Agent", exact=True).select_option("echoer")
+        last.locator("textarea").first.fill("it says: {{steps.tool1.output}}")
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        page.get_by_placeholder("Input for this run").fill("go")
+        page.get_by_role("button", name="Run workflow").click()
+        expect(page.locator(".pagehead .pill").first).to_have_text("Done")
+        expect(page.locator(".flow .step").nth(1)).to_contain_text("from the page")
+        expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: it says: from the page")
+        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("button", name="Delete").click()
+        step("a tool step reads a file with no model")
+
         # Opening a screen while another is still loading must not leave the wrong
         # one: hold the Workflows data until Connections has been chosen.
         page.goto(base + "#runs")

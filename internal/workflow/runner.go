@@ -55,6 +55,8 @@ type Store interface {
 // Starter creates the records for a new execution without storing them.
 type Starter interface {
 	Prepare(ctx context.Context, agentID, input string) (execution.Session, execution.Execution, error)
+	// PrepareTool is Prepare for an execution that makes one tool call.
+	PrepareTool(ctx context.Context, agentID, tool, arguments string) (execution.Session, execution.Execution, error)
 }
 
 type Runner struct {
@@ -183,6 +185,13 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		}
 		row.ExecutionID = x.ID
 		move.Start = &Start{Session: session, Execution: x}
+	case ActionTool:
+		session, x, err := r.starter.PrepareTool(ctx, action.AgentID, action.Tool, action.Text)
+		if err != nil {
+			return err
+		}
+		row.ExecutionID, row.Prompt = x.ID, action.Tool+" "+action.Text
+		move.Start = &Start{Session: session, Execution: x}
 	case ActionApproval:
 		// A person decides on this text, so nothing in it may be hidden.
 		row.State, row.Prompt = StepWaiting, text.Reveal(action.Text)
@@ -195,7 +204,7 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 	if err := r.store.Advance(ctx, move); err != nil {
 		return err
 	}
-	if action.Kind == ActionAgent {
+	if action.Kind == ActionAgent || action.Kind == ActionTool {
 		r.wakeWork()
 	}
 	return nil

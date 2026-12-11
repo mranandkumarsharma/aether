@@ -121,3 +121,36 @@ func TestTimerLogKeepsOnlyTheLatest(t *testing.T) {
 		t.Fatalf("other = %+v", other)
 	}
 }
+
+func TestChangingAScheduleStartsCountingAgain(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.put(t, every("24h", true), agentStep("a", "echo", "{{input}}"))
+	tick := func(after time.Duration) int {
+		e.pass(after)
+		if err := e.runner.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return len(e.runs(t))
+	}
+	tick(0) // The timer is first seen, and is due in 24 hours.
+	// The schedule is changed to every 10 minutes. The old time, 24 hours away,
+	// does not count any more.
+	e.put(t, every("10m", true), agentStep("a", "echo", "{{input}}"))
+	if n := tick(time.Minute); n != 0 {
+		t.Fatalf("started at once: %d runs", n)
+	}
+	if n := tick(8 * time.Minute); n != 0 {
+		t.Fatalf("fired early: %d runs", n)
+	}
+	if n := tick(2 * time.Minute); n != 1 {
+		t.Fatalf("did not fire 10 minutes after the change: %d runs", n)
+	}
+	// A new version with the same schedule changes nothing. The first run is
+	// finished, since a timer waits for its last run.
+	e.drive(t, e.runs(t)[0].ID)
+	e.put(t, every("10m", true), agentStep("a", "echo", "{{input}}"), agentStep("b", "echo", "{{input}}"))
+	if n := tick(11 * time.Minute); n != 2 {
+		t.Fatalf("a new version with the same schedule: %d runs", n)
+	}
+}

@@ -392,7 +392,7 @@ func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
 func (s *Workflows) Timer(ctx context.Context, key string) (workflow.Timer, bool, error) {
 	t := workflow.Timer{Key: key}
 	var next int64
-	err := s.db.QueryRowContext(ctx, `SELECT next_at, last_run_id FROM workflow_timers WHERE key = ?`, key).Scan(&next, &t.LastRun)
+	err := s.db.QueryRowContext(ctx, `SELECT next_at, last_run_id, spec FROM workflow_timers WHERE key = ?`, key).Scan(&next, &t.LastRun, &t.Spec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, false, nil
 	}
@@ -404,10 +404,19 @@ func (s *Workflows) Timer(ctx context.Context, key string) (workflow.Timer, bool
 }
 
 // StartTimer begins a timer, unless it has begun.
-func (s *Workflows) StartTimer(ctx context.Context, key string, next time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_timers (key, next_at) VALUES (?, ?)`, key, next.UnixNano())
+func (s *Workflows) StartTimer(ctx context.Context, key, spec string, next time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO workflow_timers (key, next_at, spec) VALUES (?, ?, ?)`, key, next.UnixNano(), spec)
 	if err != nil {
 		return fmt.Errorf("start timer: %w", err)
+	}
+	return nil
+}
+
+// RescheduleTimer records the schedule of a timer and when it fires next.
+func (s *Workflows) RescheduleTimer(ctx context.Context, key, spec string, next time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE workflow_timers SET spec = ?, next_at = ? WHERE key = ?`, spec, next.UnixNano(), key)
+	if err != nil {
+		return fmt.Errorf("reschedule timer: %w", err)
 	}
 	return nil
 }

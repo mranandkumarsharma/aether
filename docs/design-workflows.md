@@ -246,7 +246,10 @@ the next five years, such as 30 February, is refused. The parser is in
 -   Each firing is claimed in the database before the run is made, so a crash can
     lose a firing but never repeat one, and two runners cannot both fire.
 -   A timer belongs to a workflow name and trigger id, so it keeps its schedule
-    through new versions, and starts runs of the newest.
+    through new versions, and starts runs of the newest. If a new version changes
+    the schedule itself (`every`, `cron`, or `zone`), the timer starts counting again
+    from that moment, rather than firing once at its old time. The schedule it was
+    worked out from is kept in `workflow_timers.spec`.
 -   Each time a timer comes due it writes one line of history: `STARTED` (with
     the run), `SKIPPED` (its last run was still going), or `FAILED` (no run could
     be made, with why). The latest 50 of each timer are kept, in
@@ -343,10 +346,6 @@ trigger, the parent run and its depth),
 
 ## Known limits
 
--   **Changing a timer's schedule** leaves its old next time in place: the timer
-    fires once at the old time, then follows the new schedule. This is so for
-    `every` and `cron`. The timer's key is the workflow name and trigger id, which
-    is what lets it survive new versions.
 -   **`notify` has been tested only up to the call to `osascript`.** A test checks
     that text reaches the script as arguments, unchanged. No test shows a real
     notification, so that nothing pops up during tests.

@@ -286,7 +286,7 @@ func TestTimersShowWhatTheyDid(t *testing.T) {
 	ctx := context.Background()
 	key := workflow.TimerKey("t", "hourly")
 	next := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	if err := s.Store.StartTimer(ctx, key, next); err != nil {
+	if err := s.Store.StartTimer(ctx, key, "every 1h", next); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range []workflow.TimerEvent{

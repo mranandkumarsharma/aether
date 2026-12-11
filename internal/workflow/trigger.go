@@ -56,6 +56,14 @@ func (t Trigger) Next(from time.Time) time.Time {
 	return at
 }
 
+// Spec names the schedule, so that a change to it can be seen.
+func (t Trigger) Spec() string {
+	if t.Cron == "" {
+		return "every " + t.Every
+	}
+	return "cron " + t.Cron + " in " + t.Zone
+}
+
 func (t Trigger) location() *time.Location {
 	if t.Zone == "" {
 		return time.Local
@@ -156,6 +164,9 @@ type Timer struct {
 	Key     string
 	Next    time.Time
 	LastRun string
+	// Spec is the schedule Next was worked out from; empty for a timer made
+	// before schedules were recorded.
+	Spec string
 }
 
 // TimerKey names a timer by its workflow and trigger, so that it carries over to

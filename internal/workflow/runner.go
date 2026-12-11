@@ -52,7 +52,9 @@ type Store interface {
 	ListWorkflows(ctx context.Context) ([]Definition, error)
 	CreateRun(ctx context.Context, run Run) error
 	Timer(ctx context.Context, key string) (Timer, bool, error)
-	StartTimer(ctx context.Context, key string, next time.Time) error
+	StartTimer(ctx context.Context, key, spec string, next time.Time) error
+	// RescheduleTimer records a schedule and when it fires next.
+	RescheduleTimer(ctx context.Context, key, spec string, next time.Time) error
 	ClaimTimer(ctx context.Context, key string, due, next time.Time) (bool, error)
 	NoteTimerRun(ctx context.Context, key, runID string) error
 	// LogTimer adds to a timer's history, keeping the latest few events.
@@ -540,7 +542,15 @@ func (r *Runner) fire(ctx context.Context, d Definition, t Trigger, now time.Tim
 		return err
 	}
 	if !found {
-		return r.store.StartTimer(ctx, key, next)
+		return r.store.StartTimer(ctx, key, t.Spec(), next)
+	}
+	// A schedule that was changed starts counting again from now. A timer from
+	// before schedules were recorded keeps its time and takes the schedule.
+	if timer.Spec != t.Spec() {
+		if timer.Spec == "" {
+			next = timer.Next
+		}
+		return r.store.RescheduleTimer(ctx, key, t.Spec(), next)
 	}
 	if now.Before(timer.Next) {
 		return nil

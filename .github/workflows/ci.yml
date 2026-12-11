@@ -1,7 +1,8 @@
 name: CI
 
 # macOS only. Runs are limited to main and manual starts, because macOS minutes
-# are costly for a private repository.
+# are costly for a private repository. The version is pinned: "macos-latest" is
+# being moved to a newer version, whose machines were often unavailable.
 on:
   push:
     branches: [main]
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       # Actions are pinned to commits so a moved tag cannot change what runs.

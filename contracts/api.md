@@ -9,6 +9,14 @@ Every endpoint except `GET /v1/health` requires
 `Authorization: Bearer <token>`. The daemon creates the token on first start in
 `$AETHER_HOME/token`, readable only by its owner.
 
+### Dashboard sessions
+
+`POST /v1/ui/codes` (token only) returns `{code}`, valid once for 60 seconds.
+`POST /v1/ui/sessions` with `{code}` returns `{session}`, used as
+`Authorization: Aether-Session <session>`. A session works only for loopback
+`Host` and same `Origin`, and only for reading, starting and cancelling
+executions, decisions, and reconciliation. Other endpoints return `403`.
+
 ## Endpoints
 
 | Method and path                      | Request body                      | Success             |

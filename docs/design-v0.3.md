@@ -1,6 +1,6 @@
 # Aether v0.3 design: dashboard, workflows, and MCP
 
-**Status:** draft for approval. Nothing here is implemented.\
+**Status:** approved. Section 2 (dashboard) is implemented.\
 **Date:** 2026-12-11\
 **Builds on:** `architecture.md`
 
@@ -60,8 +60,8 @@ Those grant access, so they stay on the command line.
 ### Technology
 
 Plain HTML, CSS, and JavaScript embedded in the daemon with `go:embed`. No
-Node.js, build step, or external scripts. Live updates use the existing
-Server-Sent Events stream.
+Node.js, build step, or external scripts. The page polls the API every 1.5
+seconds, which is simpler than streaming and enough for one local user.
 
 ### Security
 
@@ -70,10 +70,14 @@ of the three features.
 
 -   **Sign-in:** `aether ui` uses the installation token to get a single-use
     code that expires in 60 seconds, and opens the browser with it. The page
-    exchanges it for a session cookie (`HttpOnly`, `SameSite=Strict`). The
-    token itself never reaches the browser.
--   **Cross-site requests:** changes need a CSRF header and a matching
-    `Origin`.
+    exchanges it for a session, kept in the tab's `sessionStorage` and sent
+    in a header. The token itself never reaches the browser. A cookie is
+    deliberately not used: browsers send cookies for `127.0.0.1` to every
+    port, so another local web server could receive it.
+-   **Least privilege:** a session may read, start, cancel, approve, and
+    reconcile. It cannot create agents, add servers, or delete anything.
+-   **Cross-site requests:** nothing is sent automatically by the browser,
+    and a request with another `Origin` is refused.
 -   **DNS rebinding:** requests whose `Host` is not the loopback address are
     refused.
 -   **Script injection:** model output, tool output, and file contents are
@@ -84,7 +88,7 @@ of the three features.
 
 ### API additions
 
-`POST /v1/ui/codes`, `POST /v1/ui/sessions`, `GET /ui/*`.
+`POST /v1/ui/codes` (token only), `POST /v1/ui/sessions`, `GET /ui/*`.
 
 ## 3. Workflows
 

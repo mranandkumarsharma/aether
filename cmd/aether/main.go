@@ -33,6 +33,7 @@ const usage = `usage:
                       [-command NAME="PROG ARGS" -command-dir DIR] [-skills DIR]
   aether agent list
   aether run AGENT_NAME INPUT
+  aether ui [-print]
   aether memory list AGENT_NAME
   aether memory forget MEMORY_ID
   aether execution list
@@ -129,6 +130,8 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 func run(ctx context.Context, args []string) error {
 	command := strings.Join(args[:min(len(args), 2)], " ")
 	switch {
+	case len(args) >= 1 && args[0] == "ui":
+		return openDashboard(ctx, args[1:])
 	case command == "agent create":
 		return createAgent(ctx, args[2:])
 	case command == "agent list" && len(args) == 2:
@@ -295,6 +298,33 @@ func runAgent(ctx context.Context, name, input string) error {
 			return fmt.Errorf("check execution %s: %w", x.ID, err)
 		}
 	}
+}
+
+// openDashboard signs a browser in with a single-use code. The installation
+// token never reaches the browser.
+func openDashboard(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("ui", flag.ContinueOnError)
+	printOnly := flags.Bool("print", false, "print the address instead of opening a browser")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var code api.UICode
+	if err := c.do(ctx, http.MethodPost, "/v1/ui/codes", nil, &code); err != nil {
+		return err
+	}
+	address := c.base + "/ui/#code=" + url.QueryEscape(code.Code)
+	if !*printOnly {
+		if err := exec.CommandContext(ctx, "/usr/bin/open", address).Run(); err == nil {
+			fmt.Println("Dashboard opened in your browser.")
+			return nil
+		}
+	}
+	fmt.Println("Open within one minute:", address)
+	return nil
 }
 
 func agentID(ctx context.Context, c *client, name string) (string, error) {

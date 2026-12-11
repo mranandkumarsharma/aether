@@ -158,6 +158,18 @@ in `RECOVERY_REQUIRED`:
 
 A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 
+## Dashboard
+
+```bash
+./bin/aether ui
+```
+
+Opens a local web page where you can start runs, follow them, approve or deny
+changes, resolve unknown outcomes, and see what each agent may do. It cannot
+create agents or grant access; use the command line for that. The browser stays
+signed in until the tab closes, for at most 12 hours, or until the daemon
+restarts.
+
 ## Skills
 
 Give an agent skills with `-tools`, plus the setting each one needs. Python:

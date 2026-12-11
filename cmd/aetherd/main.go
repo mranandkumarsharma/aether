@@ -25,6 +25,7 @@ import (
 	"aether/internal/security"
 	"aether/internal/storage/sqlite"
 	"aether/internal/tools"
+	"aether/internal/ui"
 )
 
 const shutdownTimeout = 5 * time.Second
@@ -104,7 +105,7 @@ func run(log *slog.Logger) error {
 			Store: store, Engine: engine, Scheduler: sched,
 			Providers: providers, Tools: toolRuntime, Token: token, Log: log,
 			// Event streams end when shutdown begins.
-			Stop: ctx.Done(),
+			Stop: ctx.Done(), Sessions: ui.NewSessions(),
 		}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,

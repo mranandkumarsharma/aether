@@ -41,6 +41,15 @@ type AgentList struct {
 	Agents []Agent `json:"agents"`
 }
 
+// UICode is a single-use code that signs a browser in.
+type UICode struct {
+	Code string `json:"code"`
+}
+
+type UISession struct {
+	Session string `json:"session"`
+}
+
 type Memory struct {
 	ID        string    `json:"id"`
 	Text      string    `json:"text"`

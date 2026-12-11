@@ -1,0 +1,99 @@
+package api
+
+import (
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+func browse(h http.Handler, method, path, session, body string, change func(*http.Request)) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host = "127.0.0.1:7878"
+	if session != "" {
+		req.Header.Set("Authorization", "Aether-Session "+session)
+	}
+	if change != nil {
+		change(req)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func signedIn(t *testing.T, h http.Handler) string {
+	t.Helper()
+	var code UICode
+	rec := call(h, "POST", "/v1/ui/codes", "secret", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &code); err != nil || code.Code == "" {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+	body, _ := json.Marshal(code)
+	var session UISession
+	rec = browse(h, "POST", "/v1/ui/sessions", "", string(body), nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil || session.Session == "" {
+		t.Fatalf("session = %d %s", rec.Code, rec.Body)
+	}
+	if again := browse(h, "POST", "/v1/ui/sessions", "", string(body), nil); again.Code != http.StatusUnauthorized {
+		t.Fatalf("a code was used twice: %d", again.Code)
+	}
+	return session.Session
+}
+
+func TestDashboardSession(t *testing.T) {
+	h := newHandler(t)
+	session := signedIn(t, h)
+	if rec := browse(h, "GET", "/v1/executions", session, "", nil); rec.Code != http.StatusOK {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body)
+	}
+
+	// Nothing that grants access is open to a browser.
+	for _, c := range [][3]string{
+		{"POST", "/v1/agents", `{"name":"x","model":"fake:echo"}`},
+		{"PUT", "/v1/agents", `{"name":"x","model":"fake:echo"}`},
+		{"DELETE", "/v1/memories/x", ""},
+		{"POST", "/v1/ui/codes", ""},
+	} {
+		if rec := browse(h, c[0], c[1], session, c[2], nil); rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s = %d", c[0], c[1], rec.Code)
+		}
+	}
+
+	for name, change := range map[string]func(*http.Request){
+		"rebound name": func(r *http.Request) { r.Host = "attacker.example:7878" },
+		"other origin": func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:3000") },
+		"cookie only": func(r *http.Request) {
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: "aether-session", Value: session})
+		},
+		"as bearer": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+session) },
+	} {
+		if rec := browse(h, "GET", "/v1/executions", session, "", change); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	if rec := browse(h, "GET", "/v1/executions", "made-up", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unknown session = %d", rec.Code)
+	}
+}
+
+func TestDashboardPages(t *testing.T) {
+	h := newHandler(t)
+	rec := browse(h, "GET", "/ui/", "", "", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatalf("page = %d %v", rec.Code, rec.Header())
+	}
+	// Text from models and tools must never be parsed as HTML or code.
+	script, err := fs.ReadFile(os.DirFS("../ui/static"), "app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function("} {
+		if strings.Contains(string(script), sink) {
+			t.Errorf("app.js uses %s", sink)
+		}
+	}
+}

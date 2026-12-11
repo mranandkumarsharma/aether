@@ -18,8 +18,10 @@ import (
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/inference"
+	"aether/internal/security"
 	"aether/internal/storage/sqlite"
 	"aether/internal/tools"
+	"aether/internal/ui"
 )
 
 const (
@@ -72,48 +74,117 @@ type Server struct {
 	Log       *slog.Logger
 	// Stop, when closed, ends open event streams.
 	Stop <-chan struct{}
+	// Sessions enables the dashboard when set.
+	Sessions *ui.Sessions
 
 	streams atomic.Int32
 	// agents serializes registration, whose checks span several agents.
 	agents sync.Mutex
 }
 
+// route is one authenticated endpoint. browser routes may also be used with a
+// dashboard session; the rest need the installation token. Anything that
+// grants access, such as creating an agent, is not a browser route.
+type route struct {
+	pattern string
+	handler http.HandlerFunc
+	browser bool
+}
+
+func (s *Server) routes() []route {
+	return []route{
+		{"POST /v1/agents", s.createAgent, false},
+		{"PUT /v1/agents", s.createAgent, false},
+		{"GET /v1/agents", s.listAgents, true},
+		{"GET /v1/agents/{id}", s.getAgent, true},
+		{"GET /v1/agents/{id}/memories", s.listMemories, true},
+		{"DELETE /v1/memories/{id}", s.deleteMemory, false},
+		{"POST /v1/agents/{id}/executions", s.createExecution, true},
+		{"GET /v1/executions", s.listExecutions, true},
+		{"GET /v1/executions/{id}", s.getExecution, true},
+		{"POST /v1/executions/{id}/cancel", s.cancelExecution, true},
+		{"GET /v1/executions/{id}/events", s.listEvents, true},
+		{"GET /v1/executions/{id}/tool-invocations", s.listInvocations, true},
+		{"GET /v1/executions/{id}/approvals", s.listApprovals, true},
+		{"POST /v1/approvals/{id}/decision", s.decide, true},
+		{"POST /v1/tool-invocations/{id}/reconcile", s.reconcile, true},
+		{"POST /v1/ui/codes", s.newCode, false},
+	}
+}
+
 func (s *Server) Handler() http.Handler {
-	private := http.NewServeMux()
-	private.HandleFunc("POST /v1/agents", s.createAgent)
-	private.HandleFunc("PUT /v1/agents", s.createAgent)
-	private.HandleFunc("GET /v1/executions", s.listExecutions)
-	private.HandleFunc("GET /v1/agents/{id}/memories", s.listMemories)
-	private.HandleFunc("DELETE /v1/memories/{id}", s.deleteMemory)
-	private.HandleFunc("GET /v1/agents", s.listAgents)
-	private.HandleFunc("GET /v1/agents/{id}", s.getAgent)
-	private.HandleFunc("POST /v1/agents/{id}/executions", s.createExecution)
-	private.HandleFunc("GET /v1/executions/{id}", s.getExecution)
-	private.HandleFunc("POST /v1/executions/{id}/cancel", s.cancelExecution)
-	private.HandleFunc("GET /v1/executions/{id}/events", s.listEvents)
-	private.HandleFunc("GET /v1/executions/{id}/tool-invocations", s.listInvocations)
-	private.HandleFunc("GET /v1/executions/{id}/approvals", s.listApprovals)
-	private.HandleFunc("POST /v1/approvals/{id}/decision", s.decide)
-	private.HandleFunc("POST /v1/tool-invocations/{id}/reconcile", s.reconcile)
+	token, browser := http.NewServeMux(), http.NewServeMux()
+	for _, r := range s.routes() {
+		token.HandleFunc(r.pattern, r.handler)
+		if r.browser {
+			browser.HandleFunc(r.pattern, r.handler)
+		}
+	}
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		s.respond(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	root.Handle("/", s.authenticate(private))
+	if s.Sessions != nil {
+		root.Handle("GET /ui/", ui.Handler())
+		root.HandleFunc("POST /v1/ui/sessions", s.newSession)
+	}
+	root.Handle("/", s.authenticate(token, browser))
 	return root
 }
 
-func (s *Server) authenticate(next http.Handler) http.Handler {
+func (s *Server) authenticate(token, browser *http.ServeMux) http.Handler {
 	want := []byte("Bearer " + s.Token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := []byte(r.Header.Get("Authorization"))
-		if s.Token == "" || subtle.ConstantTimeCompare(got, want) != 1 {
+		header := r.Header.Get("Authorization")
+		if s.Token != "" && subtle.ConstantTimeCompare([]byte(header), want) == 1 {
+			token.ServeHTTP(w, r)
+			return
+		}
+		session, ok := strings.CutPrefix(header, "Aether-Session ")
+		if !ok || s.Sessions == nil || !s.Sessions.Valid(session) || !fromDashboard(r) {
 			s.fail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
 			return
 		}
-		next.ServeHTTP(w, r)
+		if _, pattern := browser.Handler(r); pattern == "" {
+			s.fail(w, http.StatusForbidden, "forbidden", "the dashboard may not do that; use the command line")
+			return
+		}
+		browser.ServeHTTP(w, r)
 	})
+}
+
+// fromDashboard refuses requests that reached the daemon under another name, as
+// in DNS rebinding, or that a page from another origin sent.
+func fromDashboard(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	return security.CheckLoopback(r.Host) == nil && (origin == "" || origin == "http://"+r.Host)
+}
+
+func (s *Server) newCode(w http.ResponseWriter, _ *http.Request) {
+	if s.Sessions == nil {
+		s.fail(w, http.StatusNotFound, "not_found", "the dashboard is not available")
+		return
+	}
+	s.respond(w, http.StatusCreated, UICode{Code: s.Sessions.NewCode()})
+}
+
+// newSession needs no token: the code is the credential, and works once.
+func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
+	var req UICode
+	if !fromDashboard(r) {
+		s.fail(w, http.StatusForbidden, "forbidden", "not a dashboard request")
+		return
+	}
+	if !s.decode(w, r, &req) {
+		return
+	}
+	session, ok := s.Sessions.Redeem(req.Code)
+	if !ok {
+		s.fail(w, http.StatusUnauthorized, "unauthorized", "that code is no longer valid; run: aether ui")
+		return
+	}
+	s.respond(w, http.StatusCreated, UISession{Session: session})
 }
 
 func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {

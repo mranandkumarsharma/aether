@@ -7,20 +7,19 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>Aether</h1>
-  <nav>
-    <a href="#runs">Runs</a>
-    <a href="#workflows">Workflows</a>
-    <a href="#agents">Agents</a>
-    <a href="#create" id="create-link" hidden>Create</a>
+<div id="app">
+  <nav id="nav">
+    <div class="brand"><span class="logo">æ</span><span>Aether</span></div>
+    <a href="#runs"><span class="ico">▶</span><span>Runs</span></a>
+    <a href="#workflows"><span class="ico">⇢</span><span>Workflows</span></a>
+    <a href="#agents"><span class="ico">◆</span><span>Agents</span></a>
+    <a href="#connections" id="connections-link" hidden><span class="ico">⌁</span><span>Connections</span></a>
+    <div class="foot">Runs on your Mac</div>
   </nav>
-  <span id="status"></span>
-</header>
-<div id="layout">
   <aside id="list"></aside>
   <main id="detail"></main>
 </div>
+<div id="status" role="status"></div>
 <script src="app.js"></script>
 </body>
 </html>

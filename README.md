@@ -165,21 +165,21 @@ in `RECOVERY_REQUIRED`:
 
 A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 
-## Dashboard
+## Web page
 
-```bash
-./bin/aether ui
-```
+`./scripts/start.sh`, or `./bin/aether ui` with Aether already running.
 
-Opens a local web page where you can start runs, follow them, approve or deny
-changes, resolve unknown outcomes, and see what each agent may do. It cannot
-create agents or grant access; use the command line for that. The browser stays
-signed in until the tab closes, for at most 12 hours, or until the daemon
-restarts.
+-   **Runs:** give an agent a task, follow what it does, approve or deny
+    changes, and resolve unknown outcomes.
+-   **Workflows:** build steps, run them, and approve along the way.
+-   **Agents:** see what each may do. Create, edit, and remove them.
+-   **Connections:** add and remove MCP servers.
 
-`./bin/aether ui -admin` also shows a **Create** tab for agents, workflows, and
-MCP servers. Anyone holding that session can run programs as you, so use it
-only on your own machine. `scripts/start.sh` opens the page this way.
+Creating, editing, removing, and connections need `aether ui -admin`, which
+`start.sh` uses. Anyone holding that session can run programs as you, so use it
+only on your own machine. Without `-admin` the page can run and approve only.
+The browser stays signed in until the tab closes, for at most 12 hours, or
+until Aether restarts.
 
 ## MCP servers
 

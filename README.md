@@ -324,6 +324,14 @@ uv run --no-project --python 3.12 --with pytest \
     python -B -m pytest -p no:cacheprovider -c sdk/python/pyproject.toml sdk/python/tests
 ```
 
+The web page has its own test, which drives every screen in Google Chrome
+against a temporary daemon, with no API key:
+
+```bash
+uv run --no-project --python 3.12 --with playwright==1.66.0 \
+    python -B tests/browser/page_test.py
+```
+
 `go test -short ./...` skips the end-to-end restart test.
 
 ## Current limitations

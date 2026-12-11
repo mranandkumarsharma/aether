@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
 	"aether/internal/agent"
@@ -115,7 +114,8 @@ func CodeDirs(a agent.Agent) []string {
 			filepath.Dir(c.Module),
 			filepath.Join(c.SDKPath, "aether"),
 			// The environment holding the interpreter and its packages.
-			filepath.Dir(filepath.Dir(c.Python)))
+			filepath.Dir(filepath.Dir(c.Python)),
+			filepath.Dir(filepath.Dir(evaluated(c.Python))))
 	}
 	return out
 }
@@ -132,22 +132,13 @@ func Overlaps(writePaths, codeDirs []string) error {
 	return nil
 }
 
-// summarize shows a call exactly, escaping characters that could disguise it.
+// summarize shows a call exactly. Preview reveals any disguising characters.
 func summarize(heading string, args arguments) (string, error) {
 	data, err := json.MarshalIndent(map[string]any(args), "", "  ")
 	if err != nil {
 		return "", errors.New("arguments cannot be shown")
 	}
-	var out strings.Builder
-	out.WriteString(heading + "\n")
-	for _, r := range string(data) {
-		if hidden(r) {
-			fmt.Fprintf(&out, "\\u%04x", r)
-			continue
-		}
-		out.WriteRune(r)
-	}
-	return out.String(), nil
+	return heading + "\n" + string(data), nil
 }
 
 func (r *Runtime) pythonTool(c agent.CustomTool) tool {

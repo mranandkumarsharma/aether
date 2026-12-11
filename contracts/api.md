@@ -1,6 +1,13 @@
 # Aether local API, v1
 
-HTTP and JSON on a loopback address. This describes what is implemented;
+HTTP and JSON, on two listeners:
+
+-   **Socket** `$AETHER_HOME/aether.sock` (owner only): every endpoint, with the
+    installation token. The CLI and SDK use it.
+-   **TCP** `AETHER_ADDR`, loopback: the dashboard. The installation token is
+    refused here; only dashboard sessions work.
+
+This describes what is implemented;
 planned endpoints are listed in `docs/architecture.md` section 8.
 
 ## Authentication
@@ -11,7 +18,8 @@ Every endpoint except `GET /v1/health` requires
 
 ### Dashboard sessions
 
-`POST /v1/ui/codes` (token only) returns `{code}`, valid once for 60 seconds.
+`POST /v1/ui/codes` (token only) returns `{code, url}`, valid once for 60
+seconds.
 `POST /v1/ui/sessions` with `{code}` returns `{session}`, used as
 `Authorization: Aether-Session <session>`. A session works only for loopback
 `Host` and same `Origin`, and only for reading, starting and cancelling
@@ -87,7 +95,7 @@ unfinished.
     tool in `tools`.
 -   Further built-in tools: `edit_file` (needs `write_paths`), `git_log` and
     `git_show` (`allowed_paths`), `recall`, `remember`, `web_fetch`
-    (`allowed_hosts`), `run_command` (`commands` as `[{name, argv}]` and
+    (`allowed_hosts`), `recall_runs`, `run_command` (`commands` as `[{name, argv}]` and
     `command_dir`), and `load_skill` (`skills_dir`). `argv[0]` is an absolute
     path. A setting no tool uses is rejected.
 -   `PUT` replaces nothing: a changed definition is a new agent with a new

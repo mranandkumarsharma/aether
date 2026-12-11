@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -111,6 +112,13 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		s.error(w, err)
 		return
 	}
+	if current, err := s.Store.IsCurrentWorkflow(r.Context(), d.ID); err != nil {
+		s.error(w, err)
+		return
+	} else if !current {
+		s.fail(w, http.StatusConflict, "conflict", "that version of the workflow has been replaced")
+		return
+	}
 	active, err := s.Store.ActiveRuns(r.Context())
 	if err != nil {
 		s.error(w, err)
@@ -190,14 +198,15 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	executionID, err := workflow.Cancel(r.Context(), s.Store, id)
+	executionID, err := s.Store.CancelRun(r.Context(), id)
 	if err != nil {
 		s.error(w, err)
 		return
 	}
 	if executionID != "" {
-		// The step may have finished meanwhile; that is not an error.
-		if _, err := s.Scheduler.Cancel(r.Context(), executionID); err != nil {
+		// Already cancelled in the store; this stops work in progress, even if
+		// the client has gone.
+		if _, err := s.Scheduler.Cancel(context.WithoutCancel(r.Context()), executionID); err != nil {
 			s.Log.Debug("cancel workflow step", "execution_id", executionID, "error", err)
 		}
 	}

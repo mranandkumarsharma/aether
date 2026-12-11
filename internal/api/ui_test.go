@@ -80,6 +80,36 @@ func TestDashboardSession(t *testing.T) {
 	}
 }
 
+// The token is never accepted on the network port.
+func TestNetworkPortRefusesTheToken(t *testing.T) {
+	h := newServer(t).NetworkHandler()
+	if rec := call(h, "GET", "/v1/agents", "secret", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("token over the network = %d", rec.Code)
+	}
+	if rec := call(h, "GET", "/v1/health", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("health = %d", rec.Code)
+	}
+}
+
+func TestReplacedVersionsCannotBeStarted(t *testing.T) {
+	h := newHandler(t)
+	put := func(instructions string) string {
+		var a Agent
+		rec := call(h, "PUT", "/v1/agents", "secret", `{"name":"v","model":"fake:echo","instructions":"`+instructions+`"}`)
+		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	old, current := put("one"), put("two")
+	if rec := call(h, "POST", "/v1/agents/"+old+"/executions", "secret", `{"input":"x"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("old version = %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(h, "POST", "/v1/agents/"+current+"/executions", "secret", `{"input":"x"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("current version = %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestDashboardPages(t *testing.T) {
 	h := newHandler(t)
 	rec := browse(h, "GET", "/ui/", "", "", nil)

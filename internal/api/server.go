@@ -36,6 +36,8 @@ const (
 type Store interface {
 	CreateAgent(ctx context.Context, a agent.Agent) error
 	PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, error)
+	IsCurrentAgent(ctx context.Context, id string) (bool, error)
+	IsCurrentWorkflow(ctx context.Context, id string) (bool, error)
 	ListAllAgents(ctx context.Context) ([]agent.Agent, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 	ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error)
@@ -89,6 +91,8 @@ type Server struct {
 	Stop <-chan struct{}
 	// Workflows is woken when a run can advance.
 	Workflows interface{ Wake() }
+	// Address is where the dashboard is served.
+	Address string
 	// Sessions enables the dashboard when set.
 	Sessions *ui.Sessions
 
@@ -138,6 +142,20 @@ func (s *Server) routes() []route {
 	}
 }
 
+// NetworkHandler serves the TCP port, for the dashboard. The installation
+// token is not accepted there; it belongs on the private socket.
+func (s *Server) NetworkHandler() http.Handler {
+	all := s.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			s.fail(w, http.StatusUnauthorized, "unauthorized", "use the daemon's local socket")
+			return
+		}
+		all.ServeHTTP(w, r)
+	})
+}
+
+// Handler serves every endpoint.
 func (s *Server) Handler() http.Handler {
 	token, browser := http.NewServeMux(), http.NewServeMux()
 	for _, r := range s.routes() {
@@ -192,7 +210,8 @@ func (s *Server) newCode(w http.ResponseWriter, _ *http.Request) {
 		s.fail(w, http.StatusNotFound, "not_found", "the dashboard is not available")
 		return
 	}
-	s.respond(w, http.StatusCreated, UICode{Code: s.Sessions.NewCode()})
+	code := s.Sessions.NewCode()
+	s.respond(w, http.StatusCreated, UICode{Code: code, URL: "http://" + s.Address + "/ui/#code=" + code})
 }
 
 // newSession needs no token: the code is the credential, and works once.
@@ -355,6 +374,13 @@ func (s *Server) createExecution(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Input == "" {
 		s.fail(w, http.StatusBadRequest, "invalid_request", "input is required")
+		return
+	}
+	if current, err := s.Store.IsCurrentAgent(r.Context(), r.PathValue("id")); err != nil {
+		s.error(w, err)
+		return
+	} else if !current {
+		s.fail(w, http.StatusConflict, "conflict", "that version of the agent has been replaced")
 		return
 	}
 	queued, err := s.Store.ListExecutions(r.Context(), execution.StateQueued)

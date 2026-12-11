@@ -75,7 +75,7 @@ func TestEditFile(t *testing.T) {
 	e := newEnv(t)
 	dir := filepath.Join(e.base, "docs")
 	write(t, filepath.Join(dir, "a.txt"), "one\ntwo\ntwo\nthree\n")
-	a := e.agent(t, agent.Agent{Tools: []string{"edit_file"}, WritePaths: []string{dir}})
+	a := e.agent(t, agent.Agent{Tools: []string{"read_file", "edit_file"}, AllowedPaths: []string{dir}, WritePaths: []string{dir}})
 
 	args := `{"path":"docs/a.txt","old_text":"three","new_text":"3"}`
 	summary, _, err := e.r.Preview(context.Background(), a, "edit_file", args)
@@ -163,8 +163,9 @@ func TestWebFetch(t *testing.T) {
 	e.r.web = &http.Client{Transport: transport}
 
 	a := e.agent(t, agent.Agent{Tools: []string{"web_fetch"}, Options: agent.Options{Hosts: []string{"Docs.Example.com"}}})
-	if _, _, ask, _ := e.r.Info(a, "web_fetch"); ask {
-		t.Error("an agent with only web_fetch has nothing to leak")
+	// Even alone: its input may hold data from somewhere else.
+	if _, _, ask, _ := e.r.Info(a, "web_fetch"); !ask {
+		t.Error("every fetch must be approved")
 	}
 	out, err := e.call(t, a, "web_fetch", `{"url":"https://docs.example.com/page"}`)
 	if err != nil || out != "Hello & welcome" {
@@ -174,15 +175,11 @@ func TestWebFetch(t *testing.T) {
 		"http://docs.example.com/", "https://other.example.com/", "https://docs.example.com:8443/",
 		"https://user@docs.example.com/", "https://docs.example.com.evil.test/", "file:///etc/passwd",
 		"https://docs.example.com/away", "https://docs.example.com/binary",
+		"https://docs.example.com/?q=\U000E0041", "https://docs.example.com/é",
 	} {
 		if out, err := e.call(t, a, "web_fetch", `{"url":"`+url+`"}`); err == nil {
 			t.Errorf("fetched %s: %q", url, out)
 		}
-	}
-
-	withFiles := e.agent(t, agent.Agent{Tools: []string{"web_fetch", "recall"}, Options: agent.Options{Hosts: []string{"docs.example.com"}}})
-	if _, _, ask, _ := e.r.Info(withFiles, "web_fetch"); !ask {
-		t.Error("an agent that can read private data must ask before fetching")
 	}
 
 	e.r.web = webClient()

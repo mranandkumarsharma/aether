@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,6 +42,9 @@ func (r *Runtime) prepareOptions(a *agent.Agent) error {
 		}
 	}
 	o := &a.Options
+	if slices.Contains(a.Tools, "edit_file") && !slices.Contains(a.Tools, "read_file") {
+		return errors.New("edit_file needs read_file, with the same folder in the allowed paths")
+	}
 	for _, rule := range []struct {
 		need  int
 		given bool
@@ -118,9 +120,7 @@ func protectedDirs(a agent.Agent) []string {
 	if a.Options.CommandDir != "" {
 		out = append(out, a.Options.CommandDir)
 		for _, c := range a.Options.Commands {
-			if len(c.Argv) > 0 {
-				out = append(out, filepath.Dir(c.Argv[0]))
-			}
+			out = append(out, programDirs(c.Argv, a.Options.CommandDir)...)
 		}
 	}
 	return out

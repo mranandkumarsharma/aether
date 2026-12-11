@@ -18,6 +18,7 @@ import (
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/inference"
+	"aether/internal/text"
 )
 
 type param struct {
@@ -301,7 +302,9 @@ func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) 
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
-	return t.preview(a, args)
+	summary, precondition, err := t.preview(a, args)
+	// The one place summaries are made safe to read, for every tool.
+	return text.Reveal(summary), precondition, err
 }
 
 // Invoke checks permission and arguments, then runs the tool within its time

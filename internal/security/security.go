@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const tokenBytes = 32
@@ -24,6 +25,20 @@ func CheckLoopback(addr string) error {
 	}
 	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 		return fmt.Errorf("address %q is not a loopback IP such as 127.0.0.1", addr)
+	}
+	return nil
+}
+
+// CheckPrivate rejects a data directory that another user could write to, and
+// so could place a fake daemon socket in.
+func CheckPrivate(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("read data directory: %w", err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Getuid() || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s must belong to you and not be writable by others", dir)
 	}
 	return nil
 }

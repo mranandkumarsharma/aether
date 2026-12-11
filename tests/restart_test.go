@@ -23,6 +23,17 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
+// shortHome returns a data directory whose socket path macOS accepts.
+func shortHome(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "ae-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func healthy(addr string) bool {
 	res, err := http.Get("http://" + addr + "/v1/health")
 	if err != nil {
@@ -55,7 +66,7 @@ func TestRunSurvivesDaemonKill(t *testing.T) {
 	}
 
 	addr := freeAddr(t)
-	env := append(os.Environ(), "AETHER_HOME="+filepath.Join(t.TempDir(), "home"), "AETHER_ADDR="+addr)
+	env := append(os.Environ(), "AETHER_HOME="+shortHome(t), "AETHER_ADDR="+addr)
 
 	start := func() *exec.Cmd {
 		daemon := exec.Command(filepath.Join(bin, "aetherd"))

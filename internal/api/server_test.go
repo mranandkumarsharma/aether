@@ -27,7 +27,9 @@ func (n noopScheduler) Cancel(ctx context.Context, id string) (execution.Executi
 	return n.engine.Cancel(ctx, id)
 }
 
-func newHandler(t *testing.T) http.Handler {
+func newHandler(t *testing.T) http.Handler { return newServer(t).Handler() }
+
+func newServer(t *testing.T) *Server {
 	t.Helper()
 	store, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
@@ -40,10 +42,10 @@ func newHandler(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	engine := execution.NewEngine(store, providers, runtime, execution.DefaultLimits())
-	return (&Server{
+	return &Server{
 		Store: store, Engine: engine, Scheduler: noopScheduler{engine},
-		Providers: providers, Tools: runtime, Token: "secret", Sessions: ui.NewSessions(), Workflows: noopScheduler{engine}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}).Handler()
+		Providers: providers, Tools: runtime, Token: "secret", Sessions: ui.NewSessions(), Workflows: noopScheduler{engine}, Address: "127.0.0.1:7878", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
 }
 
 func call(h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {

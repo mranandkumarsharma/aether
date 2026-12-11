@@ -6,6 +6,7 @@ import os
 import pathlib
 import shutil
 import sys
+import termios
 import time
 import urllib.parse
 
@@ -27,6 +28,7 @@ BUILTIN_TOOLS = (
     "git_log",
     "git_show",
     "recall",
+    "recall_runs",
     "remember",
     "web_fetch",
     "run_command",
@@ -43,8 +45,8 @@ class Result:
 
 
 def _clean(text):
-    """Removes control characters so untrusted text cannot drive the terminal."""
-    return "".join(c for c in text if c in "\n\t" or c.isprintable())
+    """Shows characters that could drive the terminal or disguise the text."""
+    return "".join(c if c in "\n\t" or c.isprintable() else f"\\u{{{ord(c):04X}}}" for c in text)
 
 
 def ask_in_terminal(approval):
@@ -53,6 +55,11 @@ def ask_in_terminal(approval):
         return None
     print(f"\n--- {_clean(approval['tool_name'])} wants approval ---", file=sys.stderr)
     print(_clean(approval["summary"]), file=sys.stderr)
+    try:
+        # Anything typed before the question was shown does not answer it.
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        return None
     print("---\nApprove this change? [y/n] ", end="", file=sys.stderr, flush=True)
     try:
         answer = sys.stdin.readline().strip().lower()

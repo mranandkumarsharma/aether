@@ -518,12 +518,19 @@ Further built-in tools were added, with these rules:
 
 -   Settings for a tool (folders, sites, commands, skills) are grants stored
     on the agent. A setting no tool uses is rejected.
--   `web_fetch` refuses non-public addresses at connect time, and needs
-    approval when the agent can reach anything that could leak.
+-   `web_fetch` refuses non-public addresses at connect time.
 -   `run_command` runs fixed commands only; no agent may write to its folder.
 -   `git_log` and `git_show` read committed history, with repository settings
     that run programs switched off.
 -   `remember` needs approval, because it steers later runs.
+
+Decided after the security review (`security-review.md`):
+
+-   The token travels only over a socket in the data directory.
+-   Every approval summary is made visible in one place, before it is stored.
+-   Anything a program's arguments name counts as its code, which no agent may
+    write. A directory argument counts too.
+-   Every `web_fetch` is approved.
 
 ## 13. MVP acceptance criteria
 

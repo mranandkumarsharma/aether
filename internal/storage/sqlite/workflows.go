@@ -98,6 +98,54 @@ func (s *Store) ListWorkflows(ctx context.Context) ([]workflow.Definition, error
 	return out, rows.Err()
 }
 
+func (s *Store) IsCurrentWorkflow(ctx context.Context, id string) (bool, error) {
+	return s.current(ctx, "workflows", id, workflow.ErrNotFound)
+}
+
+// CancelRun cancels a run and the execution of its running step in one
+// transaction, so no step can slip in between. It returns that execution's ID.
+func (s *Store) CancelRun(ctx context.Context, runID string) (string, error) {
+	var executionID string
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM workflow_runs WHERE id = ?`, runID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return workflow.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read run: %w", err)
+		}
+		if run.State.Terminal() {
+			return fmt.Errorf("%w: run is %s", workflow.ErrConflict, run.State)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, updated_at = ? WHERE id = ?`,
+			workflow.RunCancelled, time.Now().UnixNano(), runID)
+		if err != nil {
+			return fmt.Errorf("cancel run: %w", err)
+		}
+		var state execution.State
+		err = tx.QueryRowContext(ctx,
+			`SELECT x.id, x.state FROM workflow_steps s JOIN executions x ON x.id = s.execution_id
+			 WHERE s.run_id = ? AND s.state = ?`, runID, workflow.StepRunning).Scan(&executionID, &state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read step execution: %w", err)
+		}
+		if state.Terminal() {
+			return nil
+		}
+		_, err = transition(ctx, tx, execution.Transition{
+			ExecutionID: executionID, From: state, To: execution.StateCancelled, Event: execution.EventCancelled,
+		})
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return executionID, nil
+}
+
 const runColumns = `id, workflow_id, state, input, error, created_at, updated_at`
 
 func scanRun(r row) (workflow.Run, error) {

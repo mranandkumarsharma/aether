@@ -83,7 +83,8 @@ func allowedURL(a agent.Agent, u *url.URL) error {
 
 func parseURL(a agent.Agent, args arguments) (*url.URL, error) {
 	raw, _ := args["url"].(string)
-	if len(raw) > 2048 || strings.ContainsFunc(raw, hidden) {
+	// Only visible ASCII, so nothing can be tucked into an address unseen.
+	if len(raw) > 2048 || strings.ContainsFunc(raw, func(c rune) bool { return c <= ' ' || c > '~' }) {
 		return nil, errors.New("not a usable address")
 	}
 	u, err := url.Parse(raw)
@@ -93,15 +94,13 @@ func parseURL(a agent.Agent, args arguments) (*url.URL, error) {
 	return u, allowedURL(a, u)
 }
 
-// otherTools reports whether the agent can reach anything that could be put
-// into a web address. If so, a person checks each fetch.
-func otherTools(a agent.Agent) bool {
-	return slices.ContainsFunc(a.Tools, func(name string) bool { return name != "web_fetch" })
-}
+// Every fetch is approved: the address itself can carry data out, including
+// text the agent was given as input.
+func always(agent.Agent) bool { return true }
 
 func (r *Runtime) webTool() tool {
 	return tool{
-		name: "web_fetch", version: "1", readOnly: true, needs: needsHosts, ask: otherTools,
+		name: "web_fetch", version: "1", readOnly: true, needs: needsHosts, ask: always,
 		description: "Read a web page as text.",
 		params: []param{
 			{name: "url", kind: "string", required: true, description: "An https address."},

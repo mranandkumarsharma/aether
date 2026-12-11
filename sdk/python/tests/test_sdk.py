@@ -1,4 +1,8 @@
-import http.server
+import os
+import pathlib
+import shutil
+import socket
+import tempfile
 import threading
 from typing import Optional
 
@@ -56,37 +60,41 @@ def test_agent_rejects_unknown_tools():
         Agent("a", "fake:echo", tools=[print])
 
 
-@pytest.mark.parametrize("addr", ["example.com:80", "10.0.0.1:80", "localhost:80"])
-def test_token_is_only_sent_to_loopback(addr, tmp_path):
-    with pytest.raises(AetherError, match="loopback"):
-        Client(home=tmp_path, addr=addr)
+@pytest.fixture
+def home():
+    path = pathlib.Path(tempfile.mkdtemp(prefix="ae-", dir="/tmp"))
+    (path / "token").write_text("t")
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
 
 
-def test_missing_daemon_is_explained(tmp_path):
+def test_missing_daemon_is_explained(home):
     with pytest.raises(AetherError, match="aetherd"):
-        Client(home=tmp_path, addr="127.0.0.1:1").request("GET", "/v1/agents")
+        Client(home=home).request("GET", "/v1/agents")
 
 
-def test_redirects_are_not_followed(tmp_path):
+def test_token_is_not_sent_from_a_shared_directory(home):
+    os.chmod(home, 0o777)
+    with pytest.raises(AetherError, match="writable by others"):
+        Client(home=home).request("GET", "/v1/agents")
+
+
+def test_redirects_are_not_followed(home):
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(home / "aether.sock"))
+    server.listen()
     seen = []
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            seen.append(self.path)
-            self.send_response(307)
-            self.send_header("Location", "/elsewhere")
-            self.end_headers()
+    def answer():
+        connection, _ = server.accept()
+        with connection:
+            seen.append(connection.recv(4096).split(b"\r\n")[0])
+            connection.sendall(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n")
 
-        def log_message(self, *args):
-            pass
-
-    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    (tmp_path / "token").write_text("t")
-    try:
-        with pytest.raises(AetherError, match="307"):
-            Client(home=tmp_path, addr=f"127.0.0.1:{server.server_port}").request("GET", "/v1/agents")
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert seen == ["/v1/agents"]
+    thread = threading.Thread(target=answer, daemon=True)
+    thread.start()
+    with pytest.raises(AetherError, match="307"):
+        Client(home=home).request("GET", "/v1/agents")
+    thread.join(5)
+    server.close()
+    assert seen == [b"GET /v1/agents HTTP/1.1"]

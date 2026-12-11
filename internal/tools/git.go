@@ -72,13 +72,14 @@ func (r *Runtime) git(ctx context.Context, a agent.Agent, args arguments, comman
 	}
 	full := append([]string{
 		"--no-pager", "--git-dir=" + gitDir, "--work-tree=" + dir,
-		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
+		"-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
 	}, command...)
 	cmd := exec.CommandContext(ctx, path, full...)
 	cmd.Dir = dir
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=/var/empty",
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_OPTIONAL_LOCKS=0",
+		// A partial clone must not run a transport to fetch missing objects.
+		"GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_OPTIONAL_LOCKS=0",
 	}
 	cmd.WaitDelay = time.Second
 	out, err := cmd.StdoutPipe()
@@ -125,6 +126,8 @@ func (r *Runtime) gitShow(ctx context.Context, a agent.Agent, args arguments, _ 
 		return "", errors.New("commit must be a commit ID")
 	}
 	command := []string{"show", "--no-ext-diff", "--no-textconv", "--date=short",
-		"--format=%h %ad %an%n%B", "--stat", "--patch", commit, "--"}
+		"--format=%h %ad %an%n%B", "--stat", "--patch",
+		// ^{commit} refuses the ID of a file or tree, which would show it whole.
+		commit + "^{commit}", "--"}
 	return r.git(ctx, a, args, append(command, hiddenFiles...)...)
 }

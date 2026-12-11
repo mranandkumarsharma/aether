@@ -63,6 +63,8 @@ type MCPTool struct {
 	Schema      json.RawMessage `json:"schema"`
 	Hash        string          `json:"hash"`
 	ReadOnly    bool            `json:"read_only,omitempty"`
+	// ServerHash pins the server's program, arguments, and secrets.
+	ServerHash string `json:"server_hash"`
 	// CodeDirs hold the server's program, which agents must not write.
 	CodeDirs []string `json:"code_dirs,omitempty"`
 }

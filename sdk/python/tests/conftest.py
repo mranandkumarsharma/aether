@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 import uuid
@@ -33,7 +34,7 @@ class Daemon:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             self.addr = f"127.0.0.1:{listener.getsockname()[1]}"
-        self.client = Client(home=home, addr=self.addr)
+        self.client = Client(home=home)
         self.process = None
 
     def start(self):
@@ -56,11 +57,14 @@ class Daemon:
 
 
 @pytest.fixture
-def daemon(aetherd, tmp_path):
-    d = Daemon(aetherd, tmp_path / "home")
+def daemon(aetherd):
+    # A socket path must be short, which pytest's directories are not.
+    home = pathlib.Path(tempfile.mkdtemp(prefix="ae-", dir="/tmp"))
+    d = Daemon(aetherd, home)
     d.start()
     yield d
     d.kill()
+    shutil.rmtree(home, ignore_errors=True)
 
 
 @pytest.fixture

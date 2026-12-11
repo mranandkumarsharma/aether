@@ -46,6 +46,7 @@ type AgentList struct {
 // UICode is a single-use code that signs a browser in.
 type UICode struct {
 	Code string `json:"code"`
+	URL  string `json:"url,omitempty"`
 }
 
 type UISession struct {

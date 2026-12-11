@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	mcpTimeout   = time.Minute
-	maxSchema    = 32 << 10
-	maxMCPGrants = 20
+	mcpTimeout    = time.Minute
+	maxSchema     = 32 << 10
+	maxSchemaRefs = 16
+	maxMCPGrants  = 20
 )
 
 var modelToolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -41,6 +42,24 @@ func (refuseLoading) Load(url string) (any, error) {
 	return nil, fmt.Errorf("schema references %q, which is not allowed", url)
 }
 
+func references(v any) int {
+	n := 0
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if key == "$ref" || key == "$dynamicRef" || key == "$recursiveRef" {
+				n++
+			}
+			n += references(value)
+		}
+	case []any:
+		for _, value := range v {
+			n += references(value)
+		}
+	}
+	return n
+}
+
 func compileSchema(raw []byte) (*jsonschema.Schema, error) {
 	if len(raw) > maxSchema {
 		return nil, errors.New("the schema is too large")
@@ -48,6 +67,11 @@ func compileSchema(raw []byte) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
 		return nil, errors.New("the schema is not valid JSON")
+	}
+	// Chains of references can make validation take exponential time, and it
+	// cannot be interrupted.
+	if references(doc) > maxSchemaRefs {
+		return nil, errors.New("the schema has too many references")
 	}
 	c := jsonschema.NewCompiler()
 	c.UseLoader(refuseLoading{})
@@ -91,6 +115,16 @@ func (r *Runtime) CheckServer(s mcp.Server) error {
 		}
 	}
 	return nil
+}
+
+// serverHash covers what runs. The read-only list is checked separately, so
+// that granting it again is not needed to tighten it.
+func serverHash(s mcp.Server) string {
+	data, err := json.Marshal([]any{s.Argv, s.Secrets})
+	if err != nil {
+		return ""
+	}
+	return hash(data)
 }
 
 // ServerTools starts a server and lists its tools.
@@ -148,12 +182,8 @@ func (r *Runtime) PrepareMCP(ctx context.Context, a *agent.Agent, refs []string)
 		if grant.Hash, err = definitionHash(t); err != nil {
 			return fmt.Errorf("%w: tool %q: %w", agent.ErrInvalid, ref, err)
 		}
-		// Program files and their folders must not be writable by agents.
-		for _, arg := range server.Argv {
-			if info, err := os.Stat(arg); err == nil && filepath.IsAbs(arg) && info.Mode().IsRegular() {
-				grant.CodeDirs = append(grant.CodeDirs, filepath.Dir(arg))
-			}
-		}
+		// Nothing the server runs from may be writable by an agent.
+		grant.ServerHash, grant.CodeDirs = serverHash(server), programDirs(server.Argv, "")
 		a.Options.MCP = append(a.Options.MCP, grant)
 		a.Tools = append(a.Tools, grant.Name)
 	}
@@ -207,6 +237,12 @@ func (r *Runtime) mcpTool(g agent.MCPTool) tool {
 		if err != nil {
 			return "", fmt.Errorf("MCP server %q has been removed", g.Server)
 		}
+		if serverHash(server) != g.ServerHash {
+			return "", errors.New("the server's program changed since this tool was granted; register the agent again")
+		}
+		if g.ReadOnly && !slices.Contains(server.ReadOnly, g.Tool) {
+			return "", errors.New("this tool is no longer marked read-only; register the agent again")
+		}
 		select {
 		case r.workers <- struct{}{}:
 			defer func() { <-r.workers }()
@@ -234,9 +270,21 @@ func (r *Runtime) mcpTool(g agent.MCPTool) tool {
 			return "", errors.New("the server changed this tool since it was granted; register the agent again")
 		}
 		output, err := client.Call(ctx, g.Tool, args)
+		redact := func(v string) string {
+			for _, item := range server.Secrets {
+				if secret, err := r.Secret(ctx, item); err == nil && secret != "" {
+					v = strings.ReplaceAll(v, secret, "[redacted]")
+				}
+			}
+			return v
+		}
+		output = redact(output)
 		var failure *mcp.Error
 		if errors.As(err, &failure) && failure.MayHaveRun && !g.ReadOnly {
-			return "", fmt.Errorf("%w: %s", execution.ErrOutcomeUnknown, truncate(failure.Message, 1000))
+			return "", fmt.Errorf("%w: %s", execution.ErrOutcomeUnknown, truncate(redact(failure.Message), 1000))
+		}
+		if err != nil {
+			err = errors.New(redact(err.Error()))
 		}
 		return output, err
 	}

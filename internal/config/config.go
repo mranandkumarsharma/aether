@@ -34,6 +34,13 @@ func Load() (Config, error) {
 	return c, nil
 }
 
+// Socket is where the CLI and SDK reach the daemon. Only the user can open it,
+// so nothing else can pose as the daemon and receive the token.
+func (c Config) Socket() string { return filepath.Join(c.Home, "aether.sock") }
+
+// MaxSocketPath is the longest socket path macOS accepts.
+const MaxSocketPath = 103
+
 func (c Config) Database() string  { return filepath.Join(c.Home, "aether.db") }
 func (c Config) TokenFile() string { return filepath.Join(c.Home, "token") }
 func (c Config) LockFile() string  { return filepath.Join(c.Home, "aetherd.lock") }

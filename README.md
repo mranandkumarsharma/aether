@@ -231,10 +231,11 @@ and `skills_dir=`.
 | ----- | ----- | -------- |
 | `list_files`, `read_file`, `search_files` | `-allow DIR` | no |
 | `git_log`, `git_show` | `-allow DIR` (the repository root) | no |
-| `write_file`, `edit_file` | `-allow-write DIR` | every call |
-| `recall` | nothing | no |
+| `write_file` | `-allow-write DIR` | every call |
+| `edit_file` | `-allow-write DIR`, plus `read_file` and `-allow` the same folder | every call |
+| `recall`, `recall_runs` | nothing | no |
 | `remember` | nothing | every call |
-| `web_fetch` | `-allow-host HOST` | if the agent has other tools |
+| `web_fetch` | `-allow-host HOST` | every call |
 | `run_command` | `-command NAME="..." -command-dir DIR` | every call |
 | `load_skill` | `-skills DIR` | no |
 
@@ -246,8 +247,9 @@ and `skills_dir=`.
 ```
 
 -   **Memory** belongs to the agent's name. See and delete it with
-    `aether memory list NAME` and `aether memory forget ID`. `recall` also
-    searches that agent's completed runs.
+    `aether memory list NAME` and `aether memory forget ID`. `recall` returns
+    only facts you approved; `recall_runs` searches earlier runs, whose text
+    nobody has reviewed.
 -   **web_fetch** reads only the listed hosts over https, never addresses on
     your machine or network. The site sees the address requested.
 -   **run_command** runs your command exactly as written, with no shell; the
@@ -286,12 +288,17 @@ such as summarising it, do not.
 | Setting           | Default           |
 | ----------------- | ----------------- |
 | `AETHER_HOME`     | `~/.aether`       |
-| `AETHER_ADDR`     | `127.0.0.1:7878` (loopback IPs only) |
+| `AETHER_ADDR`     | `127.0.0.1:7878`, the dashboard's address (loopback IPs only) |
 | `-max-concurrent` | `3`               |
 | `-max-duration`   | `10m`             |
 | `-max-tool-context` | `12288` bytes   |
 
 An execution is also limited to 15 model calls and 30 tool calls.
+
+The CLI and SDK reach the daemon through `aether.sock` in the data directory,
+so `AETHER_HOME` must be short (a socket path is limited to 103 characters).
+See [docs/security-review.md](docs/security-review.md) for what was reviewed
+and what is not protected.
 
 The data directory holds the database (including inputs and model outputs,
 unencrypted) and the API token. Only your user can read them.

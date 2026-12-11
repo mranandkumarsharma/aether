@@ -10,15 +10,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
+
+	"golang.org/x/sys/unix"
 
 	"aether/internal/agent"
 	"aether/internal/api"
@@ -80,20 +84,23 @@ func newClient() (*client, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The token must never be sent off this machine.
-	if err := security.CheckLoopback(cfg.Addr); err != nil {
-		return nil, err
+	if err := security.CheckPrivate(cfg.Home); err != nil {
+		return nil, fmt.Errorf("%w (has aetherd been started?)", err)
 	}
 	token, err := security.ReadToken(cfg.TokenFile())
 	if err != nil {
 		return nil, fmt.Errorf("%w (has aetherd been started?)", err)
 	}
+	socket := cfg.Socket()
 	return &client{
-		base:  "http://" + cfg.Addr,
+		// The host is a placeholder; every connection goes to the socket.
+		base:  "http://aether",
 		token: token,
 		http: &http.Client{
-			Timeout:   requestTimeout,
-			Transport: &http.Transport{Proxy: nil},
+			Timeout: requestTimeout,
+			Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			}},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -401,10 +408,8 @@ func listServerTools(ctx context.Context, name string) error {
 		if t.ReadOnly {
 			approval = "read-only"
 		}
-		description, _, _ := strings.Cut(t.Description, "\n")
-		if r := []rune(description); len(r) > 80 {
-			description = string(r[:80]) + "..."
-		}
+		// In full, since the model receives all of it.
+		description := strings.Join(strings.Fields(t.Description), " ")
 		fmt.Printf("%s/%-28s %-15s %s\n", printable(name), printable(t.Name), approval, printable(description))
 	}
 	return nil
@@ -541,6 +546,9 @@ func (c *client) askStep(ctx context.Context, runID string, step api.WorkflowSte
 
 // ask returns "approve", "deny", or "" if there was no clear answer.
 func ask(ctx context.Context, input *bufio.Reader, question string) string {
+	// Anything typed before the question was shown does not answer it.
+	_, _ = input.Discard(input.Buffered())
+	_ = unix.IoctlSetPointerInt(int(os.Stdin.Fd()), unix.TIOCFLUSH, 1) // 1 is the input queue.
 	fmt.Fprint(os.Stderr, question)
 	answer := make(chan string, 1)
 	go func() {
@@ -580,16 +588,23 @@ func openDashboard(ctx context.Context, args []string) error {
 	if err := c.do(ctx, http.MethodPost, "/v1/ui/codes", nil, &code); err != nil {
 		return err
 	}
-	address := c.base + "/ui/#code=" + url.QueryEscape(code.Code)
+	if !dashboardURL.MatchString(code.URL) {
+		return errors.New("the daemon returned an unexpected address")
+	}
 	if !*printOnly {
-		if err := exec.CommandContext(ctx, "/usr/bin/open", address).Run(); err == nil {
+		// Passed on stdin: other users can read command-line arguments.
+		open := exec.CommandContext(ctx, "/usr/bin/osascript")
+		open.Stdin = strings.NewReader(`open location "` + code.URL + `"`)
+		if err := open.Run(); err == nil {
 			fmt.Println("Dashboard opened in your browser.")
 			return nil
 		}
 	}
-	fmt.Println("Open within one minute:", address)
+	fmt.Println("Open within one minute:", code.URL)
 	return nil
 }
+
+var dashboardURL = regexp.MustCompile(`^http://[0-9a-f.:\[\]]+/ui/#code=[0-9a-f]+$`)
 
 func agentID(ctx context.Context, c *client, name string) (string, error) {
 	var list api.AgentList
@@ -852,12 +867,18 @@ func cancelExecution(ctx context.Context, executionID string) error {
 }
 
 // printable removes control characters, so that untrusted text such as model
-// output cannot send escape sequences to the terminal.
+// output cannot send escape sequences to the terminal, and shows characters
+// that would reorder it.
 func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' && r != '\t' {
-			return -1
+	var out strings.Builder
+	for _, r := range s {
+		switch {
+		case unicode.Is(unicode.Bidi_Control, r), r >= 0xE0000 && r <= 0xE0FFF:
+			fmt.Fprintf(&out, `\u{%04X}`, r)
+		case unicode.IsControl(r) && r != '\n' && r != '\t':
+		default:
+			out.WriteRune(r)
 		}
-		return r
-	}, s)
+	}
+	return out.String()
 }

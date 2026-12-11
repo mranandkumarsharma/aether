@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +30,8 @@ const (
 	// MaxTools bounds what one server may offer.
 	MaxTools = 200
 )
+
+var toolName = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,128}$`)
 
 // probeTimeout is how long a server has to answer server/discover before it is
 // treated as an older one. It allows for slow starts.
@@ -93,7 +96,8 @@ func Start(ctx context.Context, s Server, secrets map[string]string) (*Client, e
 		return nil, errors.New("the server has no command")
 	}
 	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
-	cmd.Dir = os.TempDir()
+	// Empty and not writable, so that nothing planted nearby can be loaded.
+	cmd.Dir = "/var/empty"
 	cmd.Env = []string{
 		// The program's own folder comes first, for launchers such as npx.
 		"PATH=" + filepath.Dir(s.Argv[0]) + ":" + os.Getenv("PATH"),
@@ -256,7 +260,12 @@ func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 		if err := json.Unmarshal(data, &page); err != nil {
 			return nil, errors.New("the server returned an unreadable tool list")
 		}
-		tools = append(tools, page.Tools...)
+		for _, t := range page.Tools {
+			// A name with spaces or control characters could forge a listing.
+			if toolName.MatchString(t.Name) {
+				tools = append(tools, t)
+			}
+		}
 		if len(tools) > MaxTools {
 			return nil, fmt.Errorf("the server offers more than %d tools", MaxTools)
 		}

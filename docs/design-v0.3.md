@@ -74,6 +74,8 @@ of the three features.
     in a header. The token itself never reaches the browser. A cookie is
     deliberately not used: browsers send cookies for `127.0.0.1` to every
     port, so another local web server could receive it.
+-   **Token:** the CLI and SDK use a socket in the data directory; the TCP
+    port the browser uses refuses the installation token.
 -   **Least privilege:** a session may read, start, cancel, approve, and
     reconcile. It cannot create agents, add servers, or delete anything.
 -   **Cross-site requests:** nothing is sent automatically by the browser,

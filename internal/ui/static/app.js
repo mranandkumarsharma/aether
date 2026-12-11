@@ -7,6 +7,11 @@ const detail = document.getElementById("detail");
 const statusLine = document.getElementById("status");
 const KEY = "aether-session";
 
+// Characters that are invisible or reorder text are shown as escapes, so that
+// nothing on screen can read differently from what it is.
+const deceptive = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu;
+const reveal = (value) => String(value).replace(deceptive, (c) => "\\u{" + c.codePointAt(0).toString(16).toUpperCase() + "}");
+
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attrs || {})) {
@@ -14,7 +19,7 @@ function el(tag, attrs, ...children) {
     else if (value !== false && value != null) node.setAttribute(name, value === true ? "" : value);
   }
   for (const child of children.flat()) {
-    if (child != null && child !== false) node.append(child instanceof Node ? child : String(child));
+    if (child != null && child !== false) node.append(child instanceof Node ? child : reveal(child));
   }
   return node;
 }
@@ -60,8 +65,14 @@ function draw(pane, data, build) {
   pane.replaceChildren(...[build()].flat().filter(Boolean));
 }
 
+// A decision button works only after it has been on screen briefly, so the
+// second click of a double click cannot approve the next question unread.
+const ARM_MS = 800;
+
 function act(button, work) {
-  button.addEventListener("click", async () => {
+  const shownAt = Date.now();
+  button.addEventListener("click", async (event) => {
+    if (event.detail > 1 || Date.now() - shownAt < ARM_MS) return;
     button.disabled = true;
     try {
       await work();
@@ -168,7 +179,8 @@ async function showRun(id) {
         const resolve = (outcome) => () => api("POST", "/v1/tool-invocations/" + encodeURIComponent(c.id) + "/reconcile", { outcome });
         return el("div", { class: "card" },
           el("h2", {}, "Did " + c.name + " happen?"),
-          el("p", {}, c.observation || c.error || "The outcome is unknown. Check before answering."),
+          el("p", {}, c.error || "The outcome is unknown. Check before answering."),
+          c.observation && el("p", {}, c.observation),
           el("pre", {}, c.arguments),
           act(el("button", {}, "It happened"), resolve("succeeded")),
           act(el("button", {}, "It did not"), resolve("failed")));

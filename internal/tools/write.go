@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -115,7 +116,11 @@ func (r *Runtime) target(a agent.Agent, args arguments) (target, string, error) 
 		return fail(err)
 	}
 	if !whole {
+		// Its errors say whether text is present, which is reading.
+		folder := a.WritePaths[slices.Index(rootNames(a.WritePaths), strings.SplitN(request, "/", 2)[0])]
 		switch {
+		case !slices.Contains(a.AllowedPaths, folder):
+			return fail(errors.New("edit_file only changes folders this agent may also read"))
 		case !t.exists:
 			return fail(errors.New("there is no file to edit"))
 		case before == "" || strings.Count(string(t.old), before) != 1:
@@ -232,6 +237,10 @@ func (r *Runtime) writeFile(ctx context.Context, a agent.Agent, args arguments, 
 // Observe reports how a file compares with what a call meant to write, to help
 // a person reconcile an unknown outcome.
 func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
+	// Only the file tools have a file to compare.
+	if name != "write_file" && name != "edit_file" {
+		return ""
+	}
 	t, args, err := r.check(a, name, raw)
 	if err != nil || t.readOnly {
 		return ""

@@ -159,11 +159,15 @@ func TestDeniedFailedAndCancelled(t *testing.T) {
 		if err := e.runner.Tick(ctx); err != nil {
 			t.Fatal(err)
 		}
-		executionID, err := workflow.Cancel(ctx, e.store, id)
+		executionID, err := e.store.CancelRun(ctx, id)
 		if err != nil || executionID == "" {
 			t.Fatalf("cancel = %q, %v", executionID, err)
 		}
-		if _, err := workflow.Cancel(ctx, e.store, id); !errors.Is(err, workflow.ErrConflict) {
+		// The step's execution is cancelled in the same step, not left queued.
+		if x, err := e.store.GetExecution(ctx, executionID); err != nil || x.State != execution.StateCancelled {
+			t.Fatalf("step execution = %s, %v", x.State, err)
+		}
+		if _, err := e.store.CancelRun(ctx, id); !errors.Is(err, workflow.ErrConflict) {
 			t.Fatalf("cancelled twice: %v", err)
 		}
 	})

@@ -60,6 +60,15 @@ func run(log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
+	if err := os.Chmod(cfg.Home, 0o700); err != nil {
+		return fmt.Errorf("protect data directory: %w", err)
+	}
+	if err := security.CheckPrivate(cfg.Home); err != nil {
+		return err
+	}
+	if len(cfg.Socket()) > config.MaxSocketPath {
+		return fmt.Errorf("AETHER_HOME is too long for a socket path (%s)", cfg.Socket())
+	}
 	// The lock must be held before recovery, which assumes that no other
 	// daemon is running executions from this database.
 	unlock, err := lock(cfg.LockFile())
@@ -104,18 +113,25 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	server := &http.Server{
-		Handler: (&api.Server{
-			Store: store, Engine: engine, Scheduler: sched,
-			Providers: providers, Tools: toolRuntime, Token: token, Log: log,
-			// Event streams end when shutdown begins.
-			Stop: ctx.Done(), Sessions: ui.NewSessions(), Workflows: flows,
-		}).Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       time.Minute,
+	// The lock is held, so any socket left here belongs to a dead daemon.
+	if err := os.Remove(cfg.Socket()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove old socket: %w", err)
 	}
+	socket, err := net.Listen("unix", cfg.Socket())
+	if err != nil {
+		return fmt.Errorf("listen on socket: %w", err)
+	}
+	if err := os.Chmod(cfg.Socket(), 0o600); err != nil {
+		return fmt.Errorf("protect socket: %w", err)
+	}
+	handlers := &api.Server{
+		Store: store, Engine: engine, Scheduler: sched,
+		Providers: providers, Tools: toolRuntime, Token: token, Log: log,
+		// Event streams end when shutdown begins.
+		Stop: ctx.Done(), Sessions: ui.NewSessions(), Workflows: flows,
+		Address: listener.Addr().String(),
+	}
+	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())
 
 	schedulerDone := make(chan struct{})
 	go func() {
@@ -127,8 +143,9 @@ func run(log *slog.Logger) error {
 		defer close(flowsDone)
 		flows.Run(ctx)
 	}()
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
 	go func() { serveErr <- server.Serve(listener) }()
+	go func() { serveErr <- local.Serve(socket) }()
 	log.Info("daemon listening", "addr", listener.Addr().String(), "home", cfg.Home)
 
 	select {
@@ -137,7 +154,7 @@ func run(log *slog.Logger) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		if err = server.Shutdown(shutdownCtx); err != nil {
+		if err = errors.Join(server.Shutdown(shutdownCtx), local.Shutdown(shutdownCtx)); err != nil {
 			err = fmt.Errorf("shut down server: %w", err)
 		}
 	}
@@ -145,6 +162,16 @@ func run(log *slog.Logger) error {
 	<-schedulerDone
 	<-flowsDone
 	return err
+}
+
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
 }
 
 // lock takes an exclusive lock that the kernel releases if the process dies.

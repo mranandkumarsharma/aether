@@ -260,6 +260,24 @@ func (s *Store) GetAgent(ctx context.Context, id string) (agent.Agent, error) {
 	return a, nil
 }
 
+// current reports whether a row exists and has not been replaced. A replaced
+// version is stored under name~version.
+func (s *Store) current(ctx context.Context, table, id string, missing error) (bool, error) {
+	var name string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM `+table+` WHERE id = ?`, id).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, missing
+	}
+	if err != nil {
+		return false, fmt.Errorf("read version: %w", err)
+	}
+	return !strings.Contains(name, "~"), nil
+}
+
+func (s *Store) IsCurrentAgent(ctx context.Context, id string) (bool, error) {
+	return s.current(ctx, "agents", id, agent.ErrNotFound)
+}
+
 // ListAgents returns the current version of each agent.
 func (s *Store) ListAgents(ctx context.Context) ([]agent.Agent, error) {
 	return s.listAgents(ctx, `SELECT `+agentColumns+` FROM agents WHERE name NOT LIKE '%~%' ORDER BY name`)

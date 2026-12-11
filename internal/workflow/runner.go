@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"aether/internal/execution"
+	"aether/internal/text"
 )
 
 // Change moves a run, and optionally one of its steps, between states. It
@@ -34,6 +35,9 @@ type Store interface {
 	// running, so that a step can never be started twice.
 	StartStep(ctx context.Context, runID string, position int, prompt string, s execution.Session, x execution.Execution) error
 	Apply(ctx context.Context, c Change) error
+	// CancelRun atomically cancels a run and its running step's execution,
+	// whose ID it returns.
+	CancelRun(ctx context.Context, runID string) (string, error)
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
 }
 
@@ -126,7 +130,8 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		}
 		switch {
 		case step.State == StepPending && step.Type == StepApproval:
-			prompt := render(d.Steps[next].Message, run.Input, outputs)
+			// A person decides on this text, so nothing in it may be hidden.
+			prompt := text.Reveal(render(d.Steps[next].Message, run.Input, outputs))
 			if len(prompt) > maxPrompt {
 				return fail("the question for step " + step.ID + " is too long")
 			}
@@ -191,22 +196,4 @@ func Decide(ctx context.Context, store Store, runID, stepID string, approve bool
 		return store.Apply(ctx, c)
 	}
 	return fmt.Errorf("%w: step %q is not waiting for approval", ErrConflict, stepID)
-}
-
-// Cancel ends a run. It returns the execution that was running, which the
-// caller must cancel.
-func Cancel(ctx context.Context, store Store, runID string) (executionID string, err error) {
-	run, steps, err := store.GetRun(ctx, runID)
-	if err != nil {
-		return "", err
-	}
-	if run.State.Terminal() {
-		return "", fmt.Errorf("%w: run is %s", ErrConflict, run.State)
-	}
-	for _, s := range steps {
-		if s.State == StepRunning {
-			executionID = s.ExecutionID
-		}
-	}
-	return executionID, store.Apply(ctx, Change{RunID: runID, RunFrom: run.State, RunTo: RunCancelled, Position: -1})
 }

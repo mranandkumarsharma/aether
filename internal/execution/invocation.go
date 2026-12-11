@@ -26,6 +26,8 @@ var invocationTransitions = map[InvocationState][]InvocationState{
 	InvocationAuthorized: {InvocationRunning, InvocationFailed},
 	// RUNNING returns to AUTHORIZED only when a read-only call is repeated.
 	InvocationRunning: {InvocationSucceeded, InvocationFailed, InvocationUnknown, InvocationAuthorized},
+	// Only a person's reconciliation moves an invocation out of UNKNOWN.
+	InvocationUnknown: {InvocationSucceeded, InvocationFailed},
 }
 
 // CanTransitionInvocation reports whether an invocation may change state.
@@ -67,14 +69,27 @@ type InvocationUpdate struct {
 	Error        string
 }
 
+// Call is one authorized request to run a tool.
+type Call struct {
+	InvocationID string
+	Name         string
+	Arguments    string
+	// Precondition comes from the approval of a tool that changes things.
+	Precondition string
+}
+
 // Tools is the Tool Runtime as the engine uses it. Invoke must enforce
 // permissions and validation itself, whatever was checked before.
 type Tools interface {
 	Definitions(a agent.Agent) []inference.ToolDefinition
-	// Info describes a registered tool.
+	// Info describes a registered tool. One that is not read-only needs
+	// approval before every call.
 	Info(name string) (version string, readOnly bool, ok bool)
 	Permitted(a agent.Agent, name string) bool
 	Validate(name, arguments string) error
-	// Invoke runs a tool. Its error text is shown to the model.
-	Invoke(ctx context.Context, a agent.Agent, name, arguments string) (string, error)
+	// Preview describes the change a call would make, for approval.
+	Preview(ctx context.Context, a agent.Agent, name, arguments string) (summary, precondition string, err error)
+	// Invoke runs a tool. Its error text is shown to the model. It returns
+	// ErrOutcomeUnknown if a side effect may have happened.
+	Invoke(ctx context.Context, a agent.Agent, c Call) (string, error)
 }

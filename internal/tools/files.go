@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"aether/internal/agent"
+	"aether/internal/execution"
 )
 
 const (
@@ -146,17 +147,23 @@ var errNotFound = errors.New("no such file or folder")
 // directory. It refuses hidden names and symbolic links. The returned name is
 // relative to the root, which the caller must close.
 func (r *Runtime) open(a agent.Agent, request string) (*os.Root, string, error) {
+	return r.openIn(a.AllowedPaths, request, false)
+}
+
+// openIn is open for a given set of directories. missingLeaf allows the final
+// name not to exist yet; its folder must.
+func (r *Runtime) openIn(paths []string, request string, missingLeaf bool) (*os.Root, string, error) {
 	segments := strings.Split(strings.TrimSuffix(request, "/"), "/")
 	for _, s := range segments {
 		if s == "" || strings.HasPrefix(s, ".") {
 			return nil, "", errors.New("path must be relative to an available folder, without hidden names or \"..\"")
 		}
 	}
-	n := slices.Index(rootNames(a.AllowedPaths), segments[0])
+	n := slices.Index(rootNames(paths), segments[0])
 	if n < 0 {
-		return nil, "", fmt.Errorf("path must start with one of: %s", strings.Join(rootNames(a.AllowedPaths), ", "))
+		return nil, "", fmt.Errorf("path must start with one of: %s", strings.Join(rootNames(paths), ", "))
 	}
-	dir := a.AllowedPaths[n]
+	dir := paths[n]
 	// The directory may have been replaced since the agent was created.
 	if resolved, err := resolveDir(dir); err != nil || resolved != dir || r.exposesData(dir) {
 		return nil, "", errors.New("that folder is no longer available")
@@ -167,9 +174,12 @@ func (r *Runtime) open(a agent.Agent, request string) (*os.Root, string, error) 
 	}
 
 	name := "."
-	for _, s := range segments[1:] {
+	for n, s := range segments[1:] {
 		name = path.Join(name, s)
 		info, err := root.Lstat(name)
+		if missingLeaf && n == len(segments)-2 && errors.Is(err, fs.ErrNotExist) {
+			break
+		}
 		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
 			root.Close()
 			return nil, "", errNotFound
@@ -178,7 +188,7 @@ func (r *Runtime) open(a agent.Agent, request string) (*os.Root, string, error) 
 	return root, name, nil
 }
 
-func (r *Runtime) listFiles(ctx context.Context, a agent.Agent, args arguments) (string, error) {
+func (r *Runtime) listFiles(ctx context.Context, a agent.Agent, args arguments, _ execution.Call) (string, error) {
 	request, _ := args["path"].(string)
 	if request == "" || request == "." {
 		return strings.Join(rootNames(a.AllowedPaths), "/\n") + "/", nil
@@ -225,7 +235,7 @@ func (r *Runtime) listFiles(ctx context.Context, a agent.Agent, args arguments) 
 	return strings.Join(lines, "\n"), nil
 }
 
-func (r *Runtime) readFile(_ context.Context, a agent.Agent, args arguments) (string, error) {
+func (r *Runtime) readFile(_ context.Context, a agent.Agent, args arguments, _ execution.Call) (string, error) {
 	request, _ := args["path"].(string)
 	offset, _ := args["offset"].(int64)
 	if offset < 0 {
@@ -279,7 +289,7 @@ func (r *Runtime) readFile(_ context.Context, a agent.Agent, args arguments) (st
 		data, info.Size()-next, next), nil
 }
 
-func (r *Runtime) searchFiles(ctx context.Context, a agent.Agent, args arguments) (string, error) {
+func (r *Runtime) searchFiles(ctx context.Context, a agent.Agent, args arguments, _ execution.Call) (string, error) {
 	query, _ := args["query"].(string)
 	if query == "" || len(query) > maxQuery {
 		return "", fmt.Errorf("query must be 1 to %d bytes", maxQuery)

@@ -26,12 +26,17 @@ import (
 
 const usage = `usage:
   aether agent create -name NAME -model PROVIDER:MODEL [-instructions TEXT]
-                      [-tools list_files,read_file,search_files -allow DIR ...]
+                      [-tools list_files,read_file,search_files,write_file]
+                      [-allow DIR ...] [-allow-write DIR ...]
   aether agent list
   aether run AGENT_NAME INPUT
   aether execution inspect EXECUTION_ID
   aether execution watch EXECUTION_ID
-  aether execution cancel EXECUTION_ID`
+  aether execution cancel EXECUTION_ID
+  aether approval list EXECUTION_ID
+  aether approval approve APPROVAL_ID
+  aether approval deny APPROVAL_ID
+  aether tool resolve INVOCATION_ID succeeded|failed`
 
 const (
 	requestTimeout   = 10 * time.Second
@@ -128,6 +133,12 @@ func run(ctx context.Context, args []string) error {
 		return inspect(ctx, args[2])
 	case command == "execution watch" && len(args) == 3:
 		return watch(ctx, args[2])
+	case command == "approval list" && len(args) == 3:
+		return listApprovals(ctx, args[2])
+	case (command == "approval approve" || command == "approval deny") && len(args) == 3:
+		return decide(ctx, args[2], args[1])
+	case command == "tool resolve" && len(args) == 4:
+		return resolve(ctx, args[2], args[3])
 	case command == "execution cancel" && len(args) == 3:
 		return cancelExecution(ctx, args[2])
 	}
@@ -148,6 +159,11 @@ func createAgent(ctx context.Context, args []string) error {
 		// The daemon requires absolute paths; resolve against this shell.
 		dir, err := filepath.Abs(v)
 		req.AllowedPaths = append(req.AllowedPaths, dir)
+		return err
+	})
+	flags.Func("allow-write", "directory write_file may change, with approval (repeatable)", func(v string) error {
+		dir, err := filepath.Abs(v)
+		req.WritePaths = append(req.WritePaths, dir)
 		return err
 	})
 	if err := flags.Parse(args); err != nil {
@@ -211,13 +227,23 @@ func runAgent(ctx context.Context, name, input string) error {
 	fmt.Fprintln(os.Stderr, "execution", x.ID)
 
 	path = "/v1/executions/" + url.PathEscape(x.ID)
+	var terminal *bufio.Reader
+	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		terminal = bufio.NewReader(os.Stdin)
+	}
 	for {
 		switch x.State {
 		case "COMPLETED":
 			fmt.Println(printable(x.Output))
 			return nil
-		case "FAILED", "CANCELLED", "RECOVERY_REQUIRED":
+		case "FAILED", "CANCELLED":
 			return fmt.Errorf("execution %s: %s %s", x.ID, x.State, x.Error)
+		case "RECOVERY_REQUIRED":
+			return fmt.Errorf("execution %s needs you to check what happened; run: aether execution inspect %s", x.ID, x.ID)
+		case "WAITING_FOR_APPROVAL":
+			if err := c.askApproval(ctx, x.ID, terminal); err != nil {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -228,6 +254,109 @@ func runAgent(ctx context.Context, name, input string) error {
 			return fmt.Errorf("check execution %s: %w", x.ID, err)
 		}
 	}
+}
+
+func (c *client) approvals(ctx context.Context, executionID string) ([]api.Approval, error) {
+	var list api.ApprovalList
+	err := c.do(ctx, http.MethodGet, "/v1/executions/"+url.PathEscape(executionID)+"/approvals", nil, &list)
+	return list.Approvals, err
+}
+
+func printApproval(a api.Approval) {
+	fmt.Fprintf(os.Stderr, "\n--- %s wants approval (%s) ---\n%s\n---\n",
+		printable(a.ToolName), a.ID, printable(a.Summary))
+}
+
+func (c *client) decide(ctx context.Context, approvalID, decision string) error {
+	var a api.Approval
+	return c.do(ctx, http.MethodPost, "/v1/approvals/"+url.PathEscape(approvalID)+"/decision",
+		api.DecisionRequest{Decision: decision}, &a)
+}
+
+// askApproval shows each pending change and asks about it. Only an explicit
+// answer decides anything; otherwise the request stays pending. input is nil
+// when there is no terminal to ask.
+func (c *client) askApproval(ctx context.Context, executionID string, input *bufio.Reader) error {
+	approvals, err := c.approvals(ctx, executionID)
+	if err != nil {
+		return err
+	}
+	for _, a := range approvals {
+		if a.State != "PENDING" {
+			continue
+		}
+		printApproval(a)
+		undecided := fmt.Errorf("left waiting. Decide with: aether approval approve %s (or deny)", a.ID)
+		if input == nil {
+			return undecided
+		}
+		fmt.Fprint(os.Stderr, "Approve this change? [y/n] ")
+		type line struct {
+			text string
+			err  error
+		}
+		answer := make(chan line, 1)
+		go func() {
+			text, err := input.ReadString('\n')
+			answer <- line{text, err}
+		}()
+		var got line
+		select {
+		case <-ctx.Done():
+			return undecided
+		case got = <-answer:
+		}
+		var decision string
+		switch strings.ToLower(strings.TrimSpace(got.text)) {
+		case "y", "yes":
+			decision = "approve"
+		case "n", "no":
+			decision = "deny"
+		}
+		if got.err != nil || decision == "" {
+			return undecided
+		}
+		return c.decide(ctx, a.ID, decision)
+	}
+	return nil
+}
+
+func listApprovals(ctx context.Context, executionID string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	approvals, err := c.approvals(ctx, executionID)
+	if err != nil {
+		return err
+	}
+	for _, a := range approvals {
+		printApproval(a)
+		fmt.Println(a.ID, a.State)
+	}
+	return nil
+}
+
+func decide(ctx context.Context, approvalID, decision string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	return c.decide(ctx, approvalID, decision)
+}
+
+func resolve(ctx context.Context, invocationID, outcome string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var i api.ToolInvocation
+	path := "/v1/tool-invocations/" + url.PathEscape(invocationID) + "/reconcile"
+	if err := c.do(ctx, http.MethodPost, path, api.ReconcileRequest{Outcome: outcome}, &i); err != nil {
+		return err
+	}
+	fmt.Println(i.State)
+	return nil
 }
 
 func inspect(ctx context.Context, executionID string) error {
@@ -272,6 +401,10 @@ func inspect(ctx context.Context, executionID string) error {
 				result = i.Error
 			}
 			fmt.Printf("  %-10s %s %s  (%s)\n", i.State, printable(i.Name), printable(i.Arguments), printable(result))
+			if i.State == "UNKNOWN" {
+				fmt.Printf("             check: %s\n             then:  aether tool resolve %s succeeded|failed\n",
+					printable(i.Observation), i.ID)
+			}
 		}
 	}
 	fmt.Println("events")

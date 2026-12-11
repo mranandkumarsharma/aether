@@ -29,7 +29,10 @@ func (noTools) Definitions(agent.Agent) []inference.ToolDefinition { return nil 
 func (noTools) Info(string) (string, bool, bool)                   { return "", false, false }
 func (noTools) Permitted(agent.Agent, string) bool                 { return false }
 func (noTools) Validate(string, string) error                      { return nil }
-func (noTools) Invoke(context.Context, agent.Agent, string, string) (string, error) {
+func (noTools) Preview(context.Context, agent.Agent, string, string) (string, string, error) {
+	return "", "", errors.New("no tools")
+}
+func (noTools) Invoke(context.Context, agent.Agent, execution.Call) (string, error) {
 	return "", errors.New("no tools")
 }
 
@@ -243,7 +246,8 @@ func TestRecoverKeepsApprovalWaits(t *testing.T) {
 			ctx := context.Background()
 			for _, tr := range []execution.Transition{
 				{From: execution.StateQueued, To: execution.StateRunning, Event: execution.EventStarted},
-				{From: execution.StateRunning, To: state, Event: "test.wait"},
+				{From: execution.StateRunning, To: execution.StateWaitingForTool, Event: "test.wait"},
+				{From: execution.StateWaitingForTool, To: state, Event: "test.wait"},
 			} {
 				tr.ExecutionID = x.ID
 				if _, err := store.Transition(ctx, tr); err != nil {

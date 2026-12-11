@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -30,12 +31,14 @@ type tool struct {
 	version     string
 	description string
 	params      []param
-	// Read-only tools may be repeated after a crash. Tools with side effects
-	// need the approval flow and are not supported yet.
+	// Read-only tools may be repeated after a crash. Any other tool needs
+	// approval for each call, and is never repeated automatically.
 	readOnly  bool
 	timeout   time.Duration
 	maxOutput int
-	run       func(ctx context.Context, a agent.Agent, args arguments) (string, error)
+	run       func(ctx context.Context, a agent.Agent, args arguments, c execution.Call) (string, error)
+	// preview is required for tools that are not read-only.
+	preview func(a agent.Agent, args arguments) (summary, precondition string, err error)
 }
 
 // arguments holds validated values: string or int64.
@@ -57,7 +60,7 @@ func New(protected string) (*Runtime, error) {
 		return nil, fmt.Errorf("resolve data directory: %w", err)
 	}
 	r := &Runtime{protected: resolved}
-	r.tools = r.fileTools()
+	r.tools = append(r.fileTools(), r.writeTool())
 	return r, nil
 }
 
@@ -82,15 +85,37 @@ func (r *Runtime) Prepare(a *agent.Agent) error {
 		}
 		seen[name] = true
 	}
-	// Every built-in tool reads files.
-	if (len(a.Tools) == 0) != (len(a.AllowedPaths) == 0) {
-		return fmt.Errorf("%w: file tools and allowed paths must be given together", agent.ErrInvalid)
+	reads, writes := false, false
+	for _, name := range a.Tools {
+		if t, _ := r.find(name); t.readOnly {
+			reads = true
+		} else {
+			writes = true
+		}
 	}
-	paths, err := r.allowedRoots(a.AllowedPaths)
+	if reads != (len(a.AllowedPaths) > 0) {
+		return fmt.Errorf("%w: tools that read files and allowed paths must be given together", agent.ErrInvalid)
+	}
+	if writes != (len(a.WritePaths) > 0) {
+		return fmt.Errorf("%w: write_file and write paths must be given together", agent.ErrInvalid)
+	}
+	readable, err := r.allowedRoots(a.AllowedPaths)
 	if err != nil {
 		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
 	}
-	a.AllowedPaths = paths
+	writable, err := r.allowedRoots(a.WritePaths)
+	if err != nil {
+		return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
+	}
+	// One folder name must never mean two places.
+	for _, w := range writable {
+		for _, p := range readable {
+			if filepath.Base(w) == filepath.Base(p) && w != p {
+				return fmt.Errorf("%w: two allowed paths are both named %q", agent.ErrInvalid, filepath.Base(w))
+			}
+		}
+	}
+	a.AllowedPaths, a.WritePaths = readable, writable
 	return nil
 }
 
@@ -118,7 +143,11 @@ func (r *Runtime) Definitions(a agent.Agent) []inference.ToolDefinition {
 			continue // Unreachable: the schema holds only strings and slices.
 		}
 		// Only folder names are sent, not their location on this machine.
-		description := t.description + " Available folders: " + strings.Join(rootNames(a.AllowedPaths), ", ") + "."
+		folders := a.AllowedPaths
+		if !t.readOnly {
+			folders = a.WritePaths
+		}
+		description := t.description + " Available folders: " + strings.Join(rootNames(folders), ", ") + "."
 		out = append(out, inference.ToolDefinition{Name: t.name, Description: description, Parameters: schema})
 	}
 	return out
@@ -187,15 +216,43 @@ func (t tool) parse(raw string) (arguments, error) {
 	return out, nil
 }
 
-// Invoke checks permission and arguments, then runs the tool within its time
-// and output limits.
-func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, name, raw string) (string, error) {
+// check applies permission and argument rules to a call.
+func (r *Runtime) check(a agent.Agent, name, raw string) (tool, arguments, error) {
 	if !r.Permitted(a, name) {
-		return "", errors.New("this agent is not allowed to use that tool")
+		return tool{}, nil, errors.New("this agent is not allowed to use that tool")
 	}
 	t, _ := r.find(name)
 	args, err := t.parse(raw)
+	return t, args, err
+}
+
+// Preview describes the change a call would make.
+func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) (string, string, error) {
+	t, args, err := r.check(a, name, raw)
 	if err != nil {
+		return "", "", err
+	}
+	if t.preview == nil {
+		return "", "", fmt.Errorf("tool %q has nothing to approve", name)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	return t.preview(a, args)
+}
+
+// Invoke checks permission and arguments, then runs the tool within its time
+// and output limits.
+func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (string, error) {
+	t, args, err := r.check(a, c.Name, c.Arguments)
+	if err != nil {
+		return "", err
+	}
+	// Fail closed: a change needs the precondition its approval recorded.
+	if !t.readOnly && c.Precondition == "" {
+		return "", errors.New("this call was not approved")
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 
@@ -208,13 +265,17 @@ func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, name, raw string) (
 	// A blocked filesystem call cannot be interrupted, so it is abandoned.
 	done := make(chan result, 1)
 	go func() {
-		output, err := t.run(ctx, a, args)
+		output, err := t.run(ctx, a, args, c)
 		done <- result{output, err}
 	}()
 	select {
 	case res := <-done:
 		return truncate(res.output, t.maxOutput), res.err
 	case <-ctx.Done():
+		if !t.readOnly {
+			// The abandoned goroutine may still make the change.
+			return "", fmt.Errorf("%w: tool did not finish: %w", execution.ErrOutcomeUnknown, ctx.Err())
+		}
 		return "", fmt.Errorf("tool did not finish: %w", ctx.Err())
 	}
 }

@@ -27,9 +27,12 @@ var transitions = map[State][]State{
 		StateCompleted, StateFailed, StateCancelled,
 		StateQueued, StateRecoveryRequired,
 	},
-	StateWaitingForModel:    {StateRunning, StateQueued, StateFailed, StateCancelled, StateRecoveryRequired},
-	StateWaitingForTool:     {StateRunning, StateQueued, StateFailed, StateCancelled, StateRecoveryRequired},
-	StateWaitingForApproval: {StateRunning, StateWaitingForTool, StateFailed, StateCancelled, StateRecoveryRequired},
+	StateWaitingForModel: {StateRunning, StateQueued, StateFailed, StateCancelled, StateRecoveryRequired},
+	StateWaitingForTool: {
+		StateRunning, StateWaitingForApproval, StateQueued,
+		StateFailed, StateCancelled, StateRecoveryRequired,
+	},
+	StateWaitingForApproval: {StateQueued, StateFailed, StateCancelled},
 	StateRecoveryRequired:   {StateQueued, StateFailed, StateCancelled},
 }
 

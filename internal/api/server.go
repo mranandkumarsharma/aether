@@ -31,15 +31,19 @@ type Store interface {
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
 	ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]execution.Event, error)
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
+	ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error)
 }
 
-// Permissions validates what an agent definition asks to access.
-type Permissions interface {
+// ToolRuntime validates agent permissions and describes unknown outcomes.
+type ToolRuntime interface {
 	Prepare(a *agent.Agent) error
+	Observe(a agent.Agent, name, arguments string) string
 }
 
-type Creator interface {
+type Engine interface {
 	Create(ctx context.Context, agentID, input string) (execution.Execution, error)
+	Decide(ctx context.Context, approvalID string, approve bool) (execution.Approval, error)
+	Reconcile(ctx context.Context, invocationID string, succeeded bool) (execution.ToolInvocation, error)
 }
 
 type Scheduler interface {
@@ -49,10 +53,10 @@ type Scheduler interface {
 
 type Server struct {
 	Store     Store
-	Engine    Creator
+	Engine    Engine
 	Scheduler Scheduler
 	Providers execution.Providers
-	Tools     Permissions
+	Tools     ToolRuntime
 	Token     string
 	Log       *slog.Logger
 	// Stop, when closed, ends open event streams.
@@ -71,6 +75,9 @@ func (s *Server) Handler() http.Handler {
 	private.HandleFunc("POST /v1/executions/{id}/cancel", s.cancelExecution)
 	private.HandleFunc("GET /v1/executions/{id}/events", s.listEvents)
 	private.HandleFunc("GET /v1/executions/{id}/tool-invocations", s.listInvocations)
+	private.HandleFunc("GET /v1/executions/{id}/approvals", s.listApprovals)
+	private.HandleFunc("POST /v1/approvals/{id}/decision", s.decide)
+	private.HandleFunc("POST /v1/tool-invocations/{id}/reconcile", s.reconcile)
 
 	root := http.NewServeMux()
 	root.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -104,6 +111,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Tools = append(a.Tools, req.Tools...)
 	a.AllowedPaths = append(a.AllowedPaths, req.AllowedPaths...)
+	a.WritePaths = append(a.WritePaths, req.WritePaths...)
 	if err := s.Tools.Prepare(&a); err != nil {
 		s.error(w, err)
 		return
@@ -213,7 +221,13 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listInvocations(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if _, err := s.Store.GetExecution(r.Context(), id); err != nil {
+	x, err := s.Store.GetExecution(r.Context(), id)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	a, err := s.Store.GetAgent(r.Context(), x.AgentID)
+	if err != nil {
 		s.error(w, err)
 		return
 	}
@@ -224,13 +238,68 @@ func (s *Server) listInvocations(w http.ResponseWriter, r *http.Request) {
 	}
 	out := ToolInvocationList{ToolInvocations: make([]ToolInvocation, 0, len(invocations))}
 	for _, i := range invocations {
-		out.ToolInvocations = append(out.ToolInvocations, ToolInvocation{
-			ID: i.ID, Name: i.Name, Version: i.Version, Arguments: i.Arguments,
-			State: string(i.State), Output: i.Output, Error: i.Error,
-			CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
-		})
+		item := toInvocation(i)
+		if i.State == execution.InvocationUnknown {
+			item.Observation = s.Tools.Observe(a, i.Name, i.Arguments)
+		}
+		out.ToolInvocations = append(out.ToolInvocations, item)
 	}
 	s.respond(w, http.StatusOK, out)
+}
+
+func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.Store.GetExecution(r.Context(), id); err != nil {
+		s.error(w, err)
+		return
+	}
+	approvals, err := s.Store.ListApprovals(r.Context(), id)
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	out := ApprovalList{Approvals: make([]Approval, 0, len(approvals))}
+	for _, a := range approvals {
+		out.Approvals = append(out.Approvals, toApproval(a))
+	}
+	s.respond(w, http.StatusOK, out)
+}
+
+func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
+	var req DecisionRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	// Only the exact words count; anything else decides nothing.
+	if req.Decision != "approve" && req.Decision != "deny" {
+		s.fail(w, http.StatusBadRequest, "invalid_request", `decision must be "approve" or "deny"`)
+		return
+	}
+	a, err := s.Engine.Decide(r.Context(), r.PathValue("id"), req.Decision == "approve")
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	s.Scheduler.Wake()
+	s.respond(w, http.StatusOK, toApproval(a))
+}
+
+func (s *Server) reconcile(w http.ResponseWriter, r *http.Request) {
+	var req ReconcileRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	if req.Outcome != "succeeded" && req.Outcome != "failed" {
+		s.fail(w, http.StatusBadRequest, "invalid_request", `outcome must be "succeeded" or "failed"`)
+		return
+	}
+	i, err := s.Engine.Reconcile(r.Context(), r.PathValue("id"), req.Outcome == "succeeded")
+	if err != nil {
+		s.error(w, err)
+		return
+	}
+	s.Scheduler.Wake()
+	s.respond(w, http.StatusOK, toInvocation(i))
 }
 
 // decode reads exactly one JSON object with only known fields.
@@ -257,7 +326,8 @@ func (s *Server) error(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, agent.ErrInvalid), errors.Is(err, inference.ErrUnknownProvider):
 		s.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
-	case errors.Is(err, agent.ErrNotFound), errors.Is(err, execution.ErrNotFound):
+	case errors.Is(err, agent.ErrNotFound), errors.Is(err, execution.ErrNotFound),
+		errors.Is(err, execution.ErrApprovalNotFound), errors.Is(err, execution.ErrToolNotFound):
 		s.fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, agent.ErrExists), errors.Is(err, execution.ErrConflict):
 		s.fail(w, http.StatusConflict, "conflict", err.Error())

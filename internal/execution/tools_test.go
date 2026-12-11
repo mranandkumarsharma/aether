@@ -193,28 +193,23 @@ func TestLoopLimits(t *testing.T) {
 // stuck blocks the first invocation until its context ends.
 type stuck struct {
 	execution.Tools
-	readOnly bool
-	started  chan struct{}
-	calls    *atomic.Int32
+	started chan struct{}
+	calls   *atomic.Int32
 }
 
-func (s stuck) Info(string) (string, bool, bool) { return "1", s.readOnly, true }
-
-func (s stuck) Invoke(ctx context.Context, a agent.Agent, name, args string) (string, error) {
+func (s stuck) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (string, error) {
 	if s.calls.Add(1) == 1 {
 		close(s.started)
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	return s.Tools.Invoke(ctx, a, name, args)
+	return s.Tools.Invoke(ctx, a, c)
 }
 
-// interrupt shuts the engine down while a tool is running, then recovers.
-func interrupt(t *testing.T, readOnly bool) (fixture, *atomic.Int32) {
-	t.Helper()
+func TestInterruptedReadOnlyToolIsRepeated(t *testing.T) {
 	started, calls := make(chan struct{}), new(atomic.Int32)
 	f := withFiles(t, askThenAnswer(call("read_file", `{"path":"notes/a.txt"}`)),
-		func(inner execution.Tools) execution.Tools { return stuck{inner, readOnly, started, calls} },
+		func(inner execution.Tools) execution.Tools { return stuck{inner, started, calls} },
 		execution.DefaultLimits(), "read_file")
 	ctx, shutdown := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -233,45 +228,8 @@ func interrupt(t *testing.T, readOnly bool) (fixture, *atomic.Int32) {
 	if err := f.engine.Run(context.Background(), f.x.ID); err != nil {
 		t.Fatal(err)
 	}
-	return f, calls
-}
-
-func TestInterruptedReadOnlyToolIsRepeated(t *testing.T) {
-	f, calls := interrupt(t, true)
 	got := get(t, f.store, f.x.ID)
 	if got.State != execution.StateCompleted || !strings.Contains(got.Output, "pear") || calls.Load() != 2 {
 		t.Fatalf("state = %s, output = %q, calls = %d", got.State, got.Output, calls.Load())
-	}
-}
-
-func TestInterruptedSideEffectIsNeverRepeated(t *testing.T) {
-	f, calls := interrupt(t, false)
-	if got := get(t, f.store, f.x.ID).State; got != execution.StateRecoveryRequired {
-		t.Fatalf("state = %s", got)
-	}
-	if got := f.invocations(t)[0].State; got != execution.InvocationUnknown || calls.Load() != 1 {
-		t.Fatalf("invocation = %s, calls = %d", got, calls.Load())
-	}
-}
-
-func TestCancelDuringTool(t *testing.T) {
-	started, calls := make(chan struct{}), new(atomic.Int32)
-	f := withFiles(t, askThenAnswer(call("read_file", `{"path":"notes/a.txt"}`)),
-		func(inner execution.Tools) execution.Tools { return stuck{inner, false, started, calls} },
-		execution.DefaultLimits(), "read_file")
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	done := make(chan error, 1)
-	go func() { done <- f.engine.Run(ctx, f.x.ID) }()
-	<-started
-	if _, err := f.engine.Cancel(context.Background(), f.x.ID); err != nil {
-		t.Fatal(err)
-	}
-	stop()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if got := f.invocations(t)[0].State; got != execution.InvocationUnknown {
-		t.Fatalf("cancelled side effect = %s, want UNKNOWN", got)
 	}
 }

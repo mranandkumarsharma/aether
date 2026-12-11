@@ -3,8 +3,8 @@
 A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
 and [docs/architecture.md](docs/architecture.md).
 
-**Status:** step 3. Agents can use Groq or Gemini models and three read-only
-file tools, and their events can be streamed.
+**Status:** step 4. Agents can use Groq or Gemini models, read files, and
+write files with your approval.
 
 ## Requirements
 
@@ -80,6 +80,43 @@ only with data you are happy to share.
 ./bin/aether execution watch <execution-id>
 ```
 
+## Let an agent write files
+
+```bash
+./bin/aether agent create -name writer -model groq:openai/gpt-oss-120b \
+    -tools read_file,write_file \
+    -allow ./examples/notes -allow-write ./examples/drafts
+./bin/aether run writer "Summarise notes/project.md into drafts/summary.txt"
+```
+
+`run` shows the lines that would be added and removed, then asks. Only `y`
+approves. Anything other than `y` or `n` leaves the request waiting:
+
+```bash
+./bin/aether approval list <execution-id>
+./bin/aether approval approve <approval-id>   # or: deny
+```
+
+-   Every write needs its own approval, which survives restarts.
+-   If the file changes after you are asked, nothing is written.
+-   `-allow` never permits writing; `-allow-write` never permits reading.
+-   `write_file` replaces whole text files up to 12 KiB. It cannot delete,
+    create folders, change executable or hidden files, or replace files over
+    16 KiB.
+-   Time spent waiting for you does not count against `-max-duration`.
+
+### If the outcome of a write is unknown
+
+If the daemon stops during a write, Aether does not retry. The execution waits
+in `RECOVERY_REQUIRED`:
+
+```bash
+./bin/aether execution inspect <execution-id>   # shows what the file looks like
+./bin/aether tool resolve <invocation-id> succeeded   # or: failed
+```
+
+A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
+
 ## File tools
 
 -   `list_files`, `read_file`, and `search_files` only reach folders given with `-allow`. The
@@ -131,7 +168,7 @@ go test -race ./...
 -   Each execution starts a new session; earlier runs are not carried over.
 -   Model replies arrive whole; only execution events are streamed.
 -   `run` still polls; use `execution watch` to follow events.
--   No tool can change anything yet; approvals arrive in step 4.
--   A run that needs recovery cannot yet be resolved; step 4 adds that.
+-   No tool can delete files or run commands.
+-   Approvals do not expire.
 -   Agents cannot be updated or deleted, and history is never pruned.
 -   The agent list and the execution queue are not paginated or capped.

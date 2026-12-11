@@ -14,7 +14,7 @@ Every endpoint except `GET /v1/health` requires
 | Method and path                      | Request body                      | Success             |
 | ------------------------------------ | --------------------------------- | ------------------- |
 | `GET /v1/health`                     |                                   | `200` `{"status"}`  |
-| `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?}` | `201` Agent |
+| `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?}` | `201` Agent |
 | `GET /v1/agents`                     |                                   | `200` `{agents}`    |
 | `GET /v1/agents/{id}`                |                                   | `200` Agent         |
 | `POST /v1/agents/{id}/executions`    | `{input}`                         | `202` Execution     |
@@ -22,12 +22,19 @@ Every endpoint except `GET /v1/health` requires
 | `POST /v1/executions/{id}/cancel`    |                                   | `200` Execution     |
 | `GET /v1/executions/{id}/events`     | query `after=<sequence>`          | `200` `{events}`    |
 | `GET /v1/executions/{id}/tool-invocations` |                             | `200` `{tool_invocations}` |
+| `GET /v1/executions/{id}/approvals`  |                                   | `200` `{approvals}` |
+| `POST /v1/approvals/{id}/decision`   | `{decision: "approve" \| "deny"}` | `200` Approval      |
+| `POST /v1/tool-invocations/{id}/reconcile` | `{outcome: "succeeded" \| "failed"}` | `200` Tool invocation |
 
 -   `name` is 1-64 letters, digits, `-` or `_`, and unique.
 -   `model` is `provider:model`. Providers: `groq`, `gemini`, `fake`.
--   `tools` may contain `list_files`, `read_file`, and `search_files`. They require
-    `allowed_paths`: up to 10 absolute directories with different, non-hidden
-    names, none containing Aether's data directory.
+-   `tools` may contain `list_files`, `read_file`, and `search_files`, which
+    require `allowed_paths`, and `write_file`, which requires `write_paths`.
+    Each list holds up to 10 absolute, non-hidden directories, none containing
+    Aether's data directory. A folder name may only refer to one directory.
+-   A decision applies once. Deciding a settled approval, or reconciling an
+    invocation that is not `UNKNOWN`, returns `409`. Neither endpoint runs a
+    tool directly; the execution is queued to continue.
 -   Request bodies are limited to 1 MiB. Unknown fields are rejected.
 -   An events page holds at most 500 events. Repeat with `after` set to the last
     sequence received until the page is empty.
@@ -48,10 +55,15 @@ At most 20 streams may be open; further requests get `429`.
 ## Objects
 
 **Agent:** `id`, `name`, `version`, `instructions`, `model`, `tools`,
-`allowed_paths`, `created_at`.
+`allowed_paths`, `write_paths`, `created_at`.
+
+**Approval:** `id`, `execution_id`, `invocation_id`, `tool_name`, `arguments`,
+`summary` (the change, written by Aether), `state` (`PENDING`, `APPROVED`,
+`DENIED`, `CANCELLED`), `created_at`, `decided_at?`.
 
 **Tool invocation:** `id`, `name`, `version`, `arguments` (the model's raw
-text), `state`, `output?`, `error?`, `created_at`, `updated_at`. States are
+text), `state`, `output?`, `error?`, `observation?` (for `UNKNOWN` only),
+`created_at`, `updated_at`. States are
 listed in `docs/architecture.md` section 6.5.
 
 **Execution:** `id`, `agent_id`, `agent_version`, `session_id`, `state`,
@@ -76,6 +88,9 @@ and `CANCELLED` are final.
 | `execution.tools_completed`   | `{}`                                        |
 | `tool.requested`, `tool.authorized`, `tool.started`, `tool.succeeded` | `{invocation_id, name}` |
 | `tool.failed`, `tool.denied`, `tool.unknown` | `{invocation_id, name, error}` |
+| `tool.reconciled`             | `{invocation_id, name, outcome}`            |
+| `approval.requested`          | `{approval_id, invocation_id, name}`        |
+| `approval.approved`, `approval.denied` | `{approval_id, invocation_id}`     |
 | `execution.completed`         | `{}`                                        |
 | `execution.failed`            | `{error}`                                   |
 | `execution.cancelled`         | `{}`                                        |

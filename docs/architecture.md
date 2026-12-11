@@ -552,8 +552,6 @@ parentheses is the latest point at which each must be decided.
     (step 5).
 -   Provider capability negotiation. Both adapters support everything the
     engine uses so far, so decide this when a feature differs.
--   Approval UX for CLI-only v0.1 (step 4).
--   Checkpoint serialization format (step 4).
 -   Event retention and deletion (step 5).
 
 Decided in step 1:
@@ -578,6 +576,21 @@ Decided in step 2:
     restart. Any other becomes `UNKNOWN`.
 -   **Context size:** only the most recent tool results are sent back to
     the model, within a byte limit. The stored history keeps all of them.
+
+Decided in step 4:
+
+-   **Approvals:** one per tool invocation, bound to its arguments and to
+    the file's contents at the time of asking. Waiting is durable, does
+    not expire, and does not count against the duration limit.
+-   **Approval UX:** the CLI shows the difference and asks; only an
+    explicit yes approves.
+-   **Checkpoints:** none yet. State is rebuilt from the event journal,
+    tool invocations, and approvals, which the execution limits keep
+    small. Add checkpoints when rebuilding becomes costly.
+-   **Unknown outcomes:** a person reconciles them. Aether reports how the
+    file compares but does not decide, and never repeats the call.
+-   **Writes:** atomic replacement, so a file holds either the old or the
+    new contents.
 
 Decided in step 3:
 

@@ -34,7 +34,10 @@ type Agent struct {
 	Tools []string
 	// AllowedPaths are the only directories its file tools may read.
 	AllowedPaths []string
-	CreatedAt    time.Time
+	// WritePaths are the only directories it may change, and then only with
+	// approval. Read access does not imply write access.
+	WritePaths []string
+	CreatedAt  time.Time
 }
 
 // New validates the definition and returns version 1 of an agent.
@@ -47,6 +50,7 @@ func New(name, instructions, model string) (Agent, error) {
 		Model:        model,
 		Tools:        []string{},
 		AllowedPaths: []string{},
+		WritePaths:   []string{},
 		CreatedAt:    time.Now().UTC(),
 	}
 	if !namePattern.MatchString(name) {

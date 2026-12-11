@@ -10,7 +10,9 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("execution not found")
+	ErrNotFound         = errors.New("execution not found")
+	ErrApprovalNotFound = errors.New("approval not found")
+	ErrToolNotFound     = errors.New("tool invocation not found")
 	// ErrConflict means the execution was not in the expected state.
 	ErrConflict          = errors.New("execution state conflict")
 	ErrInvalidTransition = errors.New("invalid execution state transition")
@@ -36,6 +38,8 @@ type Execution struct {
 	// StartedAt is when the execution first ran. It is zero before then and is
 	// not reset by recovery, so the duration limit survives restarts.
 	StartedAt time.Time
+	// Paused is time spent waiting for a person, which the limit excludes.
+	Paused time.Duration
 }
 
 type EventType string
@@ -54,6 +58,10 @@ const (
 	EventWaitingForTool   EventType = "execution.waiting_for_tool"
 	EventToolsCompleted   EventType = "execution.tools_completed"
 	EventToolRequested    EventType = "tool.requested"
+	EventToolReconciled   EventType = "tool.reconciled"
+	EventApprovalWanted   EventType = "approval.requested"
+	EventApprovalGranted  EventType = "approval.approved"
+	EventApprovalDenied   EventType = "approval.denied"
 )
 
 // EventSchemaVersion is the payload version written with new events.
@@ -80,6 +88,8 @@ type Transition struct {
 	Error   string
 	// Invocations are recorded atomically with the transition.
 	Invocations []ToolInvocation
+	// Approval is recorded atomically with the transition.
+	Approval *Approval
 }
 
 // Store persists executions and their events.
@@ -97,6 +107,15 @@ type Store interface {
 	// WAITING_FOR_TOOL, and records the event. It returns ErrConflict if
 	// either record is not in the expected state.
 	UpdateInvocation(ctx context.Context, u InvocationUpdate) error
+	GetApproval(ctx context.Context, id string) (Approval, error)
+	// ApprovalFor returns the approval of an invocation, if there is one.
+	ApprovalFor(ctx context.Context, invocationID string) (Approval, bool, error)
+	// Decide atomically settles a pending approval, authorizes or denies its
+	// invocation, and queues the execution.
+	Decide(ctx context.Context, approvalID string, approve bool) (Approval, error)
+	// Reconcile atomically settles an UNKNOWN invocation, and queues the
+	// execution if it was waiting only for that.
+	Reconcile(ctx context.Context, invocationID string, succeeded bool) (ToolInvocation, error)
 	// ListInvocations returns invocations in the order they were requested.
 	ListInvocations(ctx context.Context, executionID string) ([]ToolInvocation, error)
 	// ListEvents returns events with a sequence greater than after, in order.

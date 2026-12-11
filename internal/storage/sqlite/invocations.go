@@ -127,6 +127,12 @@ func closeInvocations(ctx context.Context, tx *sql.Tx, executionID string, now t
 	if err != nil {
 		return err
 	}
+	_, err = tx.ExecContext(ctx,
+		`UPDATE approvals SET state = ?, decided_at = ? WHERE execution_id = ? AND state = ?`,
+		execution.ApprovalCancelled, now.UnixNano(), executionID, execution.ApprovalPending)
+	if err != nil {
+		return fmt.Errorf("cancel approvals: %w", err)
+	}
 	const message = "execution ended before the tool finished"
 	for _, i := range invocations {
 		if !i.State.Pending() {

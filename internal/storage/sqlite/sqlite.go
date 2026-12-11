@@ -129,19 +129,20 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 
 type row interface{ Scan(...any) error }
 
-const agentColumns = `id, name, version, instructions, model, tools, allowed_paths, created_at`
+const agentColumns = `id, name, version, instructions, model, tools, allowed_paths, write_paths, created_at`
 
 func scanAgent(r row) (agent.Agent, error) {
 	var a agent.Agent
 	var created int64
-	var tools, paths string
-	if err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Instructions, &a.Model, &tools, &paths, &created); err != nil {
+	var tools, paths, writes string
+	if err := r.Scan(&a.ID, &a.Name, &a.Version, &a.Instructions, &a.Model, &tools, &paths, &writes, &created); err != nil {
 		return a, err
 	}
 	a.CreatedAt = fromNanos(created)
 	if err := errors.Join(
 		json.Unmarshal([]byte(tools), &a.Tools),
 		json.Unmarshal([]byte(paths), &a.AllowedPaths),
+		json.Unmarshal([]byte(writes), &a.WritePaths),
 	); err != nil {
 		return a, fmt.Errorf("decode agent permissions: %w", err)
 	}
@@ -157,9 +158,13 @@ func (s *Store) CreateAgent(ctx context.Context, a agent.Agent) error {
 	if err != nil {
 		return fmt.Errorf("encode allowed paths: %w", err)
 	}
+	writes, err := json.Marshal(a.WritePaths)
+	if err != nil {
+		return fmt.Errorf("encode write paths: %w", err)
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Name, a.Version, a.Instructions, a.Model, string(tools), string(paths), a.CreatedAt.UnixNano())
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Name, a.Version, a.Instructions, a.Model, string(tools), string(paths), string(writes), a.CreatedAt.UnixNano())
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: agents.name") {
 		return fmt.Errorf("%w: %q", agent.ErrExists, a.Name)
 	}
@@ -197,14 +202,14 @@ func (s *Store) ListAgents(ctx context.Context) ([]agent.Agent, error) {
 	return out, rows.Err()
 }
 
-const executionColumns = `id, agent_id, agent_version, session_id, state, input, output, error, created_at, updated_at, started_at`
+const executionColumns = `id, agent_id, agent_version, session_id, state, input, output, error, created_at, updated_at, started_at, paused_nanos`
 
 func scanExecution(r row) (execution.Execution, error) {
 	var x execution.Execution
 	var created, updated int64
 	var started sql.NullInt64
 	err := r.Scan(&x.ID, &x.AgentID, &x.AgentVersion, &x.SessionID, &x.State,
-		&x.Input, &x.Output, &x.Error, &created, &updated, &started)
+		&x.Input, &x.Output, &x.Error, &created, &updated, &started, &x.Paused)
 	x.CreatedAt, x.UpdatedAt = fromNanos(created), fromNanos(updated)
 	if started.Valid {
 		x.StartedAt = fromNanos(started.Int64)
@@ -277,55 +282,73 @@ func (s *Store) ListExecutions(ctx context.Context, states ...execution.State) (
 
 func (s *Store) Transition(ctx context.Context, t execution.Transition) (execution.Execution, error) {
 	var out execution.Execution
-	if !execution.CanTransition(t.From, t.To) {
-		return out, fmt.Errorf("%w: %s to %s", execution.ErrInvalidTransition, t.From, t.To)
-	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		now := time.Now().UTC()
-		var startedAt any
-		if t.To == execution.StateRunning {
-			startedAt = now.UnixNano()
-		}
-		res, err := tx.ExecContext(ctx,
-			`UPDATE executions
-			 SET state = ?, output = ?, error = ?, updated_at = ?, started_at = COALESCE(started_at, ?)
-			 WHERE id = ? AND state = ?`,
-			t.To, t.Output, t.Error, now.UnixNano(), startedAt, t.ExecutionID, t.From)
-		if err != nil {
-			return fmt.Errorf("update execution: %w", err)
-		}
-		changed, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("update execution: %w", err)
-		}
-		out, err = scanExecution(tx.QueryRowContext(ctx,
-			`SELECT `+executionColumns+` FROM executions WHERE id = ?`, t.ExecutionID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return execution.ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read execution: %w", err)
-		}
-		if changed == 0 {
-			return fmt.Errorf("%w: expected %s, found %s", execution.ErrConflict, t.From, out.State)
-		}
-		if t.To.Terminal() {
-			if err := closeInvocations(ctx, tx, t.ExecutionID, now); err != nil {
-				return err
-			}
-		}
-		if err := insertInvocations(ctx, tx, t.Invocations); err != nil {
-			return err
-		}
-		if err := appendEvent(ctx, tx, t.ExecutionID, t.Event, t.Payload, now); err != nil {
-			return err
-		}
-		return appendRequested(ctx, tx, t.Invocations, now)
+		var err error
+		out, err = transition(ctx, tx, t)
+		return err
 	})
 	if err != nil {
 		return execution.Execution{}, err
 	}
 	return out, nil
+}
+
+// transition changes state and records everything that goes with it, within
+// the caller's transaction.
+func transition(ctx context.Context, tx *sql.Tx, t execution.Transition) (execution.Execution, error) {
+	var out execution.Execution
+	if !execution.CanTransition(t.From, t.To) {
+		return out, fmt.Errorf("%w: %s to %s", execution.ErrInvalidTransition, t.From, t.To)
+	}
+	now := time.Now().UTC()
+	var startedAt any
+	if t.To == execution.StateRunning {
+		startedAt = now.UnixNano()
+	}
+	waiting := t.To == execution.StateWaitingForApproval || t.To == execution.StateRecoveryRequired
+	res, err := tx.ExecContext(ctx,
+		`UPDATE executions
+		 SET state = ?, output = ?, error = ?, updated_at = ?, started_at = COALESCE(started_at, ?),
+		     paused_nanos = paused_nanos + CASE WHEN ? THEN 0 ELSE COALESCE(? - paused_at, 0) END,
+		     paused_at = CASE WHEN ? THEN COALESCE(paused_at, ?) END
+		 WHERE id = ? AND state = ?`,
+		t.To, t.Output, t.Error, now.UnixNano(), startedAt,
+		waiting, now.UnixNano(), waiting, now.UnixNano(), t.ExecutionID, t.From)
+	if err != nil {
+		return out, fmt.Errorf("update execution: %w", err)
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return out, fmt.Errorf("update execution: %w", err)
+	}
+	out, err = scanExecution(tx.QueryRowContext(ctx,
+		`SELECT `+executionColumns+` FROM executions WHERE id = ?`, t.ExecutionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, execution.ErrNotFound
+	}
+	if err != nil {
+		return out, fmt.Errorf("read execution: %w", err)
+	}
+	if changed == 0 {
+		return out, fmt.Errorf("%w: expected %s, found %s", execution.ErrConflict, t.From, out.State)
+	}
+	if t.To.Terminal() {
+		if err := closeInvocations(ctx, tx, t.ExecutionID, now); err != nil {
+			return out, err
+		}
+	}
+	if err := insertInvocations(ctx, tx, t.Invocations); err != nil {
+		return out, err
+	}
+	if t.Approval != nil {
+		if err := insertApproval(ctx, tx, *t.Approval); err != nil {
+			return out, err
+		}
+	}
+	if err := appendEvent(ctx, tx, t.ExecutionID, t.Event, t.Payload, now); err != nil {
+		return out, err
+	}
+	return out, appendRequested(ctx, tx, t.Invocations, now)
 }
 
 // appendEvent assigns the next sequence number within the caller's transaction.

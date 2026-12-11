@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"aether/internal/agent"
+	"aether/internal/execution"
 )
 
 func write(t *testing.T, path, content string) {
@@ -57,7 +58,7 @@ func setup(t *testing.T) (*Runtime, agent.Agent, string) {
 }
 
 func invoke(r *Runtime, a agent.Agent, name, args string) (string, error) {
-	return r.Invoke(context.Background(), a, name, args)
+	return r.Invoke(context.Background(), a, execution.Call{Name: name, Arguments: args})
 }
 
 func TestReadAndList(t *testing.T) {
@@ -209,7 +210,8 @@ func TestToolTimeout(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	r.tools = []tool{{name: "list_files", timeout: 20 * time.Millisecond, maxOutput: 10,
-		run: func(context.Context, agent.Agent, arguments) (string, error) {
+		readOnly: true,
+		run: func(context.Context, agent.Agent, arguments, execution.Call) (string, error) {
 			<-release
 			return "", nil
 		}}}

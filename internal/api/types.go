@@ -16,6 +16,7 @@ type CreateAgentRequest struct {
 	Model        string   `json:"model"`
 	Tools        []string `json:"tools,omitempty"`
 	AllowedPaths []string `json:"allowed_paths,omitempty"`
+	WritePaths   []string `json:"write_paths,omitempty"`
 }
 
 type Agent struct {
@@ -26,6 +27,7 @@ type Agent struct {
 	Model        string    `json:"model"`
 	Tools        []string  `json:"tools"`
 	AllowedPaths []string  `json:"allowed_paths"`
+	WritePaths   []string  `json:"write_paths"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -51,6 +53,33 @@ type Execution struct {
 	StartedAt    *time.Time `json:"started_at,omitempty"`
 }
 
+type Approval struct {
+	ID           string     `json:"id"`
+	ExecutionID  string     `json:"execution_id"`
+	InvocationID string     `json:"invocation_id"`
+	ToolName     string     `json:"tool_name"`
+	Arguments    string     `json:"arguments"`
+	Summary      string     `json:"summary"`
+	State        string     `json:"state"`
+	CreatedAt    time.Time  `json:"created_at"`
+	DecidedAt    *time.Time `json:"decided_at,omitempty"`
+}
+
+type ApprovalList struct {
+	Approvals []Approval `json:"approvals"`
+}
+
+// DecisionRequest settles an approval. Decision is "approve" or "deny".
+type DecisionRequest struct {
+	Decision string `json:"decision"`
+}
+
+// ReconcileRequest records what really happened to an UNKNOWN invocation.
+// Outcome is "succeeded" or "failed".
+type ReconcileRequest struct {
+	Outcome string `json:"outcome"`
+}
+
 type ToolInvocation struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
@@ -61,6 +90,8 @@ type ToolInvocation struct {
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Observation helps a person reconcile an UNKNOWN invocation.
+	Observation string `json:"observation,omitempty"`
 }
 
 type ToolInvocationList struct {
@@ -92,7 +123,7 @@ func toAgent(a agent.Agent) Agent {
 	return Agent{
 		ID: a.ID, Name: a.Name, Version: a.Version,
 		Instructions: a.Instructions, Model: a.Model, Tools: a.Tools,
-		AllowedPaths: a.AllowedPaths, CreatedAt: a.CreatedAt,
+		AllowedPaths: a.AllowedPaths, WritePaths: a.WritePaths, CreatedAt: a.CreatedAt,
 	}
 }
 
@@ -121,6 +152,25 @@ func publicPayload(e execution.Event) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return data
+}
+
+func toApproval(a execution.Approval) Approval {
+	out := Approval{
+		ID: a.ID, ExecutionID: a.ExecutionID, InvocationID: a.InvocationID, ToolName: a.ToolName,
+		Arguments: a.Arguments, Summary: a.Summary, State: string(a.State), CreatedAt: a.CreatedAt,
+	}
+	if !a.DecidedAt.IsZero() {
+		out.DecidedAt = &a.DecidedAt
+	}
+	return out
+}
+
+func toInvocation(i execution.ToolInvocation) ToolInvocation {
+	return ToolInvocation{
+		ID: i.ID, Name: i.Name, Version: i.Version, Arguments: i.Arguments,
+		State: string(i.State), Output: i.Output, Error: i.Error,
+		CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
+	}
 }
 
 func toExecution(x execution.Execution) Execution {

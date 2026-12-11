@@ -349,7 +349,7 @@ func TestWriteAccessRefusalsNameTheAgent(t *testing.T) {
 			retired(writes("scribe", "agent_s1", shared)), writes("scribe", "agent_s2", other)}, `an earlier version of the agent "scribe"`},
 		{"an earlier version of itself", runs(shared), []agent.Agent{retired(writes("runner", "agent_old", shared))}, "an earlier version of this agent"},
 		{"a writer registered over a runner", writes("scribe", "agent_s", shared), []agent.Agent{
-			retired(runs(shared))}, `holds tool code of the removed agent "runner"`},
+			retired(runs(shared))}, `overlaps tool code of the removed agent "runner"`},
 		{"folders that do not meet", runs(shared), []agent.Agent{writes("scribe", "agent_s", other)}, ""},
 	}
 	for _, c := range cases {

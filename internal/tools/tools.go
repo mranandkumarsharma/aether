@@ -376,10 +376,10 @@ func (r *Runtime) CheckWriteAccess(a agent.Agent, others []agent.Agent) error {
 	for _, o := range others {
 		who := describe(o, a, others)
 		if w, c, found := overlap(a.WritePaths, CodeDirs(o)); found {
-			return fmt.Errorf("%w: write folder %q holds tool code of %s, in %q", agent.ErrInvalid, w, who, c)
+			return fmt.Errorf("%w: write folder %q overlaps tool code of %s, in %q", agent.ErrInvalid, w, who, c)
 		}
 		if w, c, found := overlap(o.WritePaths, CodeDirs(a)); found {
-			return fmt.Errorf("%w: %s may write to %q, which holds code this agent would run (%q); "+
+			return fmt.Errorf("%w: %s may write to %q, which overlaps tool code this agent would run (%q); "+
 				"Aether never runs code from a folder an agent could write to, so use another folder",
 				agent.ErrInvalid, who, w, c)
 		}

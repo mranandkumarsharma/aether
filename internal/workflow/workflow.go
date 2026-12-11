@@ -83,6 +83,20 @@ type Step struct {
 	// its own, fails. The variables error and error_step describe the failure,
 	// and the run carries on after this step.
 	OnError []Step `json:"on_error,omitempty"`
+
+	// Retry makes an agent or tool step try again after a failure that could
+	// not have changed anything.
+	Retry *Retry `json:"retry,omitempty"`
+}
+
+// Retry says how often a failed step is tried again, and how long to wait
+// between tries. A try is repeated only when the failed one made no tool call
+// that was not read-only, so a retry never repeats a side effect.
+type Retry struct {
+	// Max is how many more tries follow the first, from 1 to 5.
+	Max int `json:"max"`
+	// Wait is the pause before each try, such as 30s. It is 10s if empty.
+	Wait string `json:"wait,omitempty"`
 }
 
 // Definition is an immutable version of a workflow.
@@ -170,4 +184,17 @@ const (
 	// maxPasses bounds the step records of one run, so a loop cannot fill the
 	// database.
 	maxPasses = 500
+
+	maxRetries       = 5
+	minRetryWait     = time.Second
+	maxRetryWait     = time.Hour
+	defaultRetryWait = 10 * time.Second
 )
+
+// Pause is how long to wait before a try.
+func (r Retry) Pause() time.Duration {
+	if d, err := time.ParseDuration(r.Wait); err == nil {
+		return d
+	}
+	return defaultRetryWait
+}

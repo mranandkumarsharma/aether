@@ -64,8 +64,8 @@ func (sc *scope) template(text string) error {
 // fields lists the optional fields each type may use, besides id and type and
 // the on_error handler, which any step may have.
 var fields = map[StepType][]string{
-	StepAgent:       {"agent", "input"},
-	StepTool:        {"agent", "tool", "arguments"},
+	StepAgent:       {"agent", "input", "retry"},
+	StepTool:        {"agent", "tool", "arguments", "retry"},
 	StepApproval:    {"message"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepIfElse:      {"condition", "then", "else"},
@@ -104,6 +104,7 @@ func present(s *Step) []string {
 	add("max_iterations", s.MaxIterations != 0)
 	add("duration", s.Duration != "")
 	add("until", s.Until != "")
+	add("retry", s.Retry != nil)
 	return out
 }
 
@@ -165,6 +166,17 @@ func (sc *scope) step(s *Step, depth int) error {
 			}
 		}
 		return nil
+	}
+
+	if s.Retry != nil {
+		if s.Retry.Max < 1 || s.Retry.Max > maxRetries {
+			return fail("retry max must be from 1 to %d", maxRetries)
+		}
+		if w := s.Retry.Wait; w != "" {
+			if d, err := time.ParseDuration(w); err != nil || d < minRetryWait || d > maxRetryWait {
+				return fail("retry wait must be from %s to %s, such as 30s", minRetryWait, maxRetryWait)
+			}
+		}
 	}
 
 	switch s.Type {

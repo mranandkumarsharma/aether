@@ -78,6 +78,11 @@ ignore_case?}`. `op` is `equals`, `not_equals`, `contains`, `not_contains`,
 `is_not_empty`. Text fields may use `{{input}}`, `{{steps.ID.output}}`, and
 `{{vars.NAME}}`; the whole design is in `docs/design-workflows.md`.
 
+An agent or tool step may have `retry`, `{max, wait?}`: `max` is 1 to 5 more
+tries and `wait` a pause of `1s` to `1h` (10s if absent). A try is repeated only
+if it changed nothing; see `docs/design-workflows.md`. A step waiting to try
+again is `SLEEPING` with `wake_at` and the reason in `error`.
+
 A trigger is `{id, type: "timer", every, input?, enabled?}`; `every` is from
 `1m` to `168h`, and nothing fires until `enabled` is true.
 

@@ -237,6 +237,8 @@ def check(url, work):
         tool.get_by_label("Agent", exact=True).select_option("assistant")
         tool.get_by_label("Tool", exact=True).select_option("read_file")
         tool.locator("textarea").fill('{"path": "work/note.txt"}')
+        tool.get_by_label("Tries again", exact=True).fill("2")
+        tool.get_by_label("Pause between tries", exact=True).fill("5s")
         add("agent")
         expect(page.locator(".step.agent")).to_have_count(2)
         last = page.locator(".step.agent").last
@@ -251,6 +253,10 @@ def check(url, work):
         triggers = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
             Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].triggers""")
         assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True}], triggers
+        retry = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
+            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].steps
+            .map((s) => s.retry || null)""")
+        assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
         expect(page.locator("#list")).to_contain_text("⏰")
         page.get_by_placeholder("Input for this run").fill("go")
         page.get_by_role("button", name="Run workflow").click()

@@ -31,6 +31,8 @@ type State struct {
 	Open *int `json:"open,omitempty"`
 	// Work counts the control steps carried out.
 	Work int `json:"work"`
+	// Retries is how many times the open step has been tried again.
+	Retries int `json:"retries,omitempty"`
 }
 
 // Frame is one block being carried out.
@@ -358,7 +360,7 @@ func (p *Program) leave(st *State, env Env) (failed string, err error) {
 
 // Settle records that the step record at position finished well.
 func (p *Program) Settle(st *State, stepID string, position int) {
-	st.Open = nil
+	st.Open, st.Retries = nil, 0
 	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool {
 		if st.Outputs == nil {
 			st.Outputs = map[string]int{}
@@ -367,13 +369,21 @@ func (p *Program) Settle(st *State, stepID string, position int) {
 	}
 }
 
+// RetryPolicy returns the retry setting of a step, if it has one.
+func (p *Program) RetryPolicy(stepID string) (Retry, bool) {
+	if s := p.steps[stepID]; s != nil && s.Retry != nil {
+		return *s.Retry, true
+	}
+	return Retry{}, false
+}
+
 // Fail records that a step failed. If a handler catches it, the run goes on
 // and Fail returns false. Otherwise the run fails, with the returned action.
 //
 // A handler catches failures of its own step and of anything inside it that has
 // no handler nearer. One that is already running catches nothing more.
 func (p *Program) Fail(st *State, stepID, message string) (Action, bool) {
-	st.Open = nil
+	st.Open, st.Retries = nil, 0
 	running := map[string]bool{}
 	candidates := []string{stepID}
 	for i := len(st.Stack) - 1; i >= 0; i-- {

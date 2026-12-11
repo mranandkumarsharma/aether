@@ -58,6 +58,7 @@ type Store interface {
 	// whose ID it returns.
 	CancelRun(ctx context.Context, runID string) (string, error)
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
+	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 }
 
 // Starter creates the records for a new execution without storing them.
@@ -166,9 +167,23 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		if !found {
 			return fmt.Errorf("the run's open step record %d is missing", *st.Open)
 		}
-		settled, failure, err := r.settle(ctx, &row, now)
+		// A step that failed harmlessly waits to be tried again.
+		if row.State == StepSleeping && (row.Type == StepAgent || row.Type == StepTool) {
+			if now.Before(row.WakeAt) {
+				return nil
+			}
+			return r.tryAgain(ctx, move, st, row)
+		}
+		settled, failure, harmless, err := r.settle(ctx, &row, now)
 		if err != nil || (!settled && failure == "") {
 			return err
+		}
+		if retry, ok := p.RetryPolicy(row.ID); failure != "" && harmless && ok && st.Retries < retry.Max {
+			st.Retries++
+			row.State, row.WakeAt = StepSleeping, now.Add(retry.Pause())
+			row.Error = fmt.Sprintf("try %d of %d failed, trying again: %s", st.Retries, retry.Max+1, failure)
+			move.Write, move.Engine = append(move.Write, row), st
+			return r.store.Advance(ctx, move)
 		}
 		if failure != "" {
 			row.State, row.Error = StepFailed, failure
@@ -236,27 +251,75 @@ func (r *Runner) finish(ctx context.Context, move Advance, st State, a Action) e
 	return r.store.Advance(ctx, move)
 }
 
+// tryAgain starts a new execution for a step whose pause is over. The step's
+// record keeps its place and takes the new execution.
+func (r *Runner) tryAgain(ctx context.Context, move Advance, st State, row RunStep) error {
+	var session execution.Session
+	var x execution.Execution
+	var err error
+	if row.Type == StepTool {
+		tool, args, _ := strings.Cut(row.Prompt, " ")
+		session, x, err = r.starter.PrepareTool(ctx, row.AgentID, tool, args)
+	} else {
+		session, x, err = r.starter.Prepare(ctx, row.AgentID, row.Prompt)
+	}
+	if err != nil {
+		return err
+	}
+	row.State, row.WakeAt, row.Error, row.ExecutionID = StepRunning, time.Time{}, "", x.ID
+	move.Write, move.Engine = append(move.Write, row), st
+	move.Start = &Start{Session: session, Execution: x}
+	if err := r.store.Advance(ctx, move); err != nil {
+		return err
+	}
+	r.wakeWork()
+	return nil
+}
+
 // settle looks at the step record the run waits for. It says whether the step
-// has finished, and if it failed, why.
-func (r *Runner) settle(ctx context.Context, row *RunStep, now time.Time) (settled bool, failure string, err error) {
+// has finished, and if it failed, why. A failure is harmless if the step ended
+// in failure, not by being cancelled or left uncertain, and made no tool call
+// that was not read-only, so doing it again repeats no side effect.
+func (r *Runner) settle(ctx context.Context, row *RunStep, now time.Time) (settled bool, failure string, harmless bool, err error) {
 	switch row.State {
 	case StepRunning:
 		x, err := r.store.GetExecution(ctx, row.ExecutionID)
 		if err != nil {
-			return false, "", err
+			return false, "", false, err
 		}
 		switch x.State {
 		case execution.StateCompleted:
 			row.Output = x.Output
-			return true, "", nil
+			return true, "", false, nil
 		case execution.StateFailed, execution.StateCancelled:
-			// Never retried: the step may already have changed something.
-			return false, fmt.Sprintf("ended %s: %s", x.State, x.Error), nil
+			harmless := false
+			if x.State == execution.StateFailed {
+				if harmless, err = r.changedNothing(ctx, x.ID); err != nil {
+					return false, "", false, err
+				}
+			}
+			return false, fmt.Sprintf("ended %s: %s", x.State, x.Error), harmless, nil
 		}
 	case StepSleeping:
-		return !now.Before(row.WakeAt), "", nil
+		return !now.Before(row.WakeAt), "", false, nil
 	}
-	return false, "", nil
+	return false, "", false, nil
+}
+
+// changedNothing says whether an execution made no tool call that was not
+// read-only and might have taken effect. A call that was only requested never
+// began. Anything else, including a denied or failed call, counts as a change.
+func (r *Runner) changedNothing(ctx context.Context, executionID string) (bool, error) {
+	calls, err := r.store.ListInvocations(ctx, executionID)
+	if err != nil {
+		return false, fmt.Errorf("read tool calls: %w", err)
+	}
+	for _, c := range calls {
+		if !c.ReadOnly && c.State != execution.InvocationRequested {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func find(rows []RunStep, position int) (RunStep, bool) {

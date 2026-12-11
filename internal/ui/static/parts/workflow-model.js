@@ -4,8 +4,8 @@
 // are sent.
 
 export const FIELDS = {
-  agent: ["agent", "input"],
-  tool: ["agent", "tool", "arguments"],
+  agent: ["agent", "input", "retry"],
+  tool: ["agent", "tool", "arguments", "retry"],
   approval: ["message"],
   set_variable: ["name", "value", "value_type"],
   if_else: ["condition", "then", "else"],
@@ -36,6 +36,7 @@ export function newStep(type, id) {
     id, type, agent: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
     mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
     body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
+    retry_max: 0, retry_wait: "",
   };
 }
 
@@ -67,6 +68,10 @@ export function fromDefinition(s) {
   if (s.format) step.format = s.format;
   if (s.max_items) step.max_items = s.max_items;
   if (s.max_iterations) step.max_iterations = s.max_iterations;
+  if (s.retry) {
+    step.retry_max = s.retry.max;
+    step.retry_wait = s.retry.wait || "";
+  }
   if (s.condition) {
     step.mode = s.condition.any && s.condition.any.length ? "any" : "all";
     step.rows = (s.condition[step.mode] || []).map((c) => ({ ...blankRow(), ...c }));
@@ -100,6 +105,11 @@ export function toDefinition(step) {
         throw new Error("The arguments of " + step.id + " must be a JSON object, such as {\"path\": \"notes/a.md\"}");
       }
       if (Object.keys(args).length) out.arguments = args;
+    } else if (field === "retry") {
+      if (Number(step.retry_max) > 0) {
+        out.retry = { max: Number(step.retry_max) };
+        if (step.retry_wait.trim()) out.retry.wait = step.retry_wait.trim();
+      }
     } else if (["then", "else", "body"].includes(field)) {
       if (step[field].length) out[field] = step[field].map(toDefinition);
     } else if (field === "max_items" || field === "max_iterations") {

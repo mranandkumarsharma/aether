@@ -85,7 +85,21 @@ export function addStep(ctx, steps) {
   } }));
 }
 
+// retryFields lets a step that failed without changing anything try again.
+function retryFields(step) {
+  const tries = bound(el("input", { type: "number", min: 0, max: 5, "aria-label": "Tries again" }), step, "retry_max");
+  const pause = bound(el("input", { type: "text", placeholder: "10s", "aria-label": "Pause between tries" }), step, "retry_wait");
+  return [el("div", { class: "two" },
+    field("Tries again if it fails (0 to 5)", tries),
+    field("Pause between tries, such as 30s", pause)),
+  el("p", { class: "muted" }, "Only if the failed try changed nothing. Anything that may have changed something is never repeated.")];
+}
+
 function fieldsOf(ctx, step) {
+  return [...fieldsFor(ctx, step), ...(step.type === "agent" || step.type === "tool" ? retryFields(step) : [])];
+}
+
+function fieldsFor(ctx, step) {
   switch (step.type) {
     case "agent": {
       const choose = el("select", { "aria-label": "Agent" }, el("option", { value: "" }, "Choose an agent…"),

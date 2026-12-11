@@ -137,8 +137,16 @@ and picked up by the runner.
 | Sleeping | It wakes when the time has come, even after a restart. |
 | Waiting for a person | Still waiting. |
 
-An agent step that fails is never retried: it may already have changed something.
-It goes to `on_error`, or fails the run.
+An agent or tool step that fails goes to `on_error`, or fails the run, unless it
+has `retry`: `{"max": 1 to 5, "wait": "10s"}`, a pause of 1 second to 1 hour.
+A failed try is repeated only if it changed nothing: it ended in failure (not
+cancelled, not `UNKNOWN`) and every tool call it made was read-only or never
+began. A call that changed something, was denied, or failed counts as a change,
+so a retry never repeats a side effect and never asks a person the same
+question again. While it waits the step shows as `SLEEPING`, with why the try
+failed; the same record takes each new execution, and the count is kept in the
+run's state, so a restart carries on where it was. Cancelling the run stops it.
+When the tries run out, the step fails as it would without `retry`.
 
 Runs begun before this engine existed have no state. The runner works it out
 from their step records and carries on.
@@ -197,6 +205,7 @@ this Mac, and Aether listens only on loopback.
 | Text of a step | 16 KiB; a prompt, 256 KiB |
 | Tool arguments | 32 KiB |
 | Sleep | 7 days |
+| Retries of a step | 5, each after 1 second to 1 hour |
 | Timers on a workflow | 5, each 1 minute to 7 days |
 
 ## 7. API and page
@@ -246,5 +255,5 @@ Its checks are advice; the daemon's check has the last word.
 ## 11. Left out
 
 Parallel routes, `go_back`, sub-workflows, `cron` expressions and time zones,
-webhook and event triggers, retry policies, and a step that sends mail or
+webhook and event triggers, and a step that sends mail or
 messages. Each can be added on this design; none is needed for it to work.

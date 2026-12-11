@@ -247,8 +247,9 @@ step), and `{{vars.NAME}}`.
     by the workflow.
 -   A run uses the agent and workflow versions current when it started, and
     carries on after a restart without repeating a step.
--   A failed step fails the run, or goes to its `on_error` steps. Steps are
-    never retried automatically.
+-   A failed step fails the run, or goes to its `on_error` steps. An agent or
+    tool step with `retry` is tried again, but only if the failed try changed
+    nothing; anything that may have changed something is never repeated.
 -   A **timer** starts a run every so often, but only while Aether is running,
     and only once it is switched on. It does not catch up on times missed, and
     waits while its last run is going.

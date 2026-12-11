@@ -163,8 +163,18 @@ approvals, and can be opened from the step. It records its parent and its depth.
 
 -   The step is done when the child completes, and its answer
     (`{{steps.ID.output}}`) is the answer of the child's last agent, tool, or
-    workflow step, or empty. Variables are not shared; the input is the only way in
-    and the answer the only way out.
+    workflow step, or empty.
+-   Variables are not shared, but they can be passed on purpose. A workflow
+    declares `params`, up to 16 names that are variables of its runs, each an empty
+    text unless given. A workflow step may give values in `with` (name to text,
+    which may use placeholders) and take variables back in `returns`, up to 16
+    each. A returned variable is copied, with its type, into the calling run after
+    the child completes, and is usable by the steps after it. Values given are text.
+    When saving, a `with` name must be a param of the named workflow and a
+    `returns` name a variable it can set (a param, a `set_variable`, or one
+    that one of its own workflow steps takes back); at run time, a param the
+    newest version no longer has, or a variable it did not in the end set, fails the
+    step with that said. Changing params makes a new version of the workflow.
 -   If the child fails or is cancelled, the step fails with the child's error,
     and an `on_error` handler may catch it. A step cannot be retried, since the
     child may have changed things.

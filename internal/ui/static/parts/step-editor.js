@@ -4,7 +4,7 @@ import { area, button, el, field, filled, textBox } from "../core/dom.js";
 import { api } from "../core/api.js";
 import { act } from "../core/page.js";
 import { modelName } from "./words.js";
-import { COMPARISONS, freeStepId, isUnary, newStep, references, renameReferences, scopes, toDefinition } from "./workflow-model.js";
+import { COMPARISONS, freeStepId, isUnary, newStep, names_, references, renameReferences, scopes, toDefinition } from "./workflow-model.js";
 
 const MAX_CONDITIONS = 10;
 
@@ -176,6 +176,8 @@ function fieldsFor(ctx, step) {
       choose.value = step.workflow;
       choose.addEventListener("change", () => { step.workflow = choose.value; });
       return [field("Workflow", choose), text(ctx, step, step, "input", "Input for it", 3),
+        text(ctx, step, step, "with", "Values for its params, one per line as name = value", 2),
+        field("Variables to take back, separated by commas", bound(textBox("greeting, count"), step, "returns")),
         el("p", { class: "muted" }, "Runs as a run of its own, which you can open, and waits for it. It uses the newest saved version, and its last answer is this step's answer.")];
     }
     case "approval":
@@ -258,7 +260,7 @@ export function stepList(ctx, steps, minimum = 0) {
 
 // editorContext prepares what the cards need for the draft as it is now.
 export function editorContext(draft, agents, kinds, changed, workflows) {
-  return { draft, agents, kinds, changed, workflows, scopes: scopes(draft.steps) };
+  return { draft, agents, kinds, changed, workflows, scopes: scopes(draft.steps, names_(draft.params)) };
 }
 
 const MAX_TIMERS = 5;

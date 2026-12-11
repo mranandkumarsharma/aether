@@ -8,7 +8,7 @@ import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { addStep, editorContext, stepList, timerActivity, triggerEditor } from "../parts/step-editor.js";
-import { fromDefinition, newStep, toDefinition } from "../parts/workflow-model.js";
+import { fromDefinition, names_, newStep, toDefinition } from "../parts/workflow-model.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
 // redrawing never loses what you typed.
@@ -20,7 +20,8 @@ function newDraft(key, definition) {
   const triggers = (definition ? definition.triggers : []).map((t) => ({
     input: "", enabled: false, every: "", cron: "", zone: "", ...t, kind: t.cron ? "cron" : "every",
   }));
-  return { key, id: definition ? definition.id : "", name: definition ? definition.name : "", steps, triggers, version: 0 };
+  const params = definition ? definition.params.join(", ") : "";
+  return { key, id: definition ? definition.id : "", name: definition ? definition.name : "", params, steps, triggers, version: 0 };
 }
 
 function changed() {
@@ -71,7 +72,7 @@ function editor(agentList, nodeKinds, workflowList, activity) {
       if (t.enabled) out.enabled = true;
       return out;
     });
-    const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), steps: draft.steps.map(toDefinition), triggers });
+    const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), params: names_(draft.params), steps: draft.steps.map(toDefinition), triggers });
     // Kept on the draft, since saving redraws the page.
     draft = newDraft(saved.id, saved);
     draft.saved = "Saved, version " + saved.version;
@@ -91,6 +92,8 @@ function editor(agentList, nodeKinds, workflowList, activity) {
     draft.id && startBox(draft.id),
     !agentList.length && el("div", { class: "card attention" }, "Create an agent first, on the Agents page."),
     field("Name", name),
+    field("Params: variables another workflow may give it, separated by commas (each is empty if not given)",
+      bound(textBox("who, topic"), draft, "params")),
     triggerEditor(context),
     activity.length > 0 && timerActivity(activity),
     el("h3", {}, "Steps"),

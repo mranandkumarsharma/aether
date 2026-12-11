@@ -235,6 +235,40 @@ func TestOneStepCanBeTriedAlone(t *testing.T) {
 	}
 }
 
+func TestWorkflowParamsAndVariablesPassedBetweenWorkflows(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	inner := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"inner","params":["who"],"steps":[{"id":"v","type":"set_variable","name":"greeting","value":"hi {{vars.who}}"}]}`), http.StatusOK)
+	if len(inner.Params) != 1 || inner.Params[0] != "who" {
+		t.Fatalf("params = %v", inner.Params)
+	}
+	for body, want := range map[string]string{
+		`{"name":"a","steps":[{"id":"s","type":"workflow","workflow":"inner","input":"x","with":{"nobody":"x"}}]}`: "no param",
+		`{"name":"a","steps":[{"id":"s","type":"workflow","workflow":"inner","input":"x","returns":["missing"]}]}`: "never sets",
+		`{"name":"a","params":["Bad Name"],"steps":[{"id":"s","type":"stop"}]}`:                                    "param",
+		`{"name":"a","steps":[{"id":"s","type":"agent","agent":"e","input":"x","with":{"who":"x"}}]}`:              "does not use with",
+	} {
+		rec := call(h, "PUT", "/v1/workflows", "secret", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want it to mention %q", body, rec.Code, rec.Body, want)
+		}
+	}
+	outer := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"outer","steps":[{"id":"s","type":"workflow","workflow":"inner","input":"x","with":{"who":"{{input}}"},"returns":["greeting"]}]}`), http.StatusOK)
+	runner := workflow.NewRunner(s.Store, s.Engine.(*execution.Engine), func() {}, s.Log)
+	run := decodeAs[WorkflowRun](t, call(h, "POST", "/v1/workflows/"+outer.ID+"/runs", "secret", `{"input":"Ann"}`), http.StatusAccepted)
+	for range 4 {
+		if err := runner.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := decodeAs[WorkflowRun](t, call(h, "GET", "/v1/workflow-runs/"+run.ID, "secret", ""), http.StatusOK)
+	if got.State != "COMPLETED" || got.Variables["greeting"] != `"hi Ann"` {
+		t.Fatalf("run = %s, variables %v", got.State, got.Variables)
+	}
+}
+
 func TestTimersShowWhatTheyDid(t *testing.T) {
 	s := newServer(t)
 	h := s.Handler()

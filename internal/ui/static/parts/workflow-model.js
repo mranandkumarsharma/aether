@@ -6,7 +6,7 @@
 export const FIELDS = {
   agent: ["agent", "input", "retry"],
   tool: ["agent", "tool", "arguments", "retry"],
-  workflow: ["workflow", "input"],
+  workflow: ["workflow", "input", "with", "returns"],
   approval: ["message"],
   set_variable: ["name", "value", "value_type"],
   if_else: ["condition", "then", "else"],
@@ -34,7 +34,7 @@ const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false 
 
 export function newStep(type, id) {
   return {
-    id, type, agent: "", workflow: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
+    id, type, agent: "", workflow: "", with: "", returns: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
     mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
     body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
     retry_max: 0, retry_wait: "",
@@ -63,6 +63,8 @@ export function fromDefinition(s) {
   for (const field of ["agent", "workflow", "input", "message", "name", "value", "items", "as", "duration", "until"]) {
     if (s[field] != null) step[field] = s[field];
   }
+  if (s.with) step.with = Object.entries(s.with).map(([k, v]) => k + " = " + v).join("\n");
+  if (s.returns) step.returns = s.returns.join(", ");
   if (s.tool) step.tool = s.tool;
   if (s.arguments) step.arguments = JSON.stringify(s.arguments, null, 2);
   if (s.value_type) step.value_type = s.value_type;
@@ -106,6 +108,19 @@ export function toDefinition(step) {
         throw new Error("The arguments of " + step.id + " must be a JSON object, such as {\"path\": \"notes/a.md\"}");
       }
       if (Object.keys(args).length) out.arguments = args;
+    } else if (field === "with") {
+      const given = {};
+      for (const line of step.with.split("\n").filter((l) => l.trim())) {
+        const at = line.indexOf("=");
+        if (at < 1 || !line.slice(0, at).trim()) {
+          throw new Error("In " + step.id + ", write each value as name = value, on its own line.");
+        }
+        given[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+      }
+      if (Object.keys(given).length) out.with = given;
+    } else if (field === "returns") {
+      const names = names_(step.returns);
+      if (names.length) out.returns = names;
     } else if (field === "retry") {
       if (Number(step.retry_max) > 0) {
         out.retry = { max: Number(step.retry_max) };
@@ -123,6 +138,9 @@ export function toDefinition(step) {
   return out;
 }
 
+// names_ reads names separated by commas or spaces.
+export const names_ = (text) => String(text || "").split(/[\s,]+/).filter(Boolean);
+
 const loopNames = (step) => {
   const as = step.as || "item";
   return [as, as + "_index"];
@@ -130,9 +148,9 @@ const loopNames = (step) => {
 
 // What each step may refer to, reading the steps in the order they run. This
 // follows the daemon's own check, which has the last word.
-export function scopes(root) {
+export function scopes(root, params = []) {
   const found = new Map();
-  const outputs = [], variables = [];
+  const outputs = [], variables = [...params];
   const visit = (steps, locals) => {
     for (const s of steps) {
       found.set(s, { outputs: [...outputs], variables: [...variables], locals: [...locals] });
@@ -142,6 +160,9 @@ export function scopes(root) {
       visit(s.body, [...locals, ...loop]);
       if (s.type === "agent" || s.type === "tool" || s.type === "workflow") outputs.push(s.id);
       if (s.type === "set_variable" && s.name && !variables.includes(s.name)) variables.push(s.name);
+      if (s.type === "workflow") {
+        for (const name of names_(s.returns)) if (!variables.includes(name)) variables.push(name);
+      }
       visit(s.on_error, [...locals, "error", "error_step", ...loop]);
     }
   };
@@ -164,7 +185,7 @@ export function renameReferences(root, from, to) {
   const old = "{{steps." + from + ".output}}", next = "{{steps." + to + ".output}}";
   const swap = (text) => (typeof text === "string" ? text.split(old).join(next) : text);
   for (const s of allSteps(root)) {
-    for (const field of ["input", "message", "value", "items", "until"]) s[field] = swap(s[field]);
+    for (const field of ["input", "message", "value", "items", "until", "with"]) s[field] = swap(s[field]);
     for (const row of s.rows) {
       row.left = swap(row.left);
       row.right = swap(row.right);

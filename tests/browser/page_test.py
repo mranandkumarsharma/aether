@@ -286,6 +286,7 @@ def check(url, work):
         # A step that runs that workflow as a run of its own, and takes its answer.
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("wrapper")
+        page.get_by_placeholder("who, topic").fill("who, topic")
         page.get_by_label("Agent", exact=True).first.select_option("echoer")
         add("workflow")
         inner = page.locator(".step.workflow")
@@ -293,6 +294,10 @@ def check(url, work):
         inner.locator("textarea").first.fill("{{input}}")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        params = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
+            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows
+            .find((w) => w.name === "wrapper").params""")
+        assert params == ["who", "topic"], params
         page.get_by_placeholder("Input for this run").fill("wrapped")
         page.get_by_role("button", name="Run workflow").click()
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")

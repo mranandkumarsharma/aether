@@ -13,14 +13,17 @@ import (
 	"aether/internal/workflow"
 )
 
-const workflowColumns = `id, name, version, steps, triggers, created_at`
+const workflowColumns = `id, name, version, steps, triggers, created_at, params`
 
 func scanWorkflow(r row) (workflow.Definition, error) {
 	var d workflow.Definition
-	var steps, triggers string
+	var steps, triggers, params string
 	var created int64
-	if err := r.Scan(&d.ID, &d.Name, &d.Version, &steps, &triggers, &created); err != nil {
+	if err := r.Scan(&d.ID, &d.Name, &d.Version, &steps, &triggers, &created, &params); err != nil {
 		return d, err
+	}
+	if err := json.Unmarshal([]byte(params), &d.Params); err != nil {
+		return d, fmt.Errorf("decode workflow params: %w", err)
 	}
 	if err := json.Unmarshal([]byte(triggers), &d.Triggers); err != nil {
 		return d, fmt.Errorf("decode workflow triggers: %w", err)
@@ -44,6 +47,10 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 	if err != nil {
 		return d, fmt.Errorf("encode workflow: %w", err)
 	}
+	params, err := json.Marshal(append([]string{}, d.Params...))
+	if err != nil {
+		return d, fmt.Errorf("encode workflow: %w", err)
+	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		current, err := scanWorkflow(tx.QueryRowContext(ctx,
 			`SELECT `+workflowColumns+` FROM workflows WHERE name = ?`, d.Name))
@@ -60,7 +67,11 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 			if err != nil {
 				return fmt.Errorf("encode workflow: %w", err)
 			}
-			if string(old) == string(steps) && string(oldTriggers) == string(triggers) {
+			oldParams, err := json.Marshal(append([]string{}, current.Params...))
+			if err != nil {
+				return fmt.Errorf("encode workflow: %w", err)
+			}
+			if string(old) == string(steps) && string(oldTriggers) == string(triggers) && string(oldParams) == string(params) {
 				d = current
 				return nil
 			}
@@ -70,8 +81,8 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 				return fmt.Errorf("retire workflow version: %w", err)
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO workflows (`+workflowColumns+`) VALUES (?, ?, ?, ?, ?, ?)`,
-			d.ID, d.Name, d.Version, string(steps), string(triggers), d.CreatedAt.UnixNano())
+		_, err = tx.ExecContext(ctx, `INSERT INTO workflows (`+workflowColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			d.ID, d.Name, d.Version, string(steps), string(triggers), d.CreatedAt.UnixNano(), string(params))
 		if err != nil {
 			return fmt.Errorf("insert workflow: %w", err)
 		}

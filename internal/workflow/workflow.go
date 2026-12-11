@@ -52,8 +52,12 @@ type Step struct {
 	Tool      string         `json:"tool,omitempty"`
 	Arguments map[string]any `json:"arguments,omitempty"`
 	// Workflow is the name of the workflow a workflow step runs, with Input as
-	// the input of that run.
-	Workflow string `json:"workflow,omitempty"`
+	// the input of that run. With gives values for the variables that workflow
+	// declares as params, written as text that may use placeholders, and Returns
+	// names variables of that workflow to take back as variables of this one.
+	Workflow string            `json:"workflow,omitempty"`
+	With     map[string]string `json:"with,omitempty"`
+	Returns  []string          `json:"returns,omitempty"`
 	// Message is what an approval step asks, or why a fail step stops the run.
 	Message string `json:"message,omitempty"`
 
@@ -106,11 +110,14 @@ type Retry struct {
 
 // Definition is an immutable version of a workflow.
 type Definition struct {
-	ID        string
-	Name      string
-	Version   int
-	Steps     []Step
-	Triggers  []Trigger
+	ID       string
+	Name     string
+	Version  int
+	Steps    []Step
+	Triggers []Trigger
+	// Params names the variables a run of this workflow may be given by a
+	// workflow step that runs it. Each is an empty text unless given.
+	Params    []string
 	CreatedAt time.Time
 }
 
@@ -198,6 +205,10 @@ const (
 
 	// maxSubDepth is how many runs may sit inside one another.
 	maxSubDepth = 3
+
+	// maxParams bounds the params of a workflow, and the with and returns of a
+	// step.
+	maxParams = 16
 
 	maxRetries       = 5
 	minRetryWait     = time.Second

@@ -58,11 +58,13 @@ type Program struct {
 	steps  map[string]*Step
 	// where gives the block that holds each step.
 	where map[string]string
+	// params are the variables the workflow is given when it starts.
+	params []string
 }
 
 // Compile prepares a definition, which must have been validated.
 func Compile(d Definition) *Program {
-	p := &Program{blocks: map[string][]Step{"": d.Steps}, steps: map[string]*Step{}, where: map[string]string{}}
+	p := &Program{blocks: map[string][]Step{"": d.Steps}, steps: map[string]*Step{}, where: map[string]string{}, params: d.Params}
 	var index func(key string, steps []Step)
 	index = func(key string, steps []Step) {
 		for i := range steps {
@@ -82,7 +84,23 @@ func Compile(d Definition) *Program {
 
 // Initial is the state of a run about to begin.
 func (p *Program) Initial(agents map[string]string) State {
-	return State{Agents: agents, Stack: []Frame{{}}}
+	st := State{Agents: agents, Stack: []Frame{{}}}
+	// A param is an empty text until a workflow step gives it a value.
+	for _, name := range p.params {
+		_ = st.set(name, mustJSON(""))
+	}
+	return st
+}
+
+// HasParam says whether the workflow declares a param.
+func (p *Program) HasParam(name string) bool { return slices.Contains(p.params, name) }
+
+// Give sets a param to a text, as when a workflow step runs the workflow.
+func (p *Program) Give(st *State, name, value string) error {
+	if !p.HasParam(name) {
+		return fmt.Errorf("the workflow has no param %q", name)
+	}
+	return st.set(name, mustJSON(value))
 }
 
 // Resume returns the state of a run. A run begun before runs kept a state has
@@ -149,8 +167,10 @@ type Action struct {
 	AgentID string
 	// Tool is the tool of an ActionTool.
 	Tool string
-	// Workflow is the name of the workflow of an ActionWorkflow.
+	// Workflow is the name of the workflow of an ActionWorkflow, and With the
+	// values it is given for its params.
 	Workflow string
+	With     map[string]string
 	Until    time.Time
 }
 
@@ -295,7 +315,16 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		if len(text) > maxPrompt {
 			return nil, errors.New("the input is too long")
 		}
-		return &Action{Kind: ActionWorkflow, StepID: s.ID, Type: s.Type, Text: text, Workflow: s.Workflow}, nil
+		with := make(map[string]string, len(s.With))
+		for name, template := range s.With {
+			if with[name], err = sc.Render(template); err != nil {
+				return nil, err
+			}
+			if len(with[name]) > maxVariableBytes {
+				return nil, fmt.Errorf("the value given for %q is larger than %d KiB", name, maxVariableBytes>>10)
+			}
+		}
+		return &Action{Kind: ActionWorkflow, StepID: s.ID, Type: s.Type, Text: text, Workflow: s.Workflow, With: with}, nil
 
 	case StepApproval:
 		text, err := sc.Render(s.Message)

@@ -95,7 +95,12 @@ event first, at most 20 of each. `outcome` is `STARTED`, `SKIPPED` (the last run
 was still going), or `FAILED` (`detail` says why). `next_at` is present once an
 enabled timer has been seen running.
 
-A `workflow` step is `{id, type: "workflow", workflow, input}`: it makes a run of
+A workflow may declare `params`, up to 16 variable names. A `workflow` step may
+have `with`, `{name: text}` giving those params (the text may use placeholders),
+and `returns`, a list of the child's variables to copy back as variables of the
+caller; a param not given is an empty text.
+
+A `workflow` step is `{id, type: "workflow", workflow, input, with?, returns?}`: it makes a run of
 the newest version of the workflow named `workflow`, which must exist when it is
 saved, and waits. Its answer is the child's last agent, tool, or workflow
 answer. The child run has `parent_run_id`; the step has `child_run_id`, and

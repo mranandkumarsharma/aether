@@ -66,7 +66,7 @@ func (sc *scope) template(text string) error {
 var fields = map[StepType][]string{
 	StepAgent:       {"agent", "input", "retry"},
 	StepTool:        {"agent", "tool", "arguments", "retry"},
-	StepWorkflow:    {"workflow", "input"},
+	StepWorkflow:    {"workflow", "input", "with", "returns"},
 	StepApproval:    {"message"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepIfElse:      {"condition", "then", "else"},
@@ -88,6 +88,8 @@ func present(s *Step) []string {
 	}
 	add("agent", s.Agent != "")
 	add("workflow", s.Workflow != "")
+	add("with", len(s.With) > 0)
+	add("returns", len(s.Returns) > 0)
 	add("input", s.Input != "")
 	add("tool", s.Tool != "")
 	add("arguments", len(s.Arguments) > 0)
@@ -112,10 +114,25 @@ func present(s *Step) []string {
 
 // New validates a definition.
 func New(workflowName string, steps []Step, triggers ...Trigger) (Definition, error) {
+	return NewWithParams(workflowName, nil, steps, triggers...)
+}
+
+// NewWithParams validates a definition that declares params: variables that
+// are set when it starts, so that steps may use them.
+func NewWithParams(workflowName string, params []string, steps []Step, triggers ...Trigger) (Definition, error) {
 	if !name.MatchString(workflowName) {
 		return Definition{}, fmt.Errorf("%w: name must be 1-64 letters, digits, '-' or '_'", ErrInvalid)
 	}
 	sc := &scope{outputs: map[string]bool{}, vars: map[string]bool{}, ids: map[string]bool{}}
+	if len(params) > maxParams {
+		return Definition{}, fmt.Errorf("%w: a workflow has at most %d params", ErrInvalid, maxParams)
+	}
+	for _, p := range params {
+		if !variable.MatchString(p) || sc.vars[p] {
+			return Definition{}, fmt.Errorf("%w: param %q must be lower case letters, digits and _, and not repeated", ErrInvalid, p)
+		}
+		sc.vars[p] = true
+	}
 	if len(steps) == 0 {
 		return Definition{}, fmt.Errorf("%w: a workflow needs at least one step", ErrInvalid)
 	}
@@ -135,7 +152,7 @@ func New(workflowName string, steps []Step, triggers ...Trigger) (Definition, er
 		return Definition{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	return Definition{
-		ID: id.New("wf"), Name: workflowName, Version: 1, Steps: steps, Triggers: triggers, CreatedAt: time.Now().UTC(),
+		ID: id.New("wf"), Name: workflowName, Version: 1, Steps: steps, Triggers: triggers, Params: params, CreatedAt: time.Now().UTC(),
 	}, nil
 }
 
@@ -211,6 +228,22 @@ func (sc *scope) step(s *Step, depth int) error {
 		}
 		if err := templates(s.Input); err != nil {
 			return err
+		}
+		if len(s.With) > maxParams || len(s.Returns) > maxParams {
+			return fail("with and returns have at most %d names each", maxParams)
+		}
+		for k, v := range s.With {
+			if !variable.MatchString(k) {
+				return fail("with: %q must be lower case letters, digits and _", k)
+			}
+			if err := templates(v); err != nil {
+				return err
+			}
+		}
+		for i, r := range s.Returns {
+			if !variable.MatchString(r) || slices.Contains(s.Returns[:i], r) {
+				return fail("returns: %q must be a variable name, not repeated", r)
+			}
 		}
 	case StepApproval:
 		if s.Message == "" {
@@ -315,6 +348,12 @@ func (sc *scope) step(s *Step, depth int) error {
 	switch s.Type {
 	case StepAgent, StepTool, StepWorkflow:
 		sc.outputs[s.ID] = true
+		for _, r := range s.Returns {
+			sc.vars[r] = true
+		}
+		if len(sc.vars) > maxVariables {
+			return fail("a workflow has at most %d variables", maxVariables)
+		}
 	case StepSetVariable:
 		sc.vars[s.Name] = true
 		if len(sc.vars) > maxVariables {
@@ -409,7 +448,9 @@ func walk(steps []Step, visit func(*Step)) {
 }
 
 // CheckWorkflows reports a workflow step that names a workflow that does not
-// exist. A workflow made or removed later is met when the step runs.
+// exist, gives it a value for a param it does not declare, or takes back a
+// variable it never sets. A workflow made or changed later is met when the step
+// runs.
 func CheckWorkflows(ctx context.Context, store interface {
 	ListWorkflows(ctx context.Context) ([]Definition, error)
 }, d Definition) error {
@@ -417,17 +458,53 @@ func CheckWorkflows(ctx context.Context, store interface {
 	if err != nil {
 		return err
 	}
-	known := map[string]bool{}
+	byName := map[string]Definition{}
 	for _, w := range all {
-		known[w.Name] = true
+		byName[w.Name] = w
 	}
 	var problem error
 	walk(d.Steps, func(s *Step) {
-		if s.Type == StepWorkflow && !known[s.Workflow] && problem == nil {
+		if s.Type != StepWorkflow || problem != nil {
+			return
+		}
+		child, found := byName[s.Workflow]
+		if !found {
 			problem = fmt.Errorf("%w: step %q: no workflow named %q", ErrInvalid, s.ID, s.Workflow)
+			return
+		}
+		for name := range s.With {
+			if !slices.Contains(child.Params, name) {
+				problem = fmt.Errorf("%w: step %q: the workflow %q has no param %q", ErrInvalid, s.ID, child.Name, name)
+				return
+			}
+		}
+		set := variablesSet(child)
+		for _, name := range s.Returns {
+			if !set[name] {
+				problem = fmt.Errorf("%w: step %q: the workflow %q never sets a variable %q", ErrInvalid, s.ID, child.Name, name)
+				return
+			}
 		}
 	})
 	return problem
+}
+
+// variablesSet names the variables a workflow may have set when it ends: its
+// params, those its steps set, and those its workflow steps take back.
+func variablesSet(d Definition) map[string]bool {
+	set := map[string]bool{}
+	for _, p := range d.Params {
+		set[p] = true
+	}
+	walk(d.Steps, func(s *Step) {
+		if s.Type == StepSetVariable {
+			set[s.Name] = true
+		}
+		for _, r := range s.Returns {
+			set[r] = true
+		}
+	})
+	return set
 }
 
 // CheckAgents reports a step that names an agent that does not exist.

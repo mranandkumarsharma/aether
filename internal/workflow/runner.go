@@ -185,6 +185,11 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		if err != nil || (!settled && failure == "") {
 			return err
 		}
+		if settled && failure == "" && row.Type == StepWorkflow {
+			if failure, err = r.takeBack(ctx, p, &st, row); err != nil {
+				return err
+			}
+		}
 		if retry, ok := p.RetryPolicy(row.ID); failure != "" && harmless && ok && st.Retries < retry.Max {
 			st.Retries++
 			row.State, row.WakeAt = StepSleeping, now.Add(retry.Pause())
@@ -285,9 +290,38 @@ func (r *Runner) childRun(ctx context.Context, parent Run, a Action) (Run, error
 			return Run{}, err
 		}
 		child.ParentRunID, child.Depth = parent.ID, parent.Depth+1
+		prog := Compile(d)
+		for name, value := range a.With {
+			if err := prog.Give(&child.Engine, name, value); err != nil {
+				return Run{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+			}
+		}
 		return child, nil
 	}
 	return Run{}, fmt.Errorf("%w: no workflow named %q", ErrInvalid, a.Workflow)
+}
+
+// takeBack copies the variables a workflow step asks for from the run it
+// started into this run's state. It returns why the step fails, if it does.
+func (r *Runner) takeBack(ctx context.Context, p *Program, st *State, row RunStep) (string, error) {
+	names := p.steps[row.ID].Returns
+	if len(names) == 0 {
+		return "", nil
+	}
+	child, _, err := r.store.GetRun(ctx, row.ChildRunID)
+	if err != nil {
+		return "", err
+	}
+	for _, name := range names {
+		value, ok := child.Engine.Vars[name]
+		if !ok {
+			return fmt.Sprintf("the workflow did not set %q", name), nil
+		}
+		if err := st.set(name, value); err != nil {
+			return err.Error(), nil
+		}
+	}
+	return "", nil
 }
 
 // result is what a finished run answered: the output of its last agent, tool,

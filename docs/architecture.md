@@ -508,13 +508,10 @@ The initial target is four weeks, which is tight for this scope. If time
 runs short, move the target date rather than dropping safety or recovery
 work. Security hardening continues beyond the MVP.
 
-### After the MVP: workflows
+### After the MVP: v0.3
 
-Workflows, meaning steps defined in advance, are a possible addition once
-the steps above are complete. They are not part of the MVP and are not
-designed yet. The intent is for a workflow to sit above executions: each
-agent step is an ordinary execution with the same permissions, events, and
-recovery. Do not build workflow features until they are in scope.
+A local web dashboard, sequential workflows, and an MCP client are now in
+scope. Their design is in `design-v0.3.md`.
 
 ## 13. MVP acceptance criteria
 

@@ -166,8 +166,9 @@ The initial release does not include:
 -   Distributed multi-machine scheduling.
 -   Kubernetes orchestration.
 -   A mandatory local model.
--   A desktop UI.
--   A general-purpose workflow engine.
+-   A desktop UI. A local web dashboard is in scope from v0.3.
+-   A general-purpose workflow engine. Fixed sequential workflows are in
+    scope from v0.3; see `docs/design-v0.3.md`.
 -   Arbitrary unrestricted shell execution.
 -   Advanced multi-agent collaboration.
 -   A plugin marketplace.

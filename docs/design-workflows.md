@@ -304,6 +304,13 @@ See `contracts/api.md`.
 
 `aether workflow add FILE`, `list`, `timers`, `nodes`, `run`, `approve`, `deny`.
 
+**Export and import.** The builder's Export saves a workflow as `NAME.json`, the same
+JSON that `aether workflow add` reads, and `aether workflow export NAME` prints it.
+Duplicate opens a copy as a new, unsaved workflow. Import (on a new workflow) reads
+a file into the editor without saving it. Timers in an export, a copy, or an import
+are switched off, since a file from somewhere else must not start work by itself.
+The daemon checks an imported workflow fully when you save it.
+
 **Versions.** Every change makes a new version; older ones are kept (under the name
 with `~` and their ID) and runs keep the version they began with.
 `GET /v1/workflows/{id}/versions` lists them all, newest first, from any one's ID. The

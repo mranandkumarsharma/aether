@@ -138,6 +138,36 @@ func where(step api.WorkflowStep) string {
 	return step.ID + " (" + step.Block + ")"
 }
 
+// exportWorkflow prints a workflow as the JSON that `workflow add` reads. Its
+// timers are printed switched off, since a file should not start work by itself.
+func exportWorkflow(ctx context.Context, name string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var list api.WorkflowList
+	if err := c.do(ctx, http.MethodGet, "/v1/workflows", nil, &list); err != nil {
+		return err
+	}
+	for _, d := range list.Workflows {
+		if d.Name != name {
+			continue
+		}
+		req := api.PutWorkflowRequest{Name: d.Name, Params: d.Params, Limits: d.Limits, Steps: d.Steps}
+		for _, t := range d.Triggers {
+			t.Enabled = false
+			req.Triggers = append(req.Triggers, t)
+		}
+		out, err := json.MarshalIndent(req, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(out))
+		return nil
+	}
+	return fmt.Errorf("no workflow named %q", name)
+}
+
 // showTimers prints the timers of a workflow, when each fires next, and what
 // each did lately.
 func showTimers(ctx context.Context, name string) error {

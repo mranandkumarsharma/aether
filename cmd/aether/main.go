@@ -27,6 +27,7 @@ const usage = `usage:
   aether mcp remove NAME
   aether workflow list
   aether workflow timers WORKFLOW_NAME
+  aether workflow export WORKFLOW_NAME
   aether workflow nodes
   aether workflow add FILE.json
   aether workflow run WORKFLOW_NAME INPUT
@@ -72,6 +73,8 @@ func run(ctx context.Context, args []string) error {
 		return removeServer(ctx, args[2])
 	case command == "workflow list" && len(args) == 2:
 		return listWorkflows(ctx)
+	case command == "workflow export" && len(args) == 3:
+		return exportWorkflow(ctx, args[2])
 	case command == "workflow timers" && len(args) == 3:
 		return showTimers(ctx, args[2])
 	case command == "workflow nodes" && len(args) == 2:

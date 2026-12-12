@@ -3,12 +3,13 @@
 import { button, el, empty, field, heading, textBox, area } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { api, enc, isAdmin } from "../core/api.js";
-import { act, decision, detail, draw, folding, list, refresh, route } from "../core/page.js";
+import { act, decision, detail, draw, folding, forget, list, refresh, route } from "../core/page.js";
 import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { addStep, editorContext, stepList, timerActivity, triggerEditor } from "../parts/step-editor.js";
 import { versionsPanel } from "../parts/versions.js";
+import { readFile, saveFile } from "../parts/portable.js";
 import { fromDefinition, names_, newStep, toDefinition } from "../parts/workflow-model.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
@@ -68,7 +69,16 @@ function restore(version) {
   refresh();
 }
 
-function editor(agentList, nodeKinds, workflowList, activity, versions) {
+// open shows a draft that is not saved, as a new workflow.
+function openAsNew(definition, saved) {
+  draft = newDraft("new", definition);
+  draft.saved = saved;
+  forget(detail);
+  if (location.hash === "#workflows/new") refresh();
+  else location.hash = "workflows/new";
+}
+
+function editor(agentList, nodeKinds, workflowList, activity, versions, definition) {
   const name = bound(textBox("my-workflow"), draft, "name");
   const context = editorContext(draft, agentList, nodeKinds, changed, workflowList);
 
@@ -97,6 +107,22 @@ function editor(agentList, nodeKinds, workflowList, activity, versions) {
     location.hash = "workflows/" + saved.id;
   });
 
+  const importer = el("input", { type: "file", accept: "application/json,.json", "aria-label": "Import a workflow file" });
+  importer.addEventListener("change", async () => {
+    try {
+      const file = importer.files[0];
+      openAsNew(await readFile(file), "Imported " + file.name + ". Review it, then save. Its timers are switched off.");
+    } catch (error) {
+      notice.textContent = error.message;
+      importer.value = "";
+    }
+  });
+  const duplicate = draft.id && button("Duplicate", { class: "quiet", onclick: () => {
+    const copy = { ...definition, id: "", name: definition.name + "-copy", triggers: definition.triggers.map((t) => ({ ...t, enabled: false })) };
+    openAsNew(copy, "A copy of " + definition.name + ". Rename it if you like, then save. Its timers are switched off.");
+  } });
+  const exportFile = draft.id && button("Export", { class: "quiet", onclick: () => saveFile(definition) });
+
   const remove = draft.id && isAdmin() && act(button("Delete", { class: "danger" }), async () => {
     if (!window.confirm("Delete the workflow " + draft.name + "? Past runs are kept.")) return;
     await api("DELETE", "/v1/workflows/" + enc(draft.id));
@@ -105,7 +131,8 @@ function editor(agentList, nodeKinds, workflowList, activity, versions) {
   });
 
   return el("div", { class: "page" },
-    heading(draft.id ? draft.name : "New workflow", remove),
+    heading(draft.id ? draft.name : "New workflow", duplicate, exportFile, remove),
+    !draft.id && field("Or import a workflow file", importer),
     draft.id && startBox(draft.id),
     !agentList.length && el("div", { class: "card attention" }, "Create an agent first, on the Agents page."),
     field("Name", name),
@@ -207,5 +234,5 @@ export async function showWorkflows(id) {
   const versions = definition ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/versions")).workflows : [];
   if (route().id !== id) return;
   draw(detail, [draft.version, agentList.map((a) => a.id), workflows.map((w) => w.name), activity, versions.map((v) => v.id)],
-    () => editor(agentList, kinds, workflows, activity, versions));
+    () => editor(agentList, kinds, workflows, activity, versions, definition));
 }

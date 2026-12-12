@@ -324,6 +324,27 @@ def check(url, work):
         page.get_by_role("button", name="Load into the editor").click()
         expect(page.get_by_text("Loaded version 1")).to_be_visible()
         expect(page.locator(".step.workflow textarea").first).to_have_value("{{input}}")
+
+        # A workflow can be exported, duplicated, and imported. Timers come in off.
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Export").click()
+        exported = pathlib.Path(tempfile.mkdtemp()) / download.value.suggested_filename
+        download.value.save_as(exported)
+        data = json.loads(exported.read_text())
+        assert download.value.suggested_filename == "wrapper.json" and data["name"] == "wrapper", data
+        assert data["params"] == ["who", "topic"] and data["steps"][1]["workflow"] == "tooled", data
+        assert all("enabled" not in t for t in data["triggers"]), data
+        page.get_by_role("button", name="Duplicate").click()
+        expect(page.get_by_text("A copy of wrapper")).to_be_visible()
+        expect(page.get_by_placeholder("my-workflow")).to_have_value("wrapper-copy")
+        page.set_input_files("input[type=file]", str(exported))
+        expect(page.get_by_text("Imported wrapper.json")).to_be_visible()
+        expect(page.get_by_placeholder("my-workflow")).to_have_value("wrapper")
+        bad = exported.with_name("bad.json")
+        bad.write_text('{"name": "x"}')
+        page.set_input_files("input[type=file]", str(bad))
+        expect(page.get_by_text("That file is not a workflow Aether can read")).to_be_visible()
+        page.locator("#list a.item .title", has_text="wrapper").first.click()
         page.get_by_role("button", name="Delete").click()
         page.locator("#list a.item .title", has_text="tooled").first.click()
         page.get_by_role("button", name="Delete").click()

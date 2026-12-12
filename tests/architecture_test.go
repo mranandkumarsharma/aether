@@ -18,8 +18,8 @@ import (
 // decision: see docs/modules.md before adding one.
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
-	"cmd/aetherd": "api config execution inference inference/fake inference/gemini inference/groq " +
-		"scheduler security storage/sqlite tools ui workflow",
+	"cmd/aetherd": "api attention config execution inference inference/fake inference/gemini inference/groq " +
+		"scheduler security storage/sqlite tools tools/notify ui workflow",
 	"cmd/aether": "agent api config mcp security golang.org/x/sys/unix",
 
 	// Types with no dependencies of their own.
@@ -35,6 +35,8 @@ var modules = map[string]string{
 	"internal/inference": "",
 	"internal/execution": "agent id inference",
 	"internal/scheduler": "execution",
+	// Tells a person that something is waiting. It reads what the store holds.
+	"internal/attention": "execution workflow",
 	"internal/workflow":  "agent execution id text",
 
 	// Model providers. They never see tools or storage.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"aether/internal/api"
+	"aether/internal/attention"
 	"aether/internal/config"
 	"aether/internal/execution"
 	"aether/internal/inference"
@@ -25,11 +26,15 @@ import (
 	"aether/internal/security"
 	"aether/internal/storage/sqlite"
 	"aether/internal/tools"
+	"aether/internal/tools/notify"
 	"aether/internal/ui"
 	"aether/internal/workflow"
 )
 
 const shutdownTimeout = 5 * time.Second
+
+// attentionEvery is how often the daemon looks for things waiting for a person.
+const attentionEvery = 10 * time.Second
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -41,6 +46,7 @@ func main() {
 
 func run(log *slog.Logger) error {
 	maxConcurrent := flag.Int("max-concurrent", 3, "maximum executions running at once")
+	notifyMe := flag.Bool("notify", false, "show a notification when something is waiting for you (macOS)")
 	limits := execution.DefaultLimits()
 	flag.DurationVar(&limits.MaxDuration, "max-duration", limits.MaxDuration, "maximum duration of one execution")
 	flag.IntVar(&limits.MaxToolContext, "max-tool-context", limits.MaxToolContext,
@@ -154,6 +160,13 @@ func run(log *slog.Logger) error {
 		defer close(flowsDone)
 		flows.Run(ctx)
 	}()
+	attentionDone := make(chan struct{})
+	go func() {
+		defer close(attentionDone)
+		if *notifyMe {
+			attention.New(store, notify.Desktop, attentionEvery, log).Run(ctx)
+		}
+	}()
 	serveErr := make(chan error, 2)
 	go func() { serveErr <- server.Serve(listener) }()
 	go func() { serveErr <- local.Serve(socket) }()
@@ -172,6 +185,7 @@ func run(log *slog.Logger) error {
 	stop()
 	<-schedulerDone
 	<-flowsDone
+	<-attentionDone
 	return err
 }
 

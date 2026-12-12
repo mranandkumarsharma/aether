@@ -31,7 +31,7 @@ if ./bin/aether agent list >/dev/null 2>&1; then
     exit 0
 fi
 
-./bin/aetherd &
+./bin/aetherd -notify &
 daemon=$!
 trap 'kill "$daemon" 2>/dev/null || true' EXIT INT TERM
 

@@ -358,6 +358,14 @@ for good. Unfinished runs, agents, workflows, and memories stay.
 | `-max-concurrent` | `3`               |
 | `-max-duration`   | `10m`             |
 | `-max-tool-context` | Groq `12288`, Gemini `32768` bytes |
+| `-notify`         | off; `./scripts/start.sh` turns it on |
+
+With `-notify`, the daemon shows a macOS notification when an agent waits for
+your approval, a workflow asks you something, or an action's outcome is unknown.
+It looks every 10 seconds and tells once about each new thing, in one notification
+however many there are. After a restart, what is still waiting is told once as a
+count. The notification never says what is waiting, only that something is, since
+that may be private. It is off by default so that tests and scripts never show one.
 
 An execution is also limited to 15 model calls and 30 tool calls.
 

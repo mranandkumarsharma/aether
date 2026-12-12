@@ -29,6 +29,7 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | `registry` | Every rule an agent passes before it is stored |
 | `execution` | Agent loop, state transitions, approvals, recovery |
 | `scheduler` | Running queued executions with bounded concurrency |
+| `attention` | Shows a notification when an approval, a workflow question, or an unknown outcome is waiting for a person (`aetherd -notify`) |
 | `workflow` | The workflow engine: definitions, the interpreter, the runner, timers |
 | `inference` | The provider-neutral model contract |
 | `inference/groq`, `inference/gemini` | Provider adapters |

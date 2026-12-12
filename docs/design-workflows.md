@@ -304,6 +304,15 @@ See `contracts/api.md`.
 
 `aether workflow add FILE`, `list`, `timers`, `nodes`, `run`, `approve`, `deny`.
 
+**Versions.** Every change makes a new version; older ones are kept (under the name
+with `~` and their ID) and runs keep the version they began with.
+`GET /v1/workflows/{id}/versions` lists them all, newest first, from any one's ID. The
+builder's "Versions" shows what each changed from the one before: steps added,
+removed, or changed (by field), and changes to params, limits, and timers. "Load
+into the editor" puts an earlier version in the editor without saving it; saving
+then makes a new version, so history is never rewritten. The comparison is done by
+the page and is advice.
+
 **Trying one step.** `POST /v1/workflow-test` takes an agent or tool `step` and a
 `sample` (`input`, `outputs` by step id, `vars` by name), fills the step's text in
 exactly as a run would, and starts an ordinary execution of it: the agent given

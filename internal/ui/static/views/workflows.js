@@ -8,6 +8,7 @@ import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { addStep, editorContext, stepList, timerActivity, triggerEditor } from "../parts/step-editor.js";
+import { versionsPanel } from "../parts/versions.js";
 import { fromDefinition, names_, newStep, toDefinition } from "../parts/workflow-model.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
@@ -57,7 +58,17 @@ function startBox(workflowId) {
   return el("div", { class: "card" }, field("Run it", input), el("div", { class: "actions" }, start));
 }
 
-function editor(agentList, nodeKinds, workflowList, activity) {
+// restore puts an earlier version into the editor. It is not saved until you
+// save it, and then it becomes the newest version.
+function restore(version) {
+  const loaded = newDraft(draft.key, version);
+  Object.assign(loaded, { id: draft.id, name: draft.name, version: draft.version + 1 });
+  loaded.saved = "Loaded version " + version.version + ". Save to make it the newest version.";
+  draft = loaded;
+  refresh();
+}
+
+function editor(agentList, nodeKinds, workflowList, activity, versions) {
   const name = bound(textBox("my-workflow"), draft, "name");
   const context = editorContext(draft, agentList, nodeKinds, changed, workflowList);
 
@@ -107,6 +118,7 @@ function editor(agentList, nodeKinds, workflowList, activity) {
         bound(el("input", { type: "number", min: 1000, max: 10000000, placeholder: "no limit", "aria-label": "Tokens limit" }), draft, "tokens"))),
     triggerEditor(context),
     activity.length > 0 && timerActivity(activity),
+    versions.length > 1 && versionsPanel(versions, restore),
     el("h3", {}, "Steps"),
     stepList(context, draft.steps, 1),
     addStep(context, draft.steps),
@@ -192,7 +204,8 @@ export async function showWorkflows(id) {
   // What the saved timers have done, kept current with the rest of the page.
   const activity = definition && definition.triggers.length
     ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/timers")).timers : [];
+  const versions = definition ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/versions")).workflows : [];
   if (route().id !== id) return;
-  draw(detail, [draft.version, agentList.map((a) => a.id), workflows.map((w) => w.name), activity],
-    () => editor(agentList, kinds, workflows, activity));
+  draw(detail, [draft.version, agentList.map((a) => a.id), workflows.map((w) => w.name), activity, versions.map((v) => v.id)],
+    () => editor(agentList, kinds, workflows, activity, versions));
 }

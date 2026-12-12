@@ -130,6 +130,28 @@ func (s *Workflows) ListWorkflows(ctx context.Context) ([]workflow.Definition, e
 	return out, rows.Err()
 }
 
+// WorkflowVersions returns every stored version of the workflow of a name, the
+// newest first. Older versions are kept under a name with "~" and their ID.
+func (s *Workflows) WorkflowVersions(ctx context.Context, workflowName string) ([]workflow.Definition, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+workflowColumns+` FROM workflows
+		 WHERE name = ?1 OR (instr(name, '~') > 0 AND substr(name, 1, instr(name, '~') - 1) = ?1)
+		 ORDER BY version DESC`, workflowName)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow versions: %w", err)
+	}
+	defer rows.Close()
+	var out []workflow.Definition
+	for rows.Next() {
+		d, err := scanWorkflow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read workflow: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 func (s *Workflows) IsCurrentWorkflow(ctx context.Context, id string) (bool, error) {
 	return s.current(ctx, "workflows", id, workflow.ErrNotFound)
 }

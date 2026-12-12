@@ -145,6 +145,7 @@ type workflowStore interface {
 	workflow.Agents
 	PutWorkflow(ctx context.Context, d workflow.Definition) (workflow.Definition, error)
 	ListWorkflows(ctx context.Context) ([]workflow.Definition, error)
+	WorkflowVersions(ctx context.Context, name string) ([]workflow.Definition, error)
 	IsCurrentWorkflow(ctx context.Context, id string) (bool, error)
 	RemoveWorkflow(ctx context.Context, id string) error
 	CreateRun(ctx context.Context, run workflow.Run) error
@@ -168,6 +169,7 @@ func (h *workflowAPI) routes() []route {
 		{"PUT /v1/workflows", h.put, false},
 		{"GET /v1/workflows", h.list, true},
 		{"GET /v1/workflows/{id}/timers", h.timers, true},
+		{"GET /v1/workflows/{id}/versions", h.versions, true},
 		{"DELETE /v1/workflows/{id}", h.remove, false},
 		{"POST /v1/workflows/{id}/runs", h.startRun, true},
 		{"POST /v1/workflow-test", h.tryStep, true},
@@ -271,6 +273,25 @@ func (h *workflowAPI) tryStep(w http.ResponseWriter, r *http.Request) {
 	}
 	h.scheduler.Wake()
 	h.respond(w, http.StatusAccepted, toExecution(x))
+}
+
+// versions lists every version of a workflow, the newest first, given any one.
+func (h *workflowAPI) versions(w http.ResponseWriter, r *http.Request) {
+	d, err := h.store.GetWorkflow(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	all, err := h.store.WorkflowVersions(r.Context(), d.Name)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	out := WorkflowList{Workflows: make([]Workflow, 0, len(all))}
+	for _, v := range all {
+		out.Workflows = append(out.Workflows, toWorkflow(v))
+	}
+	h.respond(w, http.StatusOK, out)
 }
 
 func (h *workflowAPI) timers(w http.ResponseWriter, r *http.Request) {

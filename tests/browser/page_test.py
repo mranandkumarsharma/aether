@@ -313,6 +313,17 @@ def check(url, work):
         expect(page.get_by_text("Started by a step of")).to_be_visible()
         page.go_back()
         page.get_by_role("link", name="Edit or run again").click()
+
+        # An earlier version can be read about and loaded back into the editor.
+        page.locator(".step.workflow textarea").first.fill("{{input}} again")
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 2")).to_be_visible()
+        page.get_by_text("Versions (2)").click()
+        expect(page.locator(".versions")).to_contain_text("Changed subflow1 (input)")
+        expect(page.locator(".versions")).to_contain_text("The first version.")
+        page.get_by_role("button", name="Load into the editor").click()
+        expect(page.get_by_text("Loaded version 1")).to_be_visible()
+        expect(page.locator(".step.workflow textarea").first).to_have_value("{{input}}")
         page.get_by_role("button", name="Delete").click()
         page.locator("#list a.item .title", has_text="tooled").first.click()
         page.get_by_role("button", name="Delete").click()

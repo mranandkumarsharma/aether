@@ -89,6 +89,9 @@ execution (the agent given that text, or one call of its tool with no model), an
 returns it, `202`. Permissions and approvals are the agent's. Anything else, an
 unknown agent or tool, or a value the sample lacks, is `400`.
 
+`GET /v1/workflows/{id}/versions` returns `{workflows: [...]}`, every version of
+that workflow, the newest first, each as in `GET /v1/workflows`.
+
 `GET /v1/workflows/{id}/timers` returns `{timers: [{id, every?, cron?, zone?,
 enabled, next_at?, events: [{at, outcome, run_id?, detail?}]}]}`, the newest
 event first, at most 20 of each. `outcome` is `STARTED`, `SKIPPED` (the last run

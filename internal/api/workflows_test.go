@@ -343,3 +343,36 @@ func TestTriggersAreSavedAndChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryVersionOfAWorkflowCanBeListed(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`)
+	put := func(name, input string) Workflow {
+		return decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+			`{"name":"`+name+`","steps":[{"id":"a","type":"agent","agent":"e","input":"`+input+`"}]}`), http.StatusOK)
+	}
+	first := put("my_flow", "one")
+	put("my_flow", "two")
+	last := put("my_flow", "three")
+	// A workflow whose name matches only if "_" were a wildcard is not mixed in.
+	put("myXflow", "other")
+	put("myXflow", "other again")
+
+	// Any version finds them all, the newest first.
+	for _, id := range []string{first.ID, last.ID} {
+		got := decodeAs[WorkflowList](t, call(h, "GET", "/v1/workflows/"+id+"/versions", "secret", ""), http.StatusOK)
+		if len(got.Workflows) != 3 || got.Workflows[0].Version != 3 || got.Workflows[2].Version != 1 ||
+			got.Workflows[0].Steps[0].Input != "three" || got.Workflows[2].Steps[0].Input != "one" {
+			t.Fatalf("versions from %s = %+v", id, got.Workflows)
+		}
+		for _, v := range got.Workflows {
+			if v.Name != "my_flow" {
+				t.Fatalf("another workflow was mixed in: %+v", v)
+			}
+		}
+	}
+	if rec := call(h, "GET", "/v1/workflows/none/versions", "secret", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("a missing workflow = %d", rec.Code)
+	}
+}

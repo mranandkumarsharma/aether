@@ -67,9 +67,11 @@ func (Provider) Generate(ctx context.Context, req inference.GenerateRequest) (in
 	if n := len(req.Messages); n > 0 {
 		last = req.Messages[n-1].Text
 	}
+	// A fixed usage, so that tests of token limits have something to count.
 	return inference.GenerateResponse{
 		Text:         "echo: " + last,
 		FinishReason: inference.FinishStop,
+		Usage:        inference.Usage{InputTokens: 100, OutputTokens: 50},
 	}, nil
 }
 

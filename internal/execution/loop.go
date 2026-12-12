@@ -16,6 +16,15 @@ type history struct {
 	invocations []ToolInvocation
 }
 
+// tokens is what the model has reported using, input and output, so far.
+func (h history) tokens() int {
+	total := 0
+	for _, r := range h.responses {
+		total += r.Usage.InputTokens + r.Usage.OutputTokens
+	}
+	return total
+}
+
 func (e *Engine) history(ctx context.Context, executionID string) (history, error) {
 	var h history
 	events, err := e.store.ListEventsByType(ctx, executionID, EventModelResponded)
@@ -125,6 +134,8 @@ func (e *Engine) drive(ctx context.Context, x Execution) error {
 			done, err = e.scripted(ctx, x, a, h)
 		} else if len(h.responses) >= e.limits.MaxModelCall {
 			return e.fail(ctx, x.ID, StateRunning, "execution reached its model call limit")
+		} else if e.limits.MaxTokens > 0 && h.tokens() >= e.limits.MaxTokens {
+			return e.fail(ctx, x.ID, StateRunning, fmt.Sprintf("execution reached its limit of %d tokens", e.limits.MaxTokens))
 		} else {
 			done, err = e.generate(ctx, callCtx, x, a, h)
 		}

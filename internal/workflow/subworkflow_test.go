@@ -31,6 +31,10 @@ func (e *env) begin(t *testing.T, d workflow.Definition, input string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The run begins by the test's clock, which the runner also reads.
+	e.mu.Lock()
+	run.CreatedAt, run.UpdatedAt = e.now, e.now
+	e.mu.Unlock()
 	if err := e.store.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}

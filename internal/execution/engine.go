@@ -36,6 +36,10 @@ type Limits struct {
 	MaxDuration  time.Duration
 	MaxModelCall int
 	MaxToolCalls int
+	// MaxTokens is how many tokens, input and output, the model may report
+	// across one execution's answers. It is checked before each model call, so
+	// the last call may go over it. Zero means no limit.
+	MaxTokens int
 	// MaxToolContext is how many bytes of tool arguments and results are sent
 	// back to the model. Older results are left out; the stored history is
 	// unaffected.
@@ -56,7 +60,7 @@ func (l Limits) toolContext(provider string) int {
 // DefaultLimits are conservative starting values.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxDuration: 10 * time.Minute, MaxModelCall: 15, MaxToolCalls: 30,
+		MaxDuration: 10 * time.Minute, MaxModelCall: 15, MaxToolCalls: 30, MaxTokens: 200_000,
 		// Groq's free plan allows few tokens a minute; Gemini's allows more.
 		MaxToolContext:      12 << 10,
 		ProviderToolContext: map[string]int{"gemini": 32 << 10},

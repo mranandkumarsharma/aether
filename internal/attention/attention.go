@@ -20,7 +20,7 @@ import (
 // Source is what the watcher reads.
 type Source interface {
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
-	ActiveRuns(ctx context.Context) ([]workflow.Run, error)
+	WaitingRuns(ctx context.Context) ([]workflow.Run, error)
 }
 
 // Send shows a notification.
@@ -76,7 +76,7 @@ func (w *Watcher) Check(ctx context.Context) error {
 			add("exec", x.ID, "an agent is waiting for your approval")
 		}
 	}
-	runs, err := w.source.ActiveRuns(ctx)
+	runs, err := w.source.WaitingRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("list runs: %w", err)
 	}

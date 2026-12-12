@@ -357,6 +357,7 @@ for good. Unfinished runs, agents, workflows, and memories stay.
 | `AETHER_ADDR`     | `127.0.0.1:7878`, the dashboard's address (loopback IPs only) |
 | `-max-concurrent` | `3`               |
 | `-max-duration`   | `10m`             |
+| `-max-tokens`     | `200000` per execution, input and output; `0` for no limit |
 | `-max-tool-context` | Groq `12288`, Gemini `32768` bytes |
 | `-notify`         | off; `./scripts/start.sh` turns it on |
 

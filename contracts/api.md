@@ -95,6 +95,11 @@ event first, at most 20 of each. `outcome` is `STARTED`, `SKIPPED` (the last run
 was still going), or `FAILED` (`detail` says why). `next_at` is present once an
 enabled timer has been seen running.
 
+A workflow may have `limits`, `{max_minutes?, max_tokens?}`, with 0 or absent for
+no limit: a run still going after `max_minutes` (up to 10080), or whose own steps
+have used `max_tokens` (1000 to 10000000), is failed with a reason that names the
+limit, and what it started is cancelled.
+
 A workflow may declare `params`, up to 16 variable names. A `workflow` step may
 have `with`, `{name: text}` giving those params (the text may use placeholders),
 and `returns`, a list of the child's variables to copy back as variables of the

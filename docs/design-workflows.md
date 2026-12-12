@@ -279,7 +279,21 @@ this Mac, and Aether listens only on loopback.
 | Sleep | 7 days |
 | Retries of a step | 5, each after 1 second to 1 hour |
 | Runs inside one another | 3 deep |
+| Time of one run | optional `limits.max_minutes`, up to 7 days |
+| Tokens of one run | optional `limits.max_tokens`, 1,000 to 10,000,000 |
+| Tokens of one execution | 200,000 (`aetherd -max-tokens`, 0 for none) |
 | Timers on a workflow | 5, each 1 minute to 7 days |
+
+A workflow may have `limits`: `max_minutes`, how long a run may last from when
+it starts (time asleep or waiting for a person counts), and `max_tokens`, the
+tokens, input and output, that the executions of the run's own steps may use in all.
+A run over a limit is failed with a reason that names it, and the runs its workflow
+steps started and their running executions are cancelled, in one transaction. A run
+waiting for a person is held to its limits too. The tokens are read from what the
+model reported, so a step in progress may take a run over before it stops, and a
+run started by a workflow step has limits of its own. Changing limits makes a new
+version. Neither is set by default, so a run waits as long as it must, as before;
+the per-execution cap in `aetherd` always applies.
 
 ## 7. API and page
 

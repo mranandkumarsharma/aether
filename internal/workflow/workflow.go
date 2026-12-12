@@ -7,6 +7,7 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -117,7 +118,9 @@ type Definition struct {
 	Triggers []Trigger
 	// Params names the variables a run of this workflow may be given by a
 	// workflow step that runs it. Each is an empty text unless given.
-	Params    []string
+	Params []string
+	// Limits stop a run that goes on too long or uses too much.
+	Limits    Limits
 	CreatedAt time.Time
 }
 
@@ -215,6 +218,43 @@ const (
 	maxRetryWait     = time.Hour
 	defaultRetryWait = 10 * time.Second
 )
+
+// Limits bound one run of a workflow. Zero means no limit.
+type Limits struct {
+	// MaxMinutes is how long a run may last from when it starts, counting time
+	// asleep or waiting for a person.
+	MaxMinutes int `json:"max_minutes,omitempty"`
+	// MaxTokens is how many tokens, input and output, the executions of the
+	// run's own steps may use in all. Runs that its workflow steps start have
+	// limits of their own. It is checked as the run is looked at, so a step in
+	// progress may take it over before the run stops.
+	MaxTokens int `json:"max_tokens,omitempty"`
+}
+
+const (
+	maxLimitMinutes = 7 * 24 * 60
+	minLimitTokens  = 1000
+	maxLimitTokens  = 10_000_000
+)
+
+func (l Limits) check() error {
+	if l.MaxMinutes < 0 || l.MaxMinutes > maxLimitMinutes {
+		return fmt.Errorf("max_minutes must be from 1 to %d, or 0 for no limit", maxLimitMinutes)
+	}
+	if l.MaxTokens != 0 && (l.MaxTokens < minLimitTokens || l.MaxTokens > maxLimitTokens) {
+		return fmt.Errorf("max_tokens must be from %d to %d, or 0 for no limit", minLimitTokens, maxLimitTokens)
+	}
+	return nil
+}
+
+// WithLimits returns the definition with limits, which are checked.
+func (d Definition) WithLimits(l Limits) (Definition, error) {
+	if err := l.check(); err != nil {
+		return d, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	d.Limits = l
+	return d, nil
+}
 
 // Pause is how long to wait before a try.
 func (r Retry) Pause() time.Duration {

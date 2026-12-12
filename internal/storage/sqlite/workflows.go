@@ -13,14 +13,17 @@ import (
 	"aether/internal/workflow"
 )
 
-const workflowColumns = `id, name, version, steps, triggers, created_at, params`
+const workflowColumns = `id, name, version, steps, triggers, created_at, params, limits`
 
 func scanWorkflow(r row) (workflow.Definition, error) {
 	var d workflow.Definition
-	var steps, triggers, params string
+	var steps, triggers, params, limits string
 	var created int64
-	if err := r.Scan(&d.ID, &d.Name, &d.Version, &steps, &triggers, &created, &params); err != nil {
+	if err := r.Scan(&d.ID, &d.Name, &d.Version, &steps, &triggers, &created, &params, &limits); err != nil {
 		return d, err
+	}
+	if err := json.Unmarshal([]byte(limits), &d.Limits); err != nil {
+		return d, fmt.Errorf("decode workflow limits: %w", err)
 	}
 	if err := json.Unmarshal([]byte(params), &d.Params); err != nil {
 		return d, fmt.Errorf("decode workflow params: %w", err)
@@ -51,6 +54,10 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 	if err != nil {
 		return d, fmt.Errorf("encode workflow: %w", err)
 	}
+	limits, err := json.Marshal(d.Limits)
+	if err != nil {
+		return d, fmt.Errorf("encode workflow: %w", err)
+	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		current, err := scanWorkflow(tx.QueryRowContext(ctx,
 			`SELECT `+workflowColumns+` FROM workflows WHERE name = ?`, d.Name))
@@ -71,7 +78,12 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 			if err != nil {
 				return fmt.Errorf("encode workflow: %w", err)
 			}
-			if string(old) == string(steps) && string(oldTriggers) == string(triggers) && string(oldParams) == string(params) {
+			oldLimits, err := json.Marshal(current.Limits)
+			if err != nil {
+				return fmt.Errorf("encode workflow: %w", err)
+			}
+			if string(old) == string(steps) && string(oldTriggers) == string(triggers) && string(oldParams) == string(params) &&
+				string(oldLimits) == string(limits) {
 				d = current
 				return nil
 			}
@@ -81,8 +93,8 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 				return fmt.Errorf("retire workflow version: %w", err)
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO workflows (`+workflowColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			d.ID, d.Name, d.Version, string(steps), string(triggers), d.CreatedAt.UnixNano(), string(params))
+		_, err = tx.ExecContext(ctx, `INSERT INTO workflows (`+workflowColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			d.ID, d.Name, d.Version, string(steps), string(triggers), d.CreatedAt.UnixNano(), string(params), string(limits))
 		if err != nil {
 			return fmt.Errorf("insert workflow: %w", err)
 		}
@@ -138,7 +150,7 @@ func (s *Workflows) CancelRun(ctx context.Context, runID string) ([]string, erro
 		if run.State.Terminal() {
 			return fmt.Errorf("%w: run is %s", workflow.ErrConflict, run.State)
 		}
-		executionIDs, err = cancelRunTree(ctx, tx, runID)
+		executionIDs, err = stopRunTree(ctx, tx, runID, workflow.RunCancelled, "")
 		return err
 	})
 	if err != nil {
@@ -147,10 +159,47 @@ func (s *Workflows) CancelRun(ctx context.Context, runID string) ([]string, erro
 	return executionIDs, nil
 }
 
-// cancelRunTree cancels a run that has not finished, then those it started.
-func cancelRunTree(ctx context.Context, tx *sql.Tx, runID string) ([]string, error) {
-	_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
-		workflow.RunCancelled, time.Now().UnixNano(), runID)
+// FailRun fails a run that has not finished, with a reason, and cancels what it
+// started, in one transaction. It is how a run that has gone over a limit stops.
+func (s *Workflows) FailRun(ctx context.Context, runID, reason string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM workflow_runs WHERE id = ?`, runID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return workflow.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read run: %w", err)
+		}
+		if run.State.Terminal() {
+			return fmt.Errorf("%w: run is %s", workflow.ErrConflict, run.State)
+		}
+		_, err = stopRunTree(ctx, tx, runID, workflow.RunFailed, reason)
+		return err
+	})
+}
+
+// RunTokens adds up the tokens the model reported for the executions of a run's
+// own steps. Runs its workflow steps started are not counted.
+func (s *Workflows) RunTokens(ctx context.Context, runID string) (int, error) {
+	var total int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(COALESCE(json_extract(e.payload, '$.usage.input_tokens'), 0)
+		                  + COALESCE(json_extract(e.payload, '$.usage.output_tokens'), 0)), 0)
+		FROM execution_events e
+		WHERE e.type = ? AND e.execution_id IN
+		  (SELECT execution_id FROM workflow_steps WHERE run_id = ? AND execution_id != '')`,
+		execution.EventModelResponded, runID).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("count run tokens: %w", err)
+	}
+	return total, nil
+}
+
+// stopRunTree moves a run that has not finished to a final state, cancels its
+// running step's execution, then cancels the runs it started that are going.
+func stopRunTree(ctx context.Context, tx *sql.Tx, runID string, to workflow.RunState, reason string) ([]string, error) {
+	_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, error = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
+		to, reason, time.Now().UnixNano(), runID)
 	if err != nil {
 		return nil, fmt.Errorf("cancel run: %w", err)
 	}
@@ -190,7 +239,7 @@ func cancelRunTree(ctx context.Context, tx *sql.Tx, runID string) ([]string, err
 		return nil, err
 	}
 	for _, id := range children {
-		more, err := cancelRunTree(ctx, tx, id)
+		more, err := stopRunTree(ctx, tx, id, workflow.RunCancelled, "")
 		if err != nil {
 			return nil, err
 		}
@@ -326,6 +375,11 @@ func (s *Workflows) listRuns(ctx context.Context, query string, args ...any) ([]
 
 func (s *Workflows) ActiveRuns(ctx context.Context) ([]workflow.Run, error) {
 	return s.listRuns(ctx, `WHERE state = ? ORDER BY created_at, id`, workflow.RunRunning)
+}
+
+// WaitingRuns returns the runs that are waiting for a person.
+func (s *Workflows) WaitingRuns(ctx context.Context) ([]workflow.Run, error) {
+	return s.listRuns(ctx, `WHERE state = ? ORDER BY created_at, id`, workflow.RunWaiting)
 }
 
 func (s *Workflows) ListRuns(ctx context.Context, limit int) ([]workflow.Run, error) {

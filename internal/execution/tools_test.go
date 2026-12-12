@@ -212,6 +212,36 @@ func TestArgumentsCountTowardsHistory(t *testing.T) {
 	}
 }
 
+func TestTokenLimit(t *testing.T) {
+	var n atomic.Int32
+	costly := providerFunc(func(context.Context, inference.GenerateRequest) (inference.GenerateResponse, error) {
+		n.Add(1)
+		resp := call("list_files", `{}`)
+		resp.Usage = inference.Usage{InputTokens: 100, OutputTokens: 50}
+		return resp, nil
+	})
+	limits := execution.Limits{MaxDuration: 1 << 40, MaxModelCall: 99, MaxToolCalls: 99, MaxTokens: 250}
+	f := withFiles(t, costly, nil, limits, "list_files")
+	if err := f.engine.Run(context.Background(), f.x.ID); err != nil {
+		t.Fatal(err)
+	}
+	// 150 tokens after one call, 300 after two: the third call is not made.
+	got := get(t, f.store, f.x.ID)
+	if got.State != execution.StateFailed || !strings.Contains(got.Error, "limit of 250 tokens") || n.Load() != 2 {
+		t.Fatalf("state = %s, error = %q, calls = %d", got.State, got.Error, n.Load())
+	}
+	// Zero means no limit, so only the call limit applies.
+	n.Store(0)
+	limits.MaxTokens, limits.MaxModelCall = 0, 4
+	f = withFiles(t, costly, nil, limits, "list_files")
+	if err := f.engine.Run(context.Background(), f.x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got = get(t, f.store, f.x.ID); !strings.Contains(got.Error, "model call limit") || n.Load() != 4 {
+		t.Fatalf("error = %q, calls = %d", got.Error, n.Load())
+	}
+}
+
 func TestLoopLimits(t *testing.T) {
 	var n atomic.Int32
 	forever := providerFunc(func(context.Context, inference.GenerateRequest) (inference.GenerateResponse, error) {

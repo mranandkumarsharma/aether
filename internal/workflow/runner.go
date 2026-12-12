@@ -45,6 +45,9 @@ type Store interface {
 	GetRun(ctx context.Context, id string) (Run, []RunStep, error)
 	// ActiveRuns returns runs that the runner can advance.
 	ActiveRuns(ctx context.Context) ([]Run, error)
+	// WaitingRuns returns runs waiting for a person, which are held to their
+	// limits but otherwise left alone.
+	WaitingRuns(ctx context.Context) ([]Run, error)
 	// Advance applies a move. It returns ErrConflict if the run has changed
 	// since the move was worked out, and then nothing was written.
 	Advance(ctx context.Context, a Advance) error
@@ -68,6 +71,11 @@ type Store interface {
 	CancelRun(ctx context.Context, runID string) ([]string, error)
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
+	// RunTokens is the tokens used by the executions of a run's own steps.
+	RunTokens(ctx context.Context, runID string) (int, error)
+	// FailRun atomically fails a run that has not finished, with a reason, and
+	// cancels the runs its workflow steps started and their executions.
+	FailRun(ctx context.Context, runID, reason string) error
 }
 
 // Starter creates the records for a new execution without storing them.
@@ -132,6 +140,12 @@ func (r *Runner) Tick(ctx context.Context) error {
 		failures = append(failures, err)
 	}
 	runs, err := r.store.ActiveRuns(ctx)
+	if err == nil {
+		var waiting []Run
+		if waiting, err = r.store.WaitingRuns(ctx); err == nil {
+			runs = append(runs, waiting...)
+		}
+	}
 	if err != nil {
 		return errors.Join(append(failures, err)...)
 	}
@@ -158,12 +172,22 @@ func outputs(rows []RunStep) func(int) (string, bool) {
 
 func (r *Runner) advance(ctx context.Context, runID string) error {
 	run, rows, err := r.store.GetRun(ctx, runID)
-	if err != nil || run.State != RunRunning {
+	if err != nil || (run.State != RunRunning && run.State != RunWaiting) {
 		return err
 	}
 	d, err := r.store.GetWorkflow(ctx, run.WorkflowID)
 	if err != nil {
 		return err
+	}
+	// A run waiting for a person is held to its limits too.
+	if reason, err := r.overLimit(ctx, d, run); err != nil || reason != "" {
+		if err != nil {
+			return err
+		}
+		return r.store.FailRun(ctx, run.ID, reason)
+	}
+	if run.State != RunRunning {
+		return nil
 	}
 	p := Compile(d)
 	st := p.Resume(run, rows)
@@ -344,6 +368,23 @@ func (r *Runner) finish(ctx context.Context, move Advance, st State, a Action) e
 		move.To, move.Error = RunFailed, a.Text
 	}
 	return r.store.Advance(ctx, move)
+}
+
+// overLimit says why a run must stop, if it has gone over a limit.
+func (r *Runner) overLimit(ctx context.Context, d Definition, run Run) (string, error) {
+	if m := d.Limits.MaxMinutes; m > 0 && r.now().Sub(run.CreatedAt) > time.Duration(m)*time.Minute {
+		return fmt.Sprintf("the run was stopped after %d minutes, the limit for this workflow", m), nil
+	}
+	if limit := d.Limits.MaxTokens; limit > 0 {
+		used, err := r.store.RunTokens(ctx, run.ID)
+		if err != nil {
+			return "", err
+		}
+		if used >= limit {
+			return fmt.Sprintf("the run was stopped after using %d tokens, over the limit of %d for this workflow", used, limit), nil
+		}
+	}
+	return "", nil
 }
 
 // tryAgain starts a new execution for a step whose pause is over. The step's

@@ -21,7 +21,11 @@ function newDraft(key, definition) {
     input: "", enabled: false, every: "", cron: "", zone: "", ...t, kind: t.cron ? "cron" : "every",
   }));
   const params = definition ? definition.params.join(", ") : "";
-  return { key, id: definition ? definition.id : "", name: definition ? definition.name : "", params, steps, triggers, version: 0 };
+  const limits = definition ? definition.limits : {};
+  return {
+    key, id: definition ? definition.id : "", name: definition ? definition.name : "", params, steps, triggers, version: 0,
+    minutes: String(limits.max_minutes || ""), tokens: String(limits.max_tokens || ""),
+  };
 }
 
 function changed() {
@@ -72,7 +76,9 @@ function editor(agentList, nodeKinds, workflowList, activity) {
       if (t.enabled) out.enabled = true;
       return out;
     });
-    const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), params: names_(draft.params), steps: draft.steps.map(toDefinition), triggers });
+    const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), params: names_(draft.params),
+      limits: { max_minutes: Number(draft.minutes) || 0, max_tokens: Number(draft.tokens) || 0 },
+      steps: draft.steps.map(toDefinition), triggers });
     // Kept on the draft, since saving redraws the page.
     draft = newDraft(saved.id, saved);
     draft.saved = "Saved, version " + saved.version;
@@ -94,6 +100,11 @@ function editor(agentList, nodeKinds, workflowList, activity) {
     field("Name", name),
     field("Params: variables another workflow may give it, separated by commas (each is empty if not given)",
       bound(textBox("who, topic"), draft, "params")),
+    el("div", { class: "two" },
+      field("Stop a run after this many minutes (empty for no limit; counts waiting too)",
+        bound(el("input", { type: "number", min: 1, max: 10080, placeholder: "no limit", "aria-label": "Minutes limit" }), draft, "minutes")),
+      field("Stop a run after this many tokens (empty for no limit)",
+        bound(el("input", { type: "number", min: 1000, max: 10000000, placeholder: "no limit", "aria-label": "Tokens limit" }), draft, "tokens"))),
     triggerEditor(context),
     activity.length > 0 && timerActivity(activity),
     el("h3", {}, "Steps"),

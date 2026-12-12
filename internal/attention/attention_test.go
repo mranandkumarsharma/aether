@@ -32,7 +32,16 @@ func (s *source) ListExecutions(_ context.Context, states ...execution.State) ([
 	return out, s.err
 }
 
-func (s *source) ActiveRuns(context.Context) ([]workflow.Run, error) { return s.runs, s.err }
+// WaitingRuns answers as the store does: only runs that are waiting.
+func (s *source) WaitingRuns(context.Context) ([]workflow.Run, error) {
+	var out []workflow.Run
+	for _, r := range s.runs {
+		if r.State == workflow.RunWaiting {
+			out = append(out, r)
+		}
+	}
+	return out, s.err
+}
 
 type shown struct{ title, message string }
 

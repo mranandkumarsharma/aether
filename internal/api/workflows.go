@@ -15,7 +15,8 @@ type Workflow struct {
 	Version int             `json:"version"`
 	Steps   []workflow.Step `json:"steps"`
 	// Params are the variables a workflow step that runs this one may give.
-	Params []string `json:"params"`
+	Params []string        `json:"params"`
+	Limits workflow.Limits `json:"limits"`
 	// Triggers start the workflow by itself, such as a timer.
 	Triggers  []workflow.Trigger `json:"triggers"`
 	CreatedAt time.Time          `json:"created_at"`
@@ -28,7 +29,9 @@ type WorkflowList struct {
 type PutWorkflowRequest struct {
 	Name string `json:"name"`
 	// Params are variables that a workflow step may give when it runs this one.
-	Params   []string           `json:"params,omitempty"`
+	Params []string `json:"params,omitempty"`
+	// Limits stop a run that goes on too long or uses too many tokens.
+	Limits   workflow.Limits    `json:"limits"`
 	Steps    []workflow.Step    `json:"steps"`
 	Triggers []workflow.Trigger `json:"triggers,omitempty"`
 }
@@ -176,7 +179,7 @@ func (h *workflowAPI) routes() []route {
 }
 
 func toWorkflow(d workflow.Definition) Workflow {
-	return Workflow{ID: d.ID, Name: d.Name, Version: d.Version, Steps: d.Steps, Params: append([]string{}, d.Params...), Triggers: append([]workflow.Trigger{}, d.Triggers...), CreatedAt: d.CreatedAt}
+	return Workflow{ID: d.ID, Name: d.Name, Version: d.Version, Steps: d.Steps, Params: append([]string{}, d.Params...), Limits: d.Limits, Triggers: append([]workflow.Trigger{}, d.Triggers...), CreatedAt: d.CreatedAt}
 }
 
 func toRun(r workflow.Run, name string) WorkflowRun {
@@ -202,6 +205,9 @@ func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := workflow.NewWithParams(req.Name, req.Params, req.Steps, req.Triggers...)
+	if err == nil {
+		d, err = d.WithLimits(req.Limits)
+	}
 	if err == nil {
 		err = workflow.CheckAgents(r.Context(), h.store, d)
 	}

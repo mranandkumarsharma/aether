@@ -49,6 +49,7 @@ func run(log *slog.Logger) error {
 	notifyMe := flag.Bool("notify", false, "show a notification when something is waiting for you (macOS)")
 	limits := execution.DefaultLimits()
 	flag.DurationVar(&limits.MaxDuration, "max-duration", limits.MaxDuration, "maximum duration of one execution")
+	flag.IntVar(&limits.MaxTokens, "max-tokens", limits.MaxTokens, "tokens one execution may use, input and output; 0 for no limit")
 	flag.IntVar(&limits.MaxToolContext, "max-tool-context", limits.MaxToolContext,
 		"bytes of tool history sent back to the model, for every provider")
 	flag.Parse()
@@ -58,8 +59,8 @@ func run(log *slog.Logger) error {
 			limits.ProviderToolContext = nil
 		}
 	})
-	if *maxConcurrent < 1 || limits.MaxDuration <= 0 || limits.MaxToolContext <= 0 {
-		return errors.New("-max-concurrent, -max-duration, and -max-tool-context must be positive")
+	if *maxConcurrent < 1 || limits.MaxDuration <= 0 || limits.MaxToolContext <= 0 || limits.MaxTokens < 0 {
+		return errors.New("-max-concurrent, -max-duration, and -max-tool-context must be positive, and -max-tokens not negative")
 	}
 
 	cfg, err := config.Load()

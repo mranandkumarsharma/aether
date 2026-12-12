@@ -287,6 +287,8 @@ def check(url, work):
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("wrapper")
         page.get_by_placeholder("who, topic").fill("who, topic")
+        page.get_by_label("Minutes limit").fill("90")
+        page.get_by_label("Tokens limit").fill("50000")
         page.get_by_label("Agent", exact=True).first.select_option("echoer")
         add("workflow")
         inner = page.locator(".step.workflow")
@@ -298,6 +300,10 @@ def check(url, work):
             Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows
             .find((w) => w.name === "wrapper").params""")
         assert params == ["who", "topic"], params
+        limits = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
+            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows
+            .find((w) => w.name === "wrapper").limits""")
+        assert limits == {"max_minutes": 90, "max_tokens": 50000}, limits
         page.get_by_placeholder("Input for this run").fill("wrapped")
         page.get_by_role("button", name="Run workflow").click()
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")

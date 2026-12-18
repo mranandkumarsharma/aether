@@ -10,6 +10,7 @@ import { approvalCard } from "../parts/approvals.js";
 import { addStep, editorContext, stepList, timerActivity, triggerEditor } from "../parts/step-editor.js";
 import { versionsPanel } from "../parts/versions.js";
 import { readFile, saveFile } from "../parts/portable.js";
+import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
 import { fromDefinition, names_, newStep, toDefinition } from "../parts/workflow-model.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
@@ -125,9 +126,11 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
 
   const remove = draft.id && isAdmin() && act(button("Delete", { class: "danger" }), async () => {
     if (!window.confirm("Delete the workflow " + draft.name + "? Past runs are kept.")) return;
-    await api("DELETE", "/v1/workflows/" + enc(draft.id));
+    const removed = draft.id;
+    await api("DELETE", "/v1/workflows/" + enc(removed));
     draft = null;
-    location.hash = "workflows";
+    // Only if still looking at it: by now the person may have moved on.
+    if (route().id === removed) location.hash = "workflows";
   });
 
   return el("div", { class: "page" },
@@ -206,6 +209,7 @@ export async function showWorkflows(id) {
   // moves from "new" to the saved workflow. What was loaded is then stale, and
   // using it would replace the draft that the new address shows.
   if (route().id !== id) return;
+  const cursor = hadFocus("flowruns");
   draw(list, [workflows.map((w) => w.id), runs.map((r) => [r.id, r.state, ago(r.created_at)])], () => [
     el("a", { class: "button primary wideb", href: "#workflows/new" }, "+ New workflow"),
     workflows.length ? el("div", { class: "listhead" }, "Saved") : null,
@@ -214,11 +218,17 @@ export async function showWorkflows(id) {
         el("div", { class: "title" }, w.name + (w.triggers.some((t) => t.enabled) ? "  ⏰" : "")),
         el("div", { class: "meta" }, w.steps.map((s) => s.id).join(" → ")))),
     runs.length ? el("div", { class: "listhead" }, "Runs") : null,
+    runs.length ? filterBar("flowruns") : null,
     ...runs.map((r) =>
-      el("a", { class: "item" + (r.id === id ? " on" : ""), href: "#workflows/" + r.id },
-        el("div", { class: "title" }, r.input),
-        el("div", { class: "meta" }, dot(r.state), r.name + (r.trigger ? " · ⏰ " + r.trigger : "") + (r.parent_run_id ? " · inside another" : "") + " · " + ago(r.created_at)))),
+      el("a", {
+        class: "item" + (r.id === id ? " on" : ""), href: "#workflows/" + r.id,
+        "data-state": r.state, "data-text": (r.input + " " + r.name + " " + (r.trigger || "") + " " + r.state).toLowerCase(),
+      },
+      el("div", { class: "title" }, r.input),
+      el("div", { class: "meta" }, dot(r.state), r.name + (r.trigger ? " · ⏰ " + r.trigger : "") + (r.parent_run_id ? " · inside another" : "") + " · " + ago(r.created_at)))),
+    nothingMatches(),
   ]);
+  applyFilter("flowruns", cursor);
 
   if (id.startsWith("run_")) return showWorkflowRun(id);
   const definition = workflows.find((w) => w.id === id);

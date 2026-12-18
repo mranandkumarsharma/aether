@@ -7,6 +7,8 @@ import { act, decision, detail, draw, folding, list, refresh, route } from "../c
 import { ago, dot, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
 import { agentNames, agents, picked, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
+import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
+import { cleanupCard } from "../parts/cleanup.js";
 
 let composer;
 
@@ -43,14 +45,21 @@ function newRun(all) {
 export async function showRuns(id) {
   const all = await agents();
   const executions = await realRuns((await api("GET", "/v1/executions?summary=true")).executions);
-  draw(list, executions.map((x) => [x.id, x.state, ago(x.created_at)]), () => [
+  const cursor = hadFocus("runs");
+  draw(list, [id, executions.map((x) => [x.id, x.state, ago(x.created_at)])], () => [
     el("a", { class: "button primary wideb", href: "#runs" }, "+ New run"),
+    executions.length ? filterBar("runs") : null,
     executions.length ? el("div", { class: "listhead" }, "History") : null,
     ...executions.map((x) =>
-      el("a", { class: "item" + (x.id === id ? " on" : ""), href: "#runs/" + x.id },
-        el("div", { class: "title" }, x.input),
-        el("div", { class: "meta" }, dot(x.state), (agentNames.get(x.agent_id) || "removed") + " · " + ago(x.created_at)))),
+      el("a", {
+        class: "item" + (x.id === id ? " on" : ""), href: "#runs/" + x.id,
+        "data-state": x.state, "data-text": (x.input + " " + (agentNames.get(x.agent_id) || "removed") + " " + x.state).toLowerCase(),
+      },
+      el("div", { class: "title" }, x.input),
+      el("div", { class: "meta" }, dot(x.state), (agentNames.get(x.agent_id) || "removed") + " · " + ago(x.created_at)))),
+    nothingMatches(),
   ]);
+  applyFilter("runs", cursor);
 
   if (id) return showRun(id);
   draw(detail, ["new", all.map((a) => a.id)], () => el("div", { class: "page" },
@@ -58,7 +67,8 @@ export async function showRuns(id) {
     all.length
       ? newRun(all)
       : empty("No agents yet", "An agent decides what it may do. Create one to begin.",
-          el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))));
+          el("a", { class: "button primary", href: "#agents/new" }, "Create an agent")),
+    executions.length > 0 && cleanupCard()));
 }
 
 function toolRow(call) {

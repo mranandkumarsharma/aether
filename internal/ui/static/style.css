@@ -140,3 +140,6 @@ label.inline input[type=checkbox] { width:auto; flex:none; margin:0; }
 
 .triggers .timer { display:flex; flex-direction:column; gap:8px; align-items:flex-start; padding:12px 0; border-top:1px solid var(--line); }
 .triggers .timer .two { width:100%; }
+
+.filterbar { display:flex; gap:6px; margin:10px 0 0; }
+.filterbar input { flex:1; min-width:0; }

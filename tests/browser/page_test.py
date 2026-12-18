@@ -350,6 +350,28 @@ def check(url, work):
         page.get_by_role("button", name="Delete").click()
         step("a workflow step runs another workflow and shows its run")
 
+        # Finding runs in the list, and cleaning up old ones.
+        expect(page).to_have_url(base + "#workflows")
+        page.goto(base + "#runs")
+        expect(page.get_by_role("heading", name="New run")).to_be_visible()
+        expect(page.locator("#list a.item[data-state]").first).to_be_visible()
+        total = page.locator("#list a.item[data-state]").count()
+        assert total >= 3, total
+        page.get_by_label("Search the list").fill("zzz-nothing-has-this-text")
+        expect(page.locator("#list a.item[data-state]:visible")).to_have_count(0)
+        expect(page.get_by_text("Nothing matches.")).to_be_visible()
+        page.get_by_label("Search the list").fill("")
+        expect(page.locator("#list a.item[data-state]:visible")).to_have_count(total)
+        page.get_by_label("Show").select_option("failed")
+        shown = page.locator("#list a.item[data-state]:visible").count()
+        assert shown < total, (shown, total)
+        page.get_by_label("Show").select_option("all")
+        expect(page.locator("#list a.item[data-state]:visible")).to_have_count(total)
+        page.get_by_label("Days").fill("3650")
+        page.get_by_role("button", name="Delete them…").click()
+        expect(page.get_by_text("Nothing finished more than 3650 days ago.")).to_be_visible()
+        step("runs can be searched, filtered, and cleaned up")
+
         # Opening a screen while another is still loading must not leave the wrong
         # one: hold the Workflows data until Connections has been chosen.
         page.goto(base + "#runs")

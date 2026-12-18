@@ -101,17 +101,9 @@ func inspect(ctx context.Context, executionID string) error {
 	if err := c.do(ctx, http.MethodGet, path, nil, &x); err != nil {
 		return err
 	}
-	var events []api.Event
-	for after := int64(0); ; {
-		var page api.EventList
-		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s/events?after=%d", path, after), nil, &page); err != nil {
-			return err
-		}
-		if len(page.Events) == 0 {
-			break
-		}
-		events = append(events, page.Events...)
-		after = page.Events[len(page.Events)-1].Sequence
+	events, err := c.events(ctx, path)
+	if err != nil {
+		return err
 	}
 
 	fmt.Printf("execution %s\nstate     %s\n", x.ID, x.State)
@@ -148,6 +140,22 @@ func inspect(ctx context.Context, executionID string) error {
 			e.CreatedAt.Local().Format("15:04:05.000"), e.Type, printable(string(e.Payload)))
 	}
 	return nil
+}
+
+// events returns every event of an execution, a page at a time.
+func (c *client) events(ctx context.Context, path string) ([]api.Event, error) {
+	var events []api.Event
+	for after := int64(0); ; {
+		var page api.EventList
+		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s/events?after=%d", path, after), nil, &page); err != nil {
+			return nil, err
+		}
+		if len(page.Events) == 0 {
+			return events, nil
+		}
+		events = append(events, page.Events...)
+		after = page.Events[len(page.Events)-1].Sequence
+	}
 }
 
 // tokensUsed adds up what the model reported for each of its answers.

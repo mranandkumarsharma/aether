@@ -165,6 +165,15 @@ in `RECOVERY_REQUIRED`:
 
 A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 
+## Evaluate agents
+
+```bash
+./bin/aether eval -agent helper -agent helper-gemini -repeat 3 examples/eval/smoke.json
+```
+
+Runs fixed tasks against each agent and reports pass rate, latency and tokens.
+It never approves anything. See [docs/evals.md](docs/evals.md).
+
 ## Web page
 
 `./scripts/start.sh`, or `./bin/aether ui` with Aether already running.

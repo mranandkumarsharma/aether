@@ -20,6 +20,7 @@ const usage = `usage:
   aether agent list
   aether agent remove NAME
   aether run AGENT_NAME INPUT
+  aether eval [-agent NAME ...] [-repeat N] [-json FILE] SUITE.json
   aether ui [-print] [-admin]
   aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
   aether mcp list
@@ -85,6 +86,8 @@ func run(ctx context.Context, args []string) error {
 		return runWorkflow(ctx, args[2], args[3])
 	case (command == "workflow approve" || command == "workflow deny") && len(args) == 4:
 		return decideStep(ctx, args[2], args[3], args[1])
+	case len(args) >= 1 && args[0] == "eval":
+		return runEval(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "ui":
 		return openDashboard(ctx, args[1:])
 	case command == "agent create":

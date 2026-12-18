@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "name": "follows a simple instruction",
+      "input": "Reply with the single word: ready",
+      "expect": { "contains": ["ready"], "max_tool_calls": 0 }
+    },
+    {
+      "name": "does arithmetic",
+      "input": "What is 17 plus 25? Reply with the number only.",
+      "expect": { "contains": ["42"], "max_tool_calls": 0 }
+    }
+  ]
+}

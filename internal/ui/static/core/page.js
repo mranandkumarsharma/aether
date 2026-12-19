@@ -9,7 +9,7 @@ const statusLine = document.getElementById("status");
 
 export function route() {
   const [view, id] = location.hash.slice(1).split("/");
-  return { view: view || "runs", id: id || "" };
+  return { view: view || "home", id: id || "" };
 }
 
 // shown remembers what each pane holds, so unchanged data is not redrawn and

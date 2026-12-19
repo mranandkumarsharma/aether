@@ -2,18 +2,19 @@
 
 import { isAdmin, isSignedIn, signIn } from "./core/api.js";
 import { app, route, start } from "./core/page.js";
+import { showHome } from "./views/home.js";
 import { showRuns } from "./views/runs.js";
 import { showAgents } from "./views/agents.js";
 import { showWorkflows } from "./views/workflows.js";
 import { showConnections } from "./views/connections.js";
 import { updateNav } from "./views/nav.js";
 
-const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections };
-const WIDE = ["agents", "connections"];
+const views = { home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections };
+const WIDE = ["home", "agents", "connections"];
 
 async function showCurrent() {
   const { view, id } = route();
-  const current = views[view] ? view : "runs";
+  const current = views[view] ? view : "home";
   // The workflow builder needs the whole width: its list of workflows is one
   // click away, behind "Workflows".
   const building = current === "workflows" && id !== "" && !id.startsWith("run_");

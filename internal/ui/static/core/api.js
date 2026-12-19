@@ -16,7 +16,7 @@ export async function signIn() {
   const match = location.hash.match(/^#code=([0-9a-f]+)$/);
   if (!match) return;
   // The code works once; remove it from the address and history.
-  history.replaceState(null, "", "#runs");
+  history.replaceState(null, "", "#home");
   const res = await fetch("/v1/ui/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

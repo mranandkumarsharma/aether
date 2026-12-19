@@ -3,9 +3,10 @@
 import { area, button, el, empty, field, filled, heading, lines, textBox } from "../core/dom.js";
 import { api, enc, isAdmin } from "../core/api.js";
 import { act, detail, draw, folding, forget } from "../core/page.js";
-import { modelName, toolWords } from "../parts/words.js";
+import { ago, modelName, pill, toolWords } from "../parts/words.js";
 import { agents, picked } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
+import { share, strip } from "../parts/activity.js";
 
 // Each agent keeps one colour, picked from its name, so it is easy to spot.
 function avatar(name) {
@@ -137,7 +138,14 @@ function agentForm(existing) {
     el("div", { class: "actions" }, save, el("a", { class: "button", href: "#agents" }, "Cancel"), notice));
 }
 
-function agentCard(agent) {
+// What an agent has done in the last 30 days, under its card.
+function usage(s) {
+  if (!s) return el("div", { class: "usage" }, el("span", { class: "muted" }, "No runs in the last 30 days"));
+  return el("div", { class: "usage" }, strip(s.recent),
+    el("span", { class: "muted" }, s.runs + (s.runs === 1 ? " run" : " runs") + " · " + share(s.done, s.failed) + " done · last " + ago(s.last_at)));
+}
+
+function agentCard(agent, stats) {
   return el("div", { class: "card agentcard link", onclick: opens("agents/" + agent.id) },
     el("div", { class: "agenthead" }, avatar(agent.name),
       el("div", {}, el("h2", {}, agent.name), el("div", { class: "muted" }, modelName(agent.model)))),
@@ -145,6 +153,7 @@ function agentCard(agent) {
     el("div", {}, abilitiesOf(agent).map((a) => el("span", { class: "chip" }, a.label)),
       agent.mcp && el("span", { class: "chip" }, "MCP"),
       agent.python_tools && agent.python_tools.length ? el("span", { class: "chip" }, "Python tools") : null),
+    usage(stats),
     el("div", { class: "actions" },
       act(button("Run", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "runs"; }),
       el("a", { class: "button", href: "#agents/" + agent.id }, "Details")));
@@ -161,18 +170,22 @@ export async function showAgents(id) {
   }
 
   const agent = all.find((a) => a.id === id);
+  const stats = await api("GET", "/v1/stats");
+  const statsOf = (agentId) => stats.agents.find((s) => s.agent_id === agentId);
   if (!agent) {
-    return draw(detail, ["grid", all.map((a) => a.id)], () => el("div", { class: "page broad" },
+    return draw(detail, ["grid", all.map((a) => a.id), stats.agents], () => el("div", { class: "page broad" },
       heading("Agents", isAdmin() && el("a", { class: "button primary", href: "#agents/new" }, icon("plus", 15), "New agent")),
       all.length > 0 && el("p", { class: "lede" }, "Each agent has a model, instructions, and the things it may do. Anything that changes something asks you first."),
-      all.length ? el("div", { class: "grid" }, all.map(agentCard))
+      all.length ? el("div", { class: "grid" }, all.map((a) => agentCard(a, statsOf(a.id))))
         : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),
             el("h2", {}, "No agents yet"), el("p", {}, "Create one and choose what it may do."),
             el("div", { class: "actions" }, el("a", { class: "button primary", href: "#agents/new" }, "Create an agent")))));
   }
 
   const memories = (await api("GET", "/v1/agents/" + enc(id) + "/memories")).memories;
-  draw(detail, [agent, memories], () => {
+  const mine = (await api("GET", "/v1/executions?summary=true")).executions.filter((x) => x.agent_id === id).slice(0, 8);
+  const s = statsOf(id);
+  draw(detail, [agent, memories, mine.map((x) => [x.id, x.state]), s], () => {
     const grant = (title, values) => values && values.length ? [el("h3", {}, title), el("pre", {}, values.join("\n"))] : [];
     const custom = agent.python_tools && agent.python_tools.length;
     return el("div", { class: "page" },
@@ -188,8 +201,13 @@ export async function showAgents(id) {
       el("dl", { class: "facts" },
         el("div", {}, el("dt", {}, "Model"), el("dd", {}, modelName(agent.model))),
         el("div", {}, el("dt", {}, "Version"), el("dd", {}, String(agent.version))),
-        el("div", {}, el("dt", {}, "Tools"), el("dd", {}, String((agent.tools || []).length))),
+        el("div", {}, el("dt", {}, "Runs, 30 days"), el("dd", {}, s ? String(s.runs) : "0")),
+        el("div", {}, el("dt", {}, "Succeeded"), el("dd", {}, s ? share(s.done, s.failed) : "–")),
         el("div", {}, el("dt", {}, "Remembers"), el("dd", {}, memories.length === 1 ? "1 thing" : memories.length + " things"))),
+      el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Recent runs"), s && strip(s.recent)),
+        mine.length ? el("div", { class: "rows" }, mine.map((x) => el("a", { class: "row", href: "#runs/" + x.id },
+          el("span", { class: "what" }, el("span", { class: "title" }, x.input)), pill(x.state), el("span", { class: "when" }, ago(x.created_at)))))
+          : el("p", { class: "muted pad" }, "No runs yet.")),
       el("div", { class: "card" },
         custom ? el("p", { class: "muted" }, "This agent has Python tools. Change it in its script.") : null,
         grant("Instructions", agent.instructions ? [agent.instructions] : []),

@@ -98,8 +98,8 @@ nothing outside the interpreter.
 | Folder | Holds | May import |
 |---|---|---|
 | `core/` | Building elements, calling the daemon, redrawing | `core` |
-| `parts/` | Pieces shared between screens, including the workflow builder: `workflow-model.js` (steps as edited, undo snapshots), `flow-canvas.js` (the flow drawn on the canvas), `node-picker.js` (the + menu and ready-made steps), `step-editor.js` (settings of the selected step and the timers), `icons.js` | `core`, `parts` |
-| `views/` | One file per screen, and `nav.js` for the sidebar's counts of what needs you | `core`, `parts` |
+| `parts/` | Pieces shared between screens, including the workflow builder: `workflow-model.js` (steps as edited, undo snapshots), `flow-canvas.js` (the flow drawn on the canvas), `node-picker.js` (the + menu and ready-made steps), `step-editor.js` (settings of the selected step and the timers), `icons.js`, `activity.js` (tiles, result strips, the chart by day, side panels) | `core`, `parts` |
+| `views/` | One file per screen (`home.js` is the landing screen), and `nav.js` for the sidebar's counts of what needs you | `core`, `parts` |
 | `app.js` | Signs in and picks the screen | `core`, `views` |
 
 `internal/ui/ui_test.go` enforces this, and that no script parses text as HTML.

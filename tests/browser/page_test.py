@@ -74,9 +74,10 @@ def check(url, work):
         base = url.split("#")[0]
         page.goto(url)
 
-        expect(page.get_by_role("heading", name="New run")).to_be_visible()
-        expect(page.get_by_text("No agents yet")).to_be_visible()
-        step("signed in; empty Runs screen")
+        # The page opens on Home, which with no agents asks for one.
+        expect(page).to_have_url(re.compile(r"#home$"))
+        expect(page.get_by_role("heading", name="No agents yet")).to_be_visible()
+        step("signed in; empty Home screen")
 
         # Create an agent with the form, then edit it.
         page.get_by_role("link", name="Create an agent").click()
@@ -506,6 +507,17 @@ def check(url, work):
         page.get_by_role("button", name="Delete them…").click()
         expect(page.get_by_text("Nothing finished more than 3650 days ago.")).to_be_visible()
         step("runs can be searched, filtered, and cleaned up")
+
+        # Home sums up what has happened: counts, a chart by day, recent runs.
+        page.get_by_role("link", name="Home").click()
+        expect(page.get_by_role("heading", name="Home")).to_be_visible()
+        expect(page.locator(".tiles .tile")).to_have_count(4)
+        expect(page.locator(".tile", has_text="Runs today").locator(".value")).not_to_have_text("0")
+        expect(page.locator(".daychart .day")).to_have_count(14)
+        expect(page.locator(".card", has_text="Recent runs").locator(".row").first).to_be_visible()
+        stats = api("/v1/stats")
+        assert len(stats["days"]) == 14 and stats["days"][-1]["runs"]["done"] > 0, stats["days"][-1]
+        step("Home shows counts, a chart by day, and recent runs")
 
         # Opening a screen while another is still loading must not leave the wrong
         # one: hold the Workflows data until Connections has been chosen.

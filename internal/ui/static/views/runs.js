@@ -10,6 +10,7 @@ import { approvalCard } from "../parts/approvals.js";
 import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
 import { icon } from "../parts/icons.js";
+import { compact, idWithCopy, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
 let composer;
 
@@ -62,7 +63,7 @@ export async function showRuns(id) {
   ]);
   applyFilter("runs", cursor);
 
-  if (id) return showRun(id);
+  if (id) return showRun(id, all);
   draw(detail, ["new", all.map((a) => a.id)], () => el("div", { class: "page" },
     heading("New run"),
     all.length && el("p", { class: "lede" }, "Give one of your agents a task. It asks you before it changes anything."),
@@ -114,7 +115,7 @@ function tokensUsed(events) {
       output += e.payload.usage.output_tokens;
     }
   }
-  return input || output ? input.toLocaleString() + " tokens in, " + output.toLocaleString() + " out" : "";
+  return input || output ? compact(input) + " in · " + compact(output) + " out" : "";
 }
 
 const BUSY = ["QUEUED", "RUNNING", "WAITING_FOR_MODEL", "WAITING_FOR_TOOL"];
@@ -149,17 +150,16 @@ async function follow(id) {
   if (following === id) following = "";
 }
 
-async function showRun(id) {
+async function showRun(id, all) {
   const path = "/v1/executions/" + enc(id);
   const { run, calls, approvals, events } = await readRun(id);
   if (partial.id !== id || run.state !== "WAITING_FOR_MODEL") partial = { id, text: "" };
-  draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page" },
+  const agent = all.find((a) => a.id === run.agent_id);
+  draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page broad" },
     el("div", { class: "pagehead" },
       el("h1", {}, agentNames.get(run.agent_id) || "Run"), pill(run.state), el("span", { class: "grow" }),
-      el("a", { class: "button", href: "#agents/" + run.agent_id }, "Agent"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
-    el("div", { class: "runmeta" }, el("span", {}, "Started " + ago(run.created_at)),
-      el("span", {}, new Date(run.created_at).toLocaleString()), tokensUsed(events) && el("span", {}, tokensUsed(events))),
+    el("div", { class: "runlayout" }, el("div", { class: "main" },
     el("div", { class: "you" }, run.input),
     calls.length ? el("div", { class: "activity" }, calls.map(toolRow)) : null,
     approvals.filter((a) => a.state === "PENDING").map(approvalCard),
@@ -180,6 +180,18 @@ async function showRun(id) {
     folding(run.id + "-events", { class: "more" }, "Technical details",
       el("div", { class: "muted" }, run.id + " · " + new Date(run.created_at).toLocaleString()),
       el("table", { class: "events" }, events.map((e) => el("tr", {},
-        el("td", {}, String(e.sequence)), el("td", {}, new Date(e.created_at).toLocaleTimeString()), el("td", {}, e.type)))))));
+        el("td", {}, String(e.sequence)), el("td", {}, new Date(e.created_at).toLocaleTimeString()), el("td", {}, e.type)))))),
+    sideCard("Details", [
+      ["Status", pill(run.state)],
+      ["Agent", el("a", { href: "#agents/" + run.agent_id }, agentNames.get(run.agent_id) || "removed")],
+      ["Model", agent ? modelName(agent.model) : null],
+      ["Version", run.agent_version ? String(run.agent_version) : null],
+      ["Started", new Date(run.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })],
+      [finished(run.state) ? "Took" : "Going for", tookOrGoing(run.started_at || run.created_at, run.updated_at, finished(run.state))],
+      ["Tokens", tokensUsed(events) || "–"],
+      ["Tool calls", String(calls.length)],
+      ["Run", idWithCopy(run.id)],
+    ]))));
+  tickElapsed(detail);
   if (BUSY.includes(run.state)) follow(id);
 }

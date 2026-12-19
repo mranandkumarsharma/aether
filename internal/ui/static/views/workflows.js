@@ -16,6 +16,7 @@ import { allSteps, copyStep, describeTrigger, freeStepId, fromDefinition, locate
 import { flowchart, kindOf, refreshNode, refreshStart } from "../parts/flow-canvas.js";
 import { closePicker, openPicker } from "../parts/node-picker.js";
 import { icon } from "../parts/icons.js";
+import { idWithCopy, share, sideCard, strip, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
 // redrawing never loses what you typed.
@@ -477,7 +478,8 @@ async function showWorkflowRun(id) {
     }
   }
   const variables = Object.entries(run.variables || {});
-  draw(detail, [run, pending], () => el("div", { class: "page" },
+  const stepsDone = run.steps.filter((s) => s.state === "DONE").length;
+  draw(detail, [run, pending], () => el("div", { class: "page broad" },
     el("div", { class: "pagehead" }, el("h1", {}, run.name),
       pill(run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Edit or run again"),
@@ -486,7 +488,8 @@ async function showWorkflowRun(id) {
       run.trigger ? el("span", {}, "Started by its trigger " + run.trigger)
         : run.parent_run_id ? el("span", {}, "Started by a step of ", el("a", { href: "#workflows/" + run.parent_run_id }, "another run"))
           : el("span", {}, "Started by hand"),
-      el("span", {}, ago(run.created_at)), el("span", {}, new Date(run.created_at).toLocaleString())),
+      el("span", {}, ago(run.created_at))),
+    el("div", { class: "runlayout" }, el("div", { class: "main" },
     el("div", { class: "you" }, run.input),
     run.error && el("div", { class: "card" }, el("pre", {}, run.error)),
     el("div", { class: "flow" }, run.steps.map((step, i) => {
@@ -515,7 +518,17 @@ async function showWorkflowRun(id) {
         (step.type === "tool" || step.type === "workflow") && step.output && el("pre", {}, step.output));
     })),
     variables.length ? folding(run.id + "-variables", { class: "more" }, "Variables",
-      el("table", { class: "events" }, variables.map(([name, value]) => el("tr", {}, el("td", {}, name), el("td", {}, value))))) : null));
+      el("table", { class: "events" }, variables.map(([name, value]) => el("tr", {}, el("td", {}, name), el("td", {}, value))))) : null),
+    sideCard("Details", [
+      ["Status", pill(run.state)],
+      ["Workflow", el("a", { href: "#workflows/" + run.workflow_id }, run.name)],
+      ["Started by", run.trigger ? "trigger " + run.trigger : run.parent_run_id ? "another run" : "hand"],
+      ["Started", new Date(run.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })],
+      [finished(run.state) ? "Took" : "Going for", tookOrGoing(run.created_at, run.updated_at, finished(run.state))],
+      ["Steps done", stepsDone + " of " + run.steps.length],
+      ["Run", idWithCopy(run.id)],
+    ]))));
+  tickElapsed(detail);
 }
 
 // ---- The index: every workflow as a card
@@ -538,7 +551,7 @@ function chain(steps) {
     steps.length > shown.length && el("span", { class: "muted" }, "+" + (steps.length - shown.length)));
 }
 
-function overview(workflows, runs) {
+function overview(workflows, runs, stats) {
   if (!workflows.length) {
     return el("div", { class: "page" }, el("div", { class: "empty" }, el("div", { class: "art" }, icon("workflow", 26)),
       el("h2", {}, "Workflows"),
@@ -559,6 +572,12 @@ function overview(workflows, runs) {
         el("div", { class: "starts" }, on.length
           ? on.map((t) => el("span", { class: "chip" }, icon(triggerLook(t)[0], 12), describeTrigger(t).replace(/^./, (c) => c.toUpperCase())))
           : el("span", { class: "chip" }, icon("start", 12), "By hand")),
+        (() => {
+          const s = stats.workflows.find((x) => x.name === w.name);
+          return el("div", { class: "usage" }, s ? [strip(s.recent),
+            el("span", { class: "muted" }, s.runs + (s.runs === 1 ? " run" : " runs") + " · " + share(s.done, s.failed) + " done")]
+            : el("span", { class: "muted" }, "No runs in the last 30 days"));
+        })(),
         el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/" + w.id }, "Open"),
           el("span", { class: "grow" }),
           last ? el("span", { class: "meta" }, pill(last.state), ago(last.created_at)) : el("span", { class: "meta" }, "Not run yet")));
@@ -599,8 +618,10 @@ export async function showWorkflows(id) {
   const definition = workflows.find((w) => w.id === id);
   if (id !== "new" && !definition) {
     closePicker();
-    return draw(detail, ["none", workflows.map((w) => [w.id, w.name, w.steps.length]), runs.map((r) => [r.id, r.state])],
-      () => overview(workflows, runs));
+    const stats = await api("GET", "/v1/stats");
+    if (route().id !== id) return;
+    return draw(detail, ["none", workflows.map((w) => [w.id, w.name, w.steps.length]), runs.map((r) => [r.id, r.state]), stats.workflows],
+      () => overview(workflows, runs, stats));
   }
   if (!draft || draft.key !== id) {
     closePicker();

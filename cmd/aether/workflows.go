@@ -333,6 +333,9 @@ func listNodes(ctx context.Context) error {
 }
 
 func (c *client) askStep(ctx context.Context, runID string, step api.WorkflowStep, input *bufio.Reader) error {
+	if step.Type == "ask" {
+		return c.answerStep(ctx, runID, step, input)
+	}
 	fmt.Fprintf(os.Stderr, "\n--- step %s wants approval ---\n%s\n---\n", printable(step.ID), printable(step.Prompt))
 	decision := ""
 	if input != nil {
@@ -344,4 +347,34 @@ func (c *client) askStep(ctx context.Context, runID string, step api.WorkflowSte
 	var run api.WorkflowRun
 	return c.do(ctx, http.MethodPost, "/v1/workflow-runs/"+url.PathEscape(runID)+"/decision",
 		api.StepDecisionRequest{Step: step.ID, Decision: decision}, &run)
+}
+
+// answerStep puts an ask step's question to the person at the terminal, and
+// sends what they type. With no terminal, or no answer, the run waits.
+func (c *client) answerStep(ctx context.Context, runID string, step api.WorkflowStep, input *bufio.Reader) error {
+	fmt.Fprintf(os.Stderr, "\n--- step %s asks ---\n%s\n", printable(step.ID), printable(step.Prompt))
+	choices := ""
+	if len(step.Options) > 0 {
+		quoted := make([]string, len(step.Options))
+		for i, o := range step.Options {
+			quoted[i] = printable(o)
+		}
+		choices = strings.Join(quoted, ", ")
+		fmt.Fprintf(os.Stderr, "Answers: %s\n", choices)
+	}
+	fmt.Fprintln(os.Stderr, "---")
+	answer := ""
+	if input != nil {
+		answer = readLine(ctx, input, "Your answer (empty to leave it waiting): ")
+	}
+	if answer == "" {
+		hint := ""
+		if choices != "" {
+			hint = " (one of: " + choices + ")"
+		}
+		return fmt.Errorf("left waiting. Answer with: aether workflow answer %s %s ANSWER%s", runID, step.ID, hint)
+	}
+	var run api.WorkflowRun
+	return c.do(ctx, http.MethodPost, "/v1/workflow-runs/"+url.PathEscape(runID)+"/answer",
+		api.StepAnswerRequest{Step: step.ID, Answer: answer}, &run)
 }

@@ -122,3 +122,24 @@ func resolve(ctx context.Context, invocationID, outcome string) error {
 	fmt.Println(i.State)
 	return nil
 }
+
+// readLine asks a question at the terminal and returns the line typed, as
+// typed but for spaces at the ends; empty if none came.
+func readLine(ctx context.Context, input *bufio.Reader, question string) string {
+	_, _ = input.Discard(input.Buffered())
+	fmt.Fprint(os.Stderr, question)
+	answer := make(chan string, 1)
+	go func() {
+		text, err := input.ReadString('\n')
+		if err != nil {
+			text = ""
+		}
+		answer <- strings.TrimSpace(text)
+	}()
+	select {
+	case <-ctx.Done():
+		return ""
+	case text := <-answer:
+		return text
+	}
+}

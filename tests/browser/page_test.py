@@ -157,63 +157,81 @@ def check(url, work):
 
         # Workflows: build one with an approval step, run it, approve.
         page.goto(base + "#workflows")
+        api = lambda path: page.evaluate("""async (path) => (await (await fetch(path, { headers: {
+            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json())""", path)
+
+        def add_step(key, lane="Steps", at=-1):
+            """Opens a + on the canvas, in the lane with that name, and picks a kind of step."""
+            shown = page.locator(".inspector").get_attribute("data-selected")
+            page.get_by_role("group", name=lane, exact=True).locator(":scope > .slot .plus").nth(at).click()
+            page.locator(f'.picker-pop .option[data-key="{key}"]').click()
+            # The new step's settings replace what was shown before.
+            expect(page.locator(".inspector")).not_to_have_attribute("data-selected", shown)
+
+        def run_it(text):
+            """Opens the workflow's own settings, where it is run, and runs it."""
+            page.get_by_role("button", name="Run", exact=True).click()
+            page.get_by_placeholder("Input for this run").fill(text)
+            page.get_by_role("button", name="Run workflow").click()
+
         page.get_by_role("link", name="Build a workflow").click()
         page.get_by_placeholder("my-workflow").fill("check-flow")
+        # A new workflow opens on its first step, an agent step.
         page.get_by_label("Agent", exact=True).select_option("echoer")
         page.get_by_label("Insert a value").first.select_option(label="workflow input")
-        page.get_by_label("Kind of step to add").last.select_option("approval")
-        page.get_by_role("button", name="+ Add step").last.click()
-        page.locator(".step.approval textarea").fill("Continue? ")
-        page.locator(".step.approval").get_by_label("Insert a value").select_option(label="answer of task1")
+        # Steps are added with the + between them, from a menu that can be searched.
+        page.get_by_role("group", name="Steps", exact=True).locator(":scope > .slot .plus").last.click()
+        page.get_by_placeholder("Search steps").fill("ask for")
+        expect(page.locator(".picker-pop .option")).to_have_count(1)
+        page.keyboard.press("Enter")
+        page.get_by_label("Question for you").fill("Continue? ")
+        page.locator(".inspector").get_by_label("Insert a value").select_option(label="answer of task1")
+        expect(page.locator(".node.approval .summary")).to_contain_text("Continue?")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        page.get_by_placeholder("Input for this run").fill("flow input")
-        page.get_by_role("button", name="Run workflow").click()
+        run_it("flow input")
         expect(page.locator(".step.approval pre")).to_contain_text("flow input")
         page.wait_for_timeout(1000)
         page.get_by_role("button", name="Approve").click()
         expect(page.locator(".pagehead .pill")).to_have_text("Done")
         page.get_by_role("link", name="Edit or run again").click()
-        page.get_by_role("button", name="Delete").click()
+        page.get_by_role("button", name="Delete", exact=True).click()
         expect(page.get_by_role("link", name="Build a workflow")).to_be_visible()
         step("workflow built, run, approved, deleted")
 
-        # A workflow with a branch, a loop, and an approval, built on the page.
+        # A workflow with a branch, a loop, and an approval, built on the canvas.
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tour")
-        page.get_by_label("Agent", exact=True).first.select_option("echoer")
-        page.locator(".step").first.locator("textarea").first.fill("urgent red\ngreen\nblue")
-        add = lambda kind, scope=page: (scope.get_by_label("Kind of step to add").last.select_option(kind),
-                                        scope.get_by_role("button", name="+ Add step").last.click())
-        add("if_else")
-        branch = page.locator(".step.if_else")
-        branch.locator(".comparison input[type=text]").first.fill("{{steps.task1.output}}")
-        branch.locator(".comparison input[type=text]").nth(1).fill("urgent")
-        branch.get_by_label("Comparison").select_option("contains")
-        branch.get_by_label("Kind of step to add").first.select_option("agent")
-        branch.get_by_role("button", name="+ Add step").first.click()
-        then = branch.locator(".block").first.locator(".step").first
-        then.get_by_label("Agent", exact=True).select_option("echoer")
-        then.locator("textarea").first.fill("escalate")
-        add("for_each")
-        each = page.locator(".step.for_each")
-        each.locator("textarea").first.fill("{{steps.task1.output}}")
-        add("agent", each)
-        inner = each.locator(".block .step").first
-        inner.get_by_label("Agent", exact=True).select_option("echoer")
-        inner.locator("textarea").first.fill("paint {{vars.item}} number {{vars.item_index}}")
-        add("approval")
-        page.locator(".step.approval textarea").fill("Painted. Last: {{steps.task3.output}}")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill("urgent red\ngreen\nblue")
+        add_step("if_else")
+        page.get_by_label("Value to test").fill("{{steps.task1.output}}")
+        page.get_by_label("Compared with").fill("urgent")
+        page.get_by_label("Comparison").select_option("contains")
+        expect(page.locator(".node.if_else .summary")).to_have_text("if {{steps.task1.output}} contains urgent")
+        add_step("agent", "If yes, in if1")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill("escalate")
+        add_step("for_each")
+        page.get_by_label("List", exact=True).fill("{{steps.task1.output}}")
+        add_step("agent", "Repeat, in each1")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill("paint {{vars.item}} number {{vars.item_index}}")
+        add_step("approval")
+        page.get_by_label("Question for you").fill("Painted. Last: {{steps.task3.output}}")
+        # Undo and redo work on what was added.
+        page.get_by_role("button", name="Undo").click()
+        expect(page.locator(".node.approval .summary")).not_to_contain_text("Painted")
+        page.get_by_role("button", name="Redo").click()
+        expect(page.locator(".node.approval .summary")).to_contain_text("Painted")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
         # What was saved holds the blocks inside the steps.
-        saved = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
-            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].steps""")
+        saved = api("/v1/workflows")["workflows"][0]["steps"]
         assert [s["type"] for s in saved] == ["agent", "if_else", "for_each", "approval"], saved
         assert saved[1]["then"][0]["input"] == "escalate" and saved[1]["condition"]["all"][0]["op"] == "contains", saved
         assert saved[2]["body"][0]["agent"] == "echoer" and "else" not in saved[1], saved
-        page.get_by_placeholder("Input for this run").fill("go")
-        page.get_by_role("button", name="Run workflow").click()
+        run_it("go")
         expect(page.locator(".step.approval pre")).to_contain_text("Painted. Last: echo: paint blue number 2")
         names = page.locator(".flow .stephead strong").all_inner_texts()
         assert names == ["task1", "task2", "task3", "task3", "task3", "approval1"], names
@@ -224,16 +242,16 @@ def check(url, work):
         page.get_by_text("Variables").click()
         expect(page.locator("table.events")).to_contain_text("item_index")
         page.get_by_role("link", name="Edit or run again").click()
-        page.get_by_role("button", name="Delete").click()
-        step("branch, loop, and approval built on the page and run")
+        page.get_by_role("button", name="Delete", exact=True).click()
+        step("branch, loop, and approval built on the canvas and run")
 
         # A step that runs one tool of an agent, with no model.
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tooled")
-        page.get_by_label("Agent", exact=True).first.select_option("echoer")
-        page.locator(".step").first.locator("textarea").first.fill("warm up")
-        add("tool")
-        tool = page.locator(".step.tool")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill("warm up")
+        add_step("tool")
+        tool = page.locator(".inspector")
         tool.get_by_label("Agent", exact=True).select_option("assistant")
         tool.get_by_label("Tool", exact=True).select_option("read_file")
         tool.locator("textarea").fill('{"path": "work/note.txt"}')
@@ -241,18 +259,16 @@ def check(url, work):
         tool.get_by_role("button", name="Try this step").click()
         tool.get_by_role("button", name="Run this step").click()
         expect(tool.get_by_text("Started. Open the run")).to_be_visible()
-        tried = page.evaluate("""async () => (await (await fetch("/v1/executions", { headers: {
-            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).executions
-            .filter((x) => x.input === "Run the tool read_file").length""")
+        tried = len([x for x in api("/v1/executions")["executions"] if x["input"] == "Run the tool read_file"])
         assert tried == 1, tried
         tool.get_by_role("button", name="Try this step").click()
         tool.get_by_label("Tries again", exact=True).fill("2")
         tool.get_by_label("Pause between tries", exact=True).fill("5s")
-        add("agent")
-        expect(page.locator(".step.agent")).to_have_count(2)
-        last = page.locator(".step.agent").last
-        last.get_by_label("Agent", exact=True).select_option("echoer")
-        last.locator("textarea").first.fill("it says: {{steps.tool1.output}}")
+        add_step("agent")
+        expect(page.locator(".node.agent")).to_have_count(2)
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill("it says: {{steps.tool1.output}}")
+        page.get_by_role("button", name="When it starts").click()
         page.get_by_role("button", name="+ Add a timer").click()
         timer = page.locator(".triggers .timer")
         timer.locator("input[type=text]").first.fill("45m")
@@ -262,22 +278,20 @@ def check(url, work):
         second.get_by_label("How often").select_option("cron")
         second.get_by_placeholder("0 9 * * MON-FRI").fill("0 9 * * MON-FRI")
         second.get_by_placeholder("this Mac's zone").fill("UTC")
+        expect(page.locator(".node.trigger .summary")).to_have_text("By hand · Every 45m · At 0 9 * * MON-FRI (off)")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        triggers = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
-            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].triggers""")
+        triggers = api("/v1/workflows")["workflows"][0]["triggers"]
         assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True},
                             {"id": "timer2", "type": "timer", "cron": "0 9 * * MON-FRI", "zone": "UTC"}], triggers
-        retry = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
-            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows[0].steps
-            .map((s) => s.retry || null)""")
+        retry = [s.get("retry") for s in api("/v1/workflows")["workflows"][0]["steps"]]
         assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
         expect(page.locator("#list")).to_contain_text("⏰")
+        page.get_by_role("button", name="When it starts").click()
         expect(page.locator(".timeractivity")).to_contain_text("timer1: next at")
         expect(page.locator(".timeractivity")).to_contain_text("timer2: switched off")
         expect(page.locator(".timeractivity")).to_contain_text("No timer has come due yet.")
-        page.get_by_placeholder("Input for this run").fill("go")
-        page.get_by_role("button", name="Run workflow").click()
+        run_it("go")
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")
         expect(page.locator(".flow .step").nth(1)).to_contain_text("from the page")
         expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: it says: from the page")
@@ -286,27 +300,23 @@ def check(url, work):
         # A step that runs that workflow as a run of its own, and takes its answer.
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("wrapper")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        # Clicking the empty canvas opens the workflow's own settings.
+        page.locator(".canvas").click(position={"x": 8, "y": 8})
         page.get_by_placeholder("who, topic").fill("who, topic")
         page.get_by_label("Minutes limit").fill("90")
         page.get_by_label("Tokens limit").fill("50000")
-        page.get_by_label("Agent", exact=True).first.select_option("echoer")
-        add("workflow")
-        inner = page.locator(".step.workflow")
-        inner.get_by_label("Workflow to run", exact=True).select_option("tooled")
-        inner.locator("textarea").first.fill("{{input}}")
+        add_step("workflow")
+        page.get_by_label("Workflow to run", exact=True).select_option("tooled")
+        page.get_by_label("Input for it").fill("{{input}}")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        params = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
-            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows
-            .find((w) => w.name === "wrapper").params""")
-        assert params == ["who", "topic"], params
-        limits = page.evaluate("""async () => (await (await fetch("/v1/workflows", { headers: {
-            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json()).workflows
-            .find((w) => w.name === "wrapper").limits""")
-        assert limits == {"max_minutes": 90, "max_tokens": 50000}, limits
-        page.get_by_placeholder("Input for this run").fill("wrapped")
-        page.get_by_role("button", name="Run workflow").click()
-        expect(page.locator(".pagehead .pill").first).to_have_text("Done")
+        wrapper = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "wrapper")
+        assert wrapper["params"] == ["who", "topic"], wrapper
+        assert wrapper["limits"] == {"max_minutes": 90, "max_tokens": 50000}, wrapper
+        run_it("wrapped")
+        # It waits for a whole run of another workflow, so give it longer.
+        expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=20000)
         expect(page.locator(".flow .step").nth(1)).to_contain_text("echo: it says: from the page")
         page.get_by_role("link", name="Open its run").click()
         expect(page.locator(".pagehead h1")).to_have_text("tooled")
@@ -315,7 +325,8 @@ def check(url, work):
         page.get_by_role("link", name="Edit or run again").click()
 
         # An earlier version can be read about and loaded back into the editor.
-        page.locator(".step.workflow textarea").first.fill("{{input}} again")
+        page.get_by_role("button", name="Run a workflow subflow1").click()
+        page.get_by_label("Input for it").fill("{{input}} again")
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 2")).to_be_visible()
         page.get_by_text("Versions (2)").click()
@@ -323,7 +334,8 @@ def check(url, work):
         expect(page.locator(".versions")).to_contain_text("The first version.")
         page.get_by_role("button", name="Load into the editor").click()
         expect(page.get_by_text("Loaded version 1")).to_be_visible()
-        expect(page.locator(".step.workflow textarea").first).to_have_value("{{input}}")
+        page.get_by_role("button", name="Run a workflow subflow1").click()
+        expect(page.get_by_label("Input for it")).to_have_value("{{input}}")
 
         # A workflow can be exported, duplicated, and imported. Timers come in off.
         with page.expect_download() as download:
@@ -334,7 +346,7 @@ def check(url, work):
         assert download.value.suggested_filename == "wrapper.json" and data["name"] == "wrapper", data
         assert data["params"] == ["who", "topic"] and data["steps"][1]["workflow"] == "tooled", data
         assert all("enabled" not in t for t in data["triggers"]), data
-        page.get_by_role("button", name="Duplicate").click()
+        page.get_by_role("button", name="Duplicate", exact=True).click()
         expect(page.get_by_text("A copy of wrapper")).to_be_visible()
         expect(page.get_by_placeholder("my-workflow")).to_have_value("wrapper-copy")
         page.set_input_files("input[type=file]", str(exported))
@@ -344,10 +356,11 @@ def check(url, work):
         bad.write_text('{"name": "x"}')
         page.set_input_files("input[type=file]", str(bad))
         expect(page.get_by_text("That file is not a workflow Aether can read")).to_be_visible()
-        page.locator("#list a.item .title", has_text="wrapper").first.click()
-        page.get_by_role("button", name="Delete").click()
-        page.locator("#list a.item .title", has_text="tooled").first.click()
-        page.get_by_role("button", name="Delete").click()
+        for name in ("wrapper", "tooled"):
+            page.goto(base + "#workflows")
+            page.locator(".wfcard", has=page.get_by_role("link", name=name, exact=True)).get_by_role("link", name="Open").click()
+            page.get_by_role("button", name="Delete", exact=True).click()
+            expect(page).to_have_url(base + "#workflows")
         step("a workflow step runs another workflow and shows its run")
 
         # Finding runs in the list, and cleaning up old ones.

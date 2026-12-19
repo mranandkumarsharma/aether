@@ -13,7 +13,11 @@ const WIDE = ["agents", "connections"];
 async function showCurrent() {
   const { view, id } = route();
   const current = views[view] ? view : "runs";
-  app.classList.toggle("wide", WIDE.includes(current));
+  // The workflow builder needs the whole width: its list of workflows is one
+  // click away, behind "Workflows".
+  const building = current === "workflows" && id !== "" && !id.startsWith("run_");
+  app.classList.toggle("wide", WIDE.includes(current) || building);
+  document.getElementById("detail").classList.toggle("building", building);
   for (const link of document.querySelectorAll("#nav a")) link.classList.toggle("on", link.hash === "#" + current);
   if (!isSignedIn()) throw new Error("Not signed in. Run ./scripts/start.sh in a terminal.");
   document.getElementById("connections-link").hidden = !isAdmin();

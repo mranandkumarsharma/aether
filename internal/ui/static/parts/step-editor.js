@@ -1,10 +1,11 @@
-// The builder's cards for steps, and the blocks of steps inside them.
+// The builder's settings for one step, and for the workflow's timers. The
+// steps themselves, and the blocks inside them, are drawn by flow-canvas.js.
 
-import { area, button, el, field, filled, textBox } from "../core/dom.js";
+import { area, button, el, field, textBox } from "../core/dom.js";
 import { api } from "../core/api.js";
 import { act } from "../core/page.js";
-import { modelName } from "./words.js";
-import { COMPARISONS, freeStepId, isUnary, newStep, names_, references, renameReferences, scopes, toDefinition } from "./workflow-model.js";
+import { modelName, toolWords } from "./words.js";
+import { COMPARISONS, isUnary, names_, references, scopes, toDefinition } from "./workflow-model.js";
 
 const MAX_CONDITIONS = 10;
 
@@ -21,7 +22,7 @@ const PLACEHOLDER = /\{\{\s*(input|steps\.([A-Za-z0-9_-]+)\.output|vars\.([a-z][
 // input, earlier answers, and variables, which do not exist yet, so the panel asks
 // for a sample of each one the step uses. The run is an ordinary one, with the
 // agent's permissions and approvals; nothing is saved.
-function tryPanel(ctx, step) {
+export function tryPanel(ctx, step) {
   const open = el("button", { class: "quiet", type: "button", "aria-expanded": String(!!step.trying) }, "Try this step");
   open.addEventListener("click", () => { step.trying = !step.trying; ctx.changed(); });
   if (!step.trying) return el("div", { class: "try" }, open);
@@ -66,6 +67,7 @@ function picker(ctx, step, box, target, key) {
     target[key] = box.value;
     select.value = "";
     box.focus();
+    box.dispatchEvent(new Event("input", { bubbles: true }));
   });
   return select;
 }
@@ -73,6 +75,7 @@ function picker(ctx, step, box, target, key) {
 // text is a text field with its picker.
 function text(ctx, step, target, key, label, rows) {
   const box = bound(rows ? area(rows, "") : textBox(""), target, key);
+  box.setAttribute("aria-label", label);
   return field(label, el("div", { class: "withpicker" }, box, picker(ctx, step, box, target, key)));
 }
 
@@ -83,17 +86,20 @@ function conditionEditor(ctx, step) {
   mode.addEventListener("change", () => { step.mode = mode.value; });
   const rows = step.rows.map((row, i) => {
     const left = bound(textBox("value"), row, "left");
+    left.setAttribute("aria-label", "Value to test");
     const op = el("select", { "aria-label": "Comparison" }, COMPARISONS.map(([value, label]) => el("option", { value }, label)));
     op.value = row.op;
     op.addEventListener("change", () => { row.op = op.value; ctx.changed(); });
     const right = isUnary(row.op) ? null : bound(textBox("value"), row, "right");
+    if (right) right.setAttribute("aria-label", "Compared with");
     const ignore = el("input", { type: "checkbox", checked: row.ignore_case, "aria-label": "Ignore case" });
     ignore.addEventListener("change", () => { row.ignore_case = ignore.checked; });
-    return el("div", { class: "comparison" }, left, picker(ctx, step, left, row, "left"), op,
-      right, right && picker(ctx, step, right, row, "right"),
-      el("label", { class: "inline" }, ignore, "ignore case"),
-      button("✕", { class: "quiet danger", title: "Remove", disabled: step.rows.length === 1,
-        onclick: () => { step.rows.splice(i, 1); ctx.changed(); } }));
+    return el("div", { class: "comparison" },
+      el("div", { class: "withpicker" }, left, picker(ctx, step, left, row, "left")), op,
+      right && el("div", { class: "withpicker" }, right, picker(ctx, step, right, row, "right")),
+      el("div", { class: "row" }, el("label", { class: "inline" }, ignore, "ignore case"),
+        button("Remove", { class: "quiet danger", disabled: step.rows.length === 1,
+          onclick: () => { step.rows.splice(i, 1); ctx.changed(); } })));
   });
   return el("div", { class: "condition" }, mode, rows,
     step.rows.length < MAX_CONDITIONS && button("+ condition", { class: "quiet", onclick: () => {
@@ -102,43 +108,22 @@ function conditionEditor(ctx, step) {
     } }));
 }
 
-// block is a list of steps inside another step, with a way to add more.
-function block(ctx, title, steps, minimum = 0) {
-  return el("div", { class: "block" },
-    el("h4", {}, title),
-    steps.length ? stepList(ctx, steps, minimum) : el("p", { class: "muted" }, "No steps yet."),
-    addStep(ctx, steps));
-}
-
-// addStep is the control that adds a step to a list.
-export function addStep(ctx, steps) {
-  const select = el("select", { "aria-label": "Kind of step to add" });
-  for (const category of ["action", "control", "blocking"]) {
-    const group = ctx.kinds.filter((k) => k.category === category);
-    if (group.length) {
-      select.append(el("optgroup", { label: category[0].toUpperCase() + category.slice(1) },
-        group.map((k) => el("option", { value: k.type, title: k.description }, k.name))));
-    }
-  }
-  return el("div", { class: "addsteps" }, select, button("+ Add step", { onclick: () => {
-    steps.push(newStep(select.value, freeStepId(ctx.draft.steps, select.value)));
-    ctx.changed();
-  } }));
-}
-
 // retryFields lets a step that failed without changing anything try again.
 function retryFields(step) {
   const tries = bound(el("input", { type: "number", min: 0, max: 5, "aria-label": "Tries again" }), step, "retry_max");
   const pause = bound(el("input", { type: "text", placeholder: "10s", "aria-label": "Pause between tries" }), step, "retry_wait");
   return [el("div", { class: "two" },
     field("Tries again if it fails (0 to 5)", tries),
-    field("Pause between tries, such as 30s", pause)),
+    field("Pause between tries", pause)),
   el("p", { class: "muted" }, "Only if the failed try changed nothing. Anything that may have changed something is never repeated.")];
 }
 
-function fieldsOf(ctx, step) {
+// stepFields are the settings of one step, as the inspector shows them.
+export function stepFields(ctx, step) {
   return [...fieldsFor(ctx, step), ...(step.type === "agent" || step.type === "tool" ? retryFields(step) : [])];
 }
+
+const inside = (what) => el("p", { class: "muted" }, what + " are on the canvas: use the + inside the block to add them.");
 
 function fieldsFor(ctx, step) {
   switch (step.type) {
@@ -147,7 +132,7 @@ function fieldsFor(ctx, step) {
         ctx.agents.map((a) => el("option", { value: a.name }, a.name + "  —  " + modelName(a.model))));
       choose.value = step.agent;
       choose.addEventListener("change", () => { step.agent = choose.value; });
-      return [field("Agent", choose), text(ctx, step, step, "input", "Instruction", 3)];
+      return [field("Agent", choose), text(ctx, step, step, "input", "Instruction", 4)];
     }
     case "tool": {
       const choose = el("select", { "aria-label": "Agent" }, el("option", { value: "" }, "Choose an agent…"),
@@ -155,18 +140,25 @@ function fieldsFor(ctx, step) {
       choose.value = step.agent;
       choose.addEventListener("change", () => {
         step.agent = choose.value;
-        step.tool = "";
+        const now = ctx.agents.find((a) => a.name === step.agent);
+        // A step made for one tool (a web request, a notification) keeps it;
+        // any other loses a tool the new agent cannot use.
+        if (!step.preset && (!now || !now.tools.includes(step.tool))) step.tool = "";
         ctx.changed();
       });
       const owner = ctx.agents.find((a) => a.name === step.agent);
       const tools = owner ? owner.tools : [];
       const pick = el("select", { "aria-label": "Tool", disabled: !tools.length },
         el("option", { value: "" }, tools.length ? "Choose a tool…" : "Choose an agent first"),
-        tools.map((t) => el("option", { value: t }, t)));
-      pick.value = step.tool;
-      pick.addEventListener("change", () => { step.tool = pick.value; });
+        tools.map((t) => el("option", { value: t }, toolWords(t) + " (" + t + ")")));
+      pick.value = tools.includes(step.tool) ? step.tool : "";
+      pick.addEventListener("change", () => { step.tool = pick.value; ctx.changed(); });
+      const missing = step.tool && owner && !tools.includes(step.tool);
+      const able = step.tool ? ctx.agents.filter((a) => a.tools.includes(step.tool)).map((a) => a.name) : [];
       return [el("div", { class: "two" }, field("Agent whose permissions it uses", choose), field("Tool", pick)),
-        text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 4),
+        missing && el("p", { class: "card attention" }, owner.name + " cannot use " + step.tool + ". " +
+          (able.length ? "Agents that can: " + able.join(", ") + "." : "Give an agent this ability on the Agents page.")),
+        text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 5),
         el("p", { class: "muted" }, "Runs without a model. Anything that changes something asks you first, as it would for the agent.")];
     }
     case "workflow": {
@@ -175,9 +167,11 @@ function fieldsFor(ctx, step) {
         ctx.workflows.filter((w) => w.name !== own).map((w) => el("option", { value: w.name }, w.name)));
       choose.value = step.workflow;
       choose.addEventListener("change", () => { step.workflow = choose.value; });
+      const returns = bound(textBox("greeting, count"), step, "returns");
+      returns.setAttribute("aria-label", "Variables to take back");
       return [field("Workflow", choose), text(ctx, step, step, "input", "Input for it", 3),
         text(ctx, step, step, "with", "Values for its params, one per line as name = value", 2),
-        field("Variables to take back, separated by commas", bound(textBox("greeting, count"), step, "returns")),
+        field("Variables to take back, separated by commas", returns),
         el("p", { class: "muted" }, "Runs as a run of its own, which you can open, and waits for it. It uses the newest saved version, and its last answer is this step's answer.")];
     }
     case "approval":
@@ -189,15 +183,16 @@ function fieldsFor(ctx, step) {
         ["text", "number", "boolean", "json"].map((k) => el("option", { value: k }, k)));
       kind.value = step.value_type;
       kind.addEventListener("change", () => { step.value_type = kind.value; });
-      return [el("div", { class: "two" }, field("Name", bound(textBox("status"), step, "name")), field("Kind of value", kind)),
+      const name = bound(textBox("status"), step, "name");
+      name.setAttribute("aria-label", "Variable name");
+      return [el("div", { class: "two" }, field("Name", name), field("Kind of value", kind)),
         text(ctx, step, step, "value", "Value", 2)];
     }
     case "if_else":
-      return [field("When", conditionEditor(ctx, step)), block(ctx, "Then", step.then), block(ctx, "Otherwise", step.else)];
+      return [field("When", conditionEditor(ctx, step)), inside("The steps for each answer")];
     case "while": {
-      const limit = bound(el("input", { type: "number", min: 1, max: 100 }), step, "max_iterations");
-      return [field("While", conditionEditor(ctx, step)), field("At most this many times (up to 100)", limit),
-        block(ctx, "Repeat", step.body)];
+      const limit = bound(el("input", { type: "number", min: 1, max: 100, "aria-label": "Most times" }), step, "max_iterations");
+      return [field("While", conditionEditor(ctx, step)), field("At most this many times (up to 100)", limit), inside("The steps to repeat")];
     }
     case "for_each": {
       const format = el("select", { "aria-label": "How the list is written" },
@@ -205,12 +200,16 @@ function fieldsFor(ctx, step) {
       format.value = step.format;
       format.addEventListener("change", () => { step.format = format.value; });
       const names = (step.as || "item");
+      const as = bound(textBox("item"), step, "as");
+      as.setAttribute("aria-label", "Each item is called");
       return [text(ctx, step, step, "items", "List", 3), el("div", { class: "two" }, field("The list is written as", format),
-        field("Each item is called (and " + names + "_index is its position)", bound(textBox("item"), step, "as"))),
-        block(ctx, "For each item", step.body)];
+        field("Each item is called (and " + names + "_index is its position)", as)), inside("The steps for each item")];
     }
-    case "sleep_for":
-      return [field("For how long, such as 30m or 2h", bound(textBox("5m"), step, "duration"))];
+    case "sleep_for": {
+      const d = bound(textBox("5m"), step, "duration");
+      d.setAttribute("aria-label", "How long");
+      return [field("For how long, such as 30m or 2h", d)];
+    }
     case "sleep_until":
       return [text(ctx, step, step, "until", "Until, such as 2026-12-25T09:00:00Z")];
     default:
@@ -218,47 +217,7 @@ function fieldsFor(ctx, step) {
   }
 }
 
-function stepCard(ctx, steps, index, minimum) {
-  const step = steps[index];
-  const kind = ctx.kinds.find((k) => k.type === step.type) || { name: step.type, category: "control" };
-  const name = filled(el("input", { type: "text", class: "stepname", "aria-label": "Step name" }), step.id);
-  name.addEventListener("change", () => {
-    const next = name.value.trim();
-    if (next !== step.id) {
-      renameReferences(ctx.draft.steps, step.id, next);
-      step.id = next;
-    }
-    ctx.changed();
-  });
-  const move = (by) => () => {
-    const [moved] = steps.splice(index, 1);
-    steps.splice(index + by, 0, moved);
-    ctx.changed();
-  };
-  const handler = el("input", { type: "checkbox", checked: step.handler, "aria-label": "Handle a failure" });
-  handler.addEventListener("change", () => { step.handler = handler.checked; ctx.changed(); });
-  return el("div", { class: "step " + kind.category + " " + step.type },
-    el("div", { class: "stephead" },
-      el("span", { class: "number" }, String(index + 1)), name,
-      el("span", { class: "pill" + (kind.category === "blocking" ? " wait" : "") }, kind.name),
-      el("span", { class: "grow" }),
-      button("↑", { class: "quiet", title: "Move up", disabled: index === 0, onclick: move(-1) }),
-      button("↓", { class: "quiet", title: "Move down", disabled: index === steps.length - 1, onclick: move(1) }),
-      button("✕", { class: "quiet danger", title: "Remove step", disabled: steps.length <= minimum,
-        onclick: () => { steps.splice(index, 1); ctx.changed(); } })),
-    fieldsOf(ctx, step),
-    (step.type === "agent" || step.type === "tool") && tryPanel(ctx, step),
-    el("label", { class: "inline handler" }, handler, "If this fails, do something else"),
-    step.handler && block(ctx, "When it fails (the error is {{vars.error}})", step.on_error));
-}
-
-// stepList draws steps one after another. ctx holds what the cards need: the
-// draft, the agents, the kinds of step, and what to do after a change.
-export function stepList(ctx, steps, minimum = 0) {
-  return el("div", { class: "flow" }, steps.map((_, i) => stepCard(ctx, steps, i, minimum)));
-}
-
-// editorContext prepares what the cards need for the draft as it is now.
+// editorContext prepares what the settings need for the draft as it is now.
 export function editorContext(draft, agents, kinds, changed, workflows) {
   return { draft, agents, kinds, changed, workflows, scopes: scopes(draft.steps, names_(draft.params)) };
 }
@@ -287,26 +246,26 @@ export function timerActivity(timers) {
 // itself. Starting it by hand always works, so only timers are set up.
 export function triggerEditor(ctx) {
   const timers = ctx.draft.triggers;
-  return el("div", { class: "card triggers" },
-    el("h2", {}, "When it runs"),
-    el("p", { class: "muted" }, "You can always start it by hand. A timer starts it by itself, only while Aether is running: " +
+  return el("div", { class: "triggers" },
+    el("p", { class: "muted" }, "You can always start it by hand: from this page, the command line, or the API. A timer starts it by itself, only while Aether is running: " +
       "runs missed while it was off are not made up, and it waits while its last run is still going."),
     timers.map((timer, i) => {
       const enabled = el("input", { type: "checkbox", checked: timer.enabled, "aria-label": "Switched on" });
-      enabled.addEventListener("change", () => { timer.enabled = enabled.checked; });
+      enabled.addEventListener("change", () => { timer.enabled = enabled.checked; ctx.changed(); });
       const kind = el("select", { "aria-label": "How often" },
         el("option", { value: "every" }, "Every so often"), el("option", { value: "cron" }, "At set times"));
       kind.value = timer.kind;
       kind.addEventListener("change", () => { timer.kind = kind.value; ctx.changed(); });
       return el("div", { class: "timer" },
+        el("div", { class: "row" }, el("strong", {}, timer.id), el("span", { class: "grow" }),
+          el("label", { class: "inline" }, enabled, "Switched on")),
         field("How often", kind),
         timer.kind === "cron"
           ? el("div", { class: "two" },
-            field("Minute hour day month weekday, such as 0 9 * * MON-FRI", bound(textBox("0 9 * * MON-FRI"), timer, "cron")),
-            field("Time zone, such as Europe/London (this Mac's if empty)", bound(textBox("this Mac's zone"), timer, "zone")))
+            field("Minute hour day month weekday", bound(textBox("0 9 * * MON-FRI"), timer, "cron")),
+            field("Time zone (this Mac's if empty)", bound(textBox("this Mac's zone"), timer, "zone")))
           : field("Every, such as 30m or 6h", bound(textBox("1h"), timer, "every")),
         field("Input for each run", bound(textBox("scheduled run"), timer, "input")),
-        el("label", { class: "inline" }, enabled, "Switched on"),
         button("Remove timer", { class: "quiet danger", onclick: () => { timers.splice(i, 1); ctx.changed(); } }));
     }),
     timers.length < MAX_TIMERS && button("+ Add a timer", { onclick: () => {

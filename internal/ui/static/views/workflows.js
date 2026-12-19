@@ -1,4 +1,5 @@
-// The Workflows screen.
+// The Workflows screen: the builder (a flow on a canvas, with the settings of
+// what is selected beside it), the list of workflows, and their runs.
 
 import { button, el, empty, field, heading, textBox, area } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
@@ -7,11 +8,14 @@ import { act, decision, detail, draw, folding, forget, list, refresh, route } fr
 import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
-import { addStep, editorContext, stepList, timerActivity, triggerEditor } from "../parts/step-editor.js";
+import { editorContext, stepFields, timerActivity, triggerEditor, tryPanel } from "../parts/step-editor.js";
 import { versionsPanel } from "../parts/versions.js";
 import { readFile, saveFile } from "../parts/portable.js";
 import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
-import { fromDefinition, names_, newStep, toDefinition } from "../parts/workflow-model.js";
+import { allSteps, copyStep, fromDefinition, locate, names_, newStep, freeStepId, renameReferences, restoreSnapshot, snapshot, toDefinition } from "../parts/workflow-model.js";
+import { flowchart, kindOf, refreshNode, refreshStart } from "../parts/flow-canvas.js";
+import { closePicker, openPicker } from "../parts/node-picker.js";
+import { icon } from "../parts/icons.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
 // redrawing never loses what you typed.
@@ -25,16 +29,175 @@ function newDraft(key, definition) {
   }));
   const params = definition ? definition.params.join(", ") : "";
   const limits = definition ? definition.limits : {};
-  return {
+  const made = {
     key, id: definition ? definition.id : "", name: definition ? definition.name : "", params, steps, triggers, version: 0,
     minutes: String(limits.max_minutes || ""), tokens: String(limits.max_tokens || ""),
+    // A new workflow opens on its first step; a saved one on its settings and Run.
+    selected: definition ? "" : steps[0].uid, history: [], future: [], scroll: { canvas: 0, inspector: 0 },
   };
+  made.lastSnap = snapshot(made);
+  return made;
 }
 
 function changed() {
   draft.version++;
   refresh();
 }
+
+// ---- Undo: each change made with the mouse is one step back; typing is
+// grouped, and becomes a step back when you pause or do something else.
+
+function commit() {
+  const now = snapshot(draft);
+  if (now === draft.lastSnap) return;
+  draft.history.push(draft.lastSnap);
+  if (draft.history.length > 100) draft.history.shift();
+  draft.future = [];
+  draft.lastSnap = now;
+}
+
+function mutate(work) {
+  commit();
+  work();
+  commit();
+  changed();
+}
+
+function travel(back) {
+  // Typing not yet recorded becomes its own step first (which ends any redo).
+  commit();
+  const from = back ? draft.history : draft.future;
+  const to = back ? draft.future : draft.history;
+  if (!from.length) return;
+  to.push(draft.lastSnap);
+  draft.lastSnap = from.pop();
+  restoreSnapshot(draft, draft.lastSnap);
+  if (draft.selected && draft.selected !== "trigger" && !locate(draft.steps, draft.selected)) draft.selected = "";
+  changed();
+}
+const undo = () => travel(true);
+const redo = () => travel(false);
+
+let typingTimer = 0;
+function typed() {
+  const at = draft.selected && locate(draft.steps, draft.selected);
+  const canvas = document.querySelector(".builder .canvas");
+  if (at && canvas) refreshNode(canvas, at.step);
+  if (draft.selected === "trigger" && canvas) refreshStart(canvas, draft);
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => {
+    commit();
+    const undoButton = document.querySelector(".builder [aria-label='Undo']");
+    if (undoButton) undoButton.disabled = !draft.history.length;
+  }, 700);
+}
+
+// ---- Changing the steps
+
+const PRESET_NAMES = { http_request: "request", web_fetch: "page", notify: "notify" };
+
+function freeName(base) {
+  const taken = new Set([...allSteps(draft.steps)].map((s) => s.id));
+  let n = 1;
+  while (taken.has(base + n)) n++;
+  return base + n;
+}
+
+function select(key) {
+  closePicker();
+  if (draft.selected === key) return;
+  draft.selected = key;
+  draft.scroll.inspector = 0;
+  changed();
+}
+
+function insert(agentList, steps, index, option) {
+  const step = newStep(option.type, option.tool ? freeName(PRESET_NAMES[option.key] || "tool") : freeStepId(draft.steps, option.type));
+  if (option.tool) {
+    step.tool = option.tool;
+    step.preset = option.tool;
+    step.arguments = JSON.stringify(option.arguments, null, 2);
+    const able = agentList.find((a) => a.tools.includes(option.tool));
+    if (able) step.agent = able.name;
+  }
+  if ((option.type === "agent" || option.type === "tool") && !step.agent && agentList.length === 1) step.agent = agentList[0].name;
+  mutate(() => {
+    steps.splice(index, 0, step);
+    draft.selected = step.uid;
+  });
+}
+
+function move(uid, steps, index) {
+  const from = locate(draft.steps, uid);
+  if (!from || (from.list === steps && (index === from.index || index === from.index + 1))) return;
+  mutate(() => {
+    from.list.splice(from.index, 1);
+    steps.splice(from.list === steps && index > from.index ? index - 1 : index, 0, from.step);
+  });
+}
+
+function shift(uid, by) {
+  const at = locate(draft.steps, uid);
+  if (!at || at.index + by < 0 || at.index + by >= at.list.length) return;
+  mutate(() => {
+    at.list.splice(at.index, 1);
+    at.list.splice(at.index + by, 0, at.step);
+  });
+}
+
+function duplicate(uid) {
+  const at = locate(draft.steps, uid);
+  if (!at) return;
+  const copy = copyStep(draft.steps, at.step);
+  mutate(() => {
+    at.list.splice(at.index + 1, 0, copy);
+    draft.selected = copy.uid;
+  });
+}
+
+function remove(uid) {
+  const at = locate(draft.steps, uid);
+  if (!at) return;
+  if (at.list === draft.steps && draft.steps.length === 1) {
+    draft.saved = "A workflow needs at least one step.";
+    changed();
+    return;
+  }
+  mutate(() => {
+    at.list.splice(at.index, 1);
+    draft.selected = "";
+  });
+}
+
+// ---- Keys: they act only while the builder is on screen.
+
+document.addEventListener("keydown", (e) => {
+  if (!draft || !document.querySelector(".builder")) return;
+  if (document.querySelector(".picker-pop")) return;
+  const mod = e.metaKey || e.ctrlKey;
+  const key = e.key.toLowerCase();
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  if (mod && key === "s") {
+    e.preventDefault();
+    document.querySelector(".builder .save")?.click();
+  } else if (mod && !typing && (key === "z" || key === "y")) {
+    e.preventDefault();
+    if (key === "y" || e.shiftKey) redo();
+    else undo();
+  } else if (typing) {
+    return;
+  } else if ((e.key === "Delete" || e.key === "Backspace") && draft.selected && draft.selected !== "trigger") {
+    e.preventDefault();
+    remove(draft.selected);
+  } else if (mod && key === "d" && draft.selected && draft.selected !== "trigger") {
+    e.preventDefault();
+    duplicate(draft.selected);
+  } else if (e.key === "Escape" && draft.selected) {
+    select("");
+  }
+});
+
+// ---- The editor
 
 // bound is a text box that writes straight into an object.
 function bound(node, target, key) {
@@ -57,7 +220,7 @@ function startBox(workflowId) {
     const run = await api("POST", "/v1/workflows/" + enc(workflowId) + "/runs", { input: input.value });
     location.hash = "workflows/" + run.id;
   });
-  return el("div", { class: "card" }, field("Run it", input), el("div", { class: "actions" }, start));
+  return el("div", { class: "card runbox" }, field("Run it", input), el("div", { class: "actions" }, start));
 }
 
 // restore puts an earlier version into the editor. It is not saved until you
@@ -65,6 +228,8 @@ function startBox(workflowId) {
 function restore(version) {
   const loaded = newDraft(draft.key, version);
   Object.assign(loaded, { id: draft.id, name: draft.name, version: draft.version + 1 });
+  loaded.history = [...draft.history, draft.lastSnap];
+  loaded.lastSnap = snapshot(loaded);
   loaded.saved = "Loaded version " + version.version + ". Save to make it the newest version.";
   draft = loaded;
   refresh();
@@ -79,13 +244,77 @@ function openAsNew(definition, saved) {
   else location.hash = "workflows/new";
 }
 
+function panelHead(chipClass, iconName, title, text) {
+  return el("div", { class: "panelhead" }, el("span", { class: "chip-ico " + chipClass }, icon(iconName, 18)),
+    el("div", {}, el("h2", {}, title), text && el("p", { class: "muted" }, text)));
+}
+
+function stepPanel(context, step) {
+  const kind = kindOf(context, step);
+  const name = el("input", { type: "text", class: "stepname", "aria-label": "Step name" });
+  name.value = step.id;
+  name.addEventListener("change", () => {
+    const next = name.value.trim();
+    if (!next || next === step.id) return;
+    mutate(() => {
+      renameReferences(draft.steps, step.id, next);
+      step.id = next;
+    });
+  });
+  const handler = el("input", { type: "checkbox", checked: step.handler, "aria-label": "Handle a failure" });
+  handler.addEventListener("change", () => mutate(() => { step.handler = handler.checked; }));
+  const at = locate(draft.steps, step.uid);
+  return el("div", { class: "panel step " + kind.category + " " + step.type },
+    panelHead(kind.category, kind.icon, kind.name, kind.description),
+    field("Step name (later steps use its answer as {{steps." + step.id + ".output}})", name),
+    stepFields(context, step),
+    (step.type === "agent" || step.type === "tool") && tryPanel(context, step),
+    el("label", { class: "inline handler" }, handler, "If this step fails, run other steps instead (the error is {{vars.error}})"),
+    el("div", { class: "actions stepactions" },
+      button([icon("copy", 14), " Duplicate step"], { onclick: () => duplicate(step.uid), title: "Duplicate (⌘D)" }),
+      button([icon("up", 14), " Up"], { onclick: () => shift(step.uid, -1), disabled: at.index === 0, title: "Move up" }),
+      button([icon("down", 14), " Down"], { onclick: () => shift(step.uid, 1), disabled: at.index === at.list.length - 1, title: "Move down" }),
+      el("span", { class: "grow" }),
+      button([icon("trash", 14), " Delete step"], { class: "danger", onclick: () => remove(step.uid), title: "Delete (⌫)" })));
+}
+
+function workflowPanel(agentList, versions) {
+  const importer = el("input", { type: "file", accept: "application/json,.json", "aria-label": "Import a workflow file" });
+  importer.addEventListener("change", async () => {
+    try {
+      const file = importer.files[0];
+      openAsNew(await readFile(file), "Imported " + file.name + ". Review it, then save. Its timers are switched off.");
+    } catch (error) {
+      draft.saved = error.message;
+      importer.value = "";
+      changed();
+    }
+  });
+  return el("div", { class: "panel" },
+    panelHead("trigger", "workflow", "Workflow", "Click a step on the canvas to change it, or a + to add one."),
+    draft.id && startBox(draft.id),
+    !draft.id && field("Or import a workflow file", importer),
+    !agentList.length && el("div", { class: "card attention" }, "Create an agent first, on the Agents page."),
+    field("Params: variables another workflow may give it, separated by commas (each is empty if not given)",
+      bound(textBox("who, topic"), draft, "params")),
+    el("div", { class: "two" },
+      field("Stop a run after this many minutes (counts waiting too)",
+        bound(el("input", { type: "number", min: 1, max: 10080, placeholder: "no limit", "aria-label": "Minutes limit" }), draft, "minutes")),
+      field("Stop a run after this many tokens",
+        bound(el("input", { type: "number", min: 1000, max: 10000000, placeholder: "no limit", "aria-label": "Tokens limit" }), draft, "tokens"))),
+    versions.length > 1 && versionsPanel(versions, restore),
+    el("div", { class: "keys muted" },
+      el("strong", {}, "Keys"), " ⌘S save · ⌘Z undo · ⇧⌘Z redo · ⌘D duplicate · ⌫ delete the selected step · Esc back here"));
+}
+
 function editor(agentList, nodeKinds, workflowList, activity, versions, definition) {
-  const name = bound(textBox("my-workflow"), draft, "name");
   const context = editorContext(draft, agentList, nodeKinds, changed, workflowList);
+  const name = bound(el("input", { type: "text", class: "wfname", placeholder: "my-workflow", "aria-label": "Workflow name" }), draft, "name");
 
   const notice = el("span", { class: "notice" }, draft.saved);
-  const save = button("Save workflow", { class: "primary", disabled: !isAdmin() });
+  const save = button("Save workflow", { class: "primary save", disabled: !isAdmin(), title: "Save (⌘S)" });
   act(save, async () => {
+    commit();
     const triggers = draft.triggers.map((t) => {
       const out = { id: t.id, type: t.type };
       if (t.kind === "cron") {
@@ -102,29 +331,20 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
       limits: { max_minutes: Number(draft.minutes) || 0, max_tokens: Number(draft.tokens) || 0 },
       steps: draft.steps.map(toDefinition), triggers });
     // Kept on the draft, since saving redraws the page.
+    const history = [...draft.history, draft.lastSnap];
     draft = newDraft(saved.id, saved);
+    draft.history = history;
     draft.saved = "Saved, version " + saved.version;
     if (location.hash === "#workflows/" + saved.id) draft.version++;
     location.hash = "workflows/" + saved.id;
   });
 
-  const importer = el("input", { type: "file", accept: "application/json,.json", "aria-label": "Import a workflow file" });
-  importer.addEventListener("change", async () => {
-    try {
-      const file = importer.files[0];
-      openAsNew(await readFile(file), "Imported " + file.name + ". Review it, then save. Its timers are switched off.");
-    } catch (error) {
-      notice.textContent = error.message;
-      importer.value = "";
-    }
-  });
-  const duplicate = draft.id && button("Duplicate", { class: "quiet", onclick: () => {
-    const copy = { ...definition, id: "", name: definition.name + "-copy", triggers: definition.triggers.map((t) => ({ ...t, enabled: false })) };
-    openAsNew(copy, "A copy of " + definition.name + ". Rename it if you like, then save. Its timers are switched off.");
+  const copy = draft.id && button("Duplicate", { class: "quiet", onclick: () => {
+    const c = { ...definition, id: "", name: definition.name + "-copy", triggers: definition.triggers.map((t) => ({ ...t, enabled: false })) };
+    openAsNew(c, "A copy of " + definition.name + ". Rename it if you like, then save. Its timers are switched off.");
   } });
   const exportFile = draft.id && button("Export", { class: "quiet", onclick: () => saveFile(definition) });
-
-  const remove = draft.id && isAdmin() && act(button("Delete", { class: "danger" }), async () => {
+  const removeWorkflow = draft.id && isAdmin() && act(button("Delete", { class: "quiet danger" }), async () => {
     if (!window.confirm("Delete the workflow " + draft.name + "? Past runs are kept.")) return;
     const removed = draft.id;
     await api("DELETE", "/v1/workflows/" + enc(removed));
@@ -132,29 +352,43 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     // Only if still looking at it: by now the person may have moved on.
     if (route().id === removed) location.hash = "workflows";
   });
+  const runButton = draft.id && button([icon("start", 13), " Run"], { class: "quiet", onclick: () => {
+    select("");
+    requestAnimationFrame(() => document.querySelector(".builder .runbox textarea")?.focus());
+  } });
 
-  return el("div", { class: "page" },
-    heading(draft.id ? draft.name : "New workflow", duplicate, exportFile, remove),
-    !draft.id && field("Or import a workflow file", importer),
-    draft.id && startBox(draft.id),
-    !agentList.length && el("div", { class: "card attention" }, "Create an agent first, on the Agents page."),
-    field("Name", name),
-    field("Params: variables another workflow may give it, separated by commas (each is empty if not given)",
-      bound(textBox("who, topic"), draft, "params")),
-    el("div", { class: "two" },
-      field("Stop a run after this many minutes (empty for no limit; counts waiting too)",
-        bound(el("input", { type: "number", min: 1, max: 10080, placeholder: "no limit", "aria-label": "Minutes limit" }), draft, "minutes")),
-      field("Stop a run after this many tokens (empty for no limit)",
-        bound(el("input", { type: "number", min: 1000, max: 10000000, placeholder: "no limit", "aria-label": "Tokens limit" }), draft, "tokens"))),
-    triggerEditor(context),
-    activity.length > 0 && timerActivity(activity),
-    versions.length > 1 && versionsPanel(versions, restore),
-    el("h3", {}, "Steps"),
-    stepList(context, draft.steps, 1),
-    addStep(context, draft.steps),
-    el("div", { class: "actions" }, save, notice,
-      !isAdmin() && el("span", { class: "muted" }, "To save, open the page with ./scripts/start.sh")));
+  const header = el("div", { class: "bhead" },
+    el("a", { class: "button quiet back", href: "#workflows", title: "All workflows" }, icon("back", 15), "Workflows"),
+    name, notice, el("span", { class: "grow" }),
+    button(icon("undo", 16), { class: "quiet icon", "aria-label": "Undo", title: "Undo (⌘Z)", disabled: !draft.history.length, onclick: undo }),
+    button(icon("redo", 16), { class: "quiet icon", "aria-label": "Redo", title: "Redo (⇧⌘Z)", disabled: !draft.future.length, onclick: redo }),
+    runButton, copy, exportFile, removeWorkflow, save,
+    !isAdmin() && el("span", { class: "muted" }, "To save, open the page with ./scripts/start.sh"));
+
+  const canvas = el("div", { class: "canvas" },
+    flowchart({
+      draft, kinds: nodeKinds, selected: draft.selected, select,
+      pick: (steps, index, anchor) => openPicker(anchor, nodeKinds, (option) => insert(agentList, steps, index, option)),
+      move,
+    }));
+  canvas.addEventListener("click", (e) => { if (e.target === canvas || e.target.classList.contains("chart")) select(""); });
+  canvas.addEventListener("scroll", () => { draft.scroll.canvas = canvas.scrollTop; });
+
+  const selectedStep = draft.selected && draft.selected !== "trigger" && locate(draft.steps, draft.selected);
+  const inspector = el("aside", { class: "inspector", "aria-label": "Settings", "data-selected": draft.selected || "workflow" },
+    selectedStep ? stepPanel(context, selectedStep.step)
+      : draft.selected === "trigger" ? el("div", { class: "panel" },
+        panelHead("trigger", "start", "When it starts", ""),
+        triggerEditor(context), activity.length > 0 && timerActivity(activity))
+        : workflowPanel(agentList, versions));
+  inspector.addEventListener("input", typed);
+  inspector.addEventListener("change", typed);
+  inspector.addEventListener("scroll", () => { draft.scroll.inspector = inspector.scrollTop; });
+
+  return el("div", { class: "builder" }, header, el("div", { class: "bbody" }, canvas, inspector));
 }
+
+// ---- A workflow run
 
 async function showWorkflowRun(id) {
   const path = "/v1/workflow-runs/" + enc(id);
@@ -201,6 +435,29 @@ async function showWorkflowRun(id) {
       el("table", { class: "events" }, variables.map(([name, value]) => el("tr", {}, el("td", {}, name), el("td", {}, value))))) : null));
 }
 
+// ---- The index: every workflow as a card
+
+function overview(workflows, runs) {
+  if (!workflows.length) {
+    return el("div", { class: "page" }, empty("Workflows",
+      "Chain agents into steps, branch, repeat, wait, and stop for your approval wherever you like.",
+      el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow")));
+  }
+  return el("div", { class: "page broad" },
+    heading("Workflows", el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow")),
+    el("div", { class: "grid" }, workflows.map((w) => {
+      const last = runs.find((r) => r.workflow_id === w.id);
+      const timers = w.triggers.filter((t) => t.enabled);
+      return el("div", { class: "card wfcard" },
+        el("h2", {}, el("a", { href: "#workflows/" + w.id }, w.name)),
+        el("p", { class: "muted" }, w.steps.length + (w.steps.length === 1 ? " step" : " steps") + " · " +
+          (timers.length ? "⏰ " + timers.map((t) => (t.cron ? "at " + t.cron : "every " + t.every)).join(", ") : "started by hand")),
+        el("p", { class: "steps" }, w.steps.map((s) => s.id).join(" → ")),
+        last && el("p", { class: "meta" }, dot(last.state), "Last run ", ago(last.created_at)),
+        el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/" + w.id }, "Open")));
+    })));
+}
+
 export async function showWorkflows(id) {
   const [{ workflows }, { runs }, agentList] = await Promise.all(
     [api("GET", "/v1/workflows"), api("GET", "/v1/workflow-runs?summary=true"), agents()]);
@@ -233,16 +490,23 @@ export async function showWorkflows(id) {
   if (id.startsWith("run_")) return showWorkflowRun(id);
   const definition = workflows.find((w) => w.id === id);
   if (id !== "new" && !definition) {
-    return draw(detail, "none", () => el("div", { class: "page" }, empty("Workflows",
-      "Chain agents into steps, branch, repeat, wait, and stop for your approval wherever you like.",
-      el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow"))));
+    closePicker();
+    return draw(detail, ["none", workflows.map((w) => [w.id, w.name, w.steps.length]), runs.map((r) => [r.id, r.state])],
+      () => overview(workflows, runs));
   }
-  if (!draft || draft.key !== id) draft = newDraft(id, definition);
+  if (!draft || draft.key !== id) {
+    closePicker();
+    draft = newDraft(id, definition);
+  }
   // What the saved timers have done, kept current with the rest of the page.
   const activity = definition && definition.triggers.length
     ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/timers")).timers : [];
   const versions = definition ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/versions")).workflows : [];
   if (route().id !== id) return;
-  draw(detail, [draft.version, agentList.map((a) => a.id), workflows.map((w) => w.name), activity, versions.map((v) => v.id)],
+  draw(detail, [draft.version, agentList.map((a) => [a.id, a.tools]), workflows.map((w) => w.name), activity, versions.map((v) => v.id)],
     () => editor(agentList, kinds, workflows, activity, versions, definition));
+  // The canvas and the settings scroll on their own; keep where they were.
+  const canvas = detail.querySelector(".canvas"), inspector = detail.querySelector(".inspector");
+  if (canvas && canvas.scrollTop !== draft.scroll.canvas) canvas.scrollTop = draft.scroll.canvas;
+  if (inspector && inspector.scrollTop !== draft.scroll.inspector) inspector.scrollTop = draft.scroll.inspector;
 }

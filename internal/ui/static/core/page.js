@@ -19,9 +19,39 @@ export function draw(pane, data, build) {
   const signature = JSON.stringify([route(), data]);
   if (shown.get(pane) === signature) return;
   const top = shown.has(pane) ? pane.scrollTop : 0;
+  const typing = focusOf(pane);
   shown.set(pane, signature);
   pane.replaceChildren(...[build()].flat().filter(Boolean));
   pane.scrollTop = top;
+  if (typing) refocus(pane, typing);
+}
+
+// A field you are typing in keeps the focus and the cursor when its pane is
+// redrawn, so that no keystroke goes into a box that no longer exists. Fields
+// are matched by their label (or placeholder) and their place among the fields
+// with that label.
+const FIELDS = "input, textarea, select";
+const fieldKey = (node) => node.getAttribute("aria-label") || node.getAttribute("placeholder") || node.name || "";
+
+function focusOf(pane) {
+  const active = document.activeElement;
+  if (!active || !pane.contains(active) || !active.matches(FIELDS)) return null;
+  const key = fieldKey(active);
+  if (!key) return null;
+  const same = [...pane.querySelectorAll(FIELDS)].filter((n) => fieldKey(n) === key);
+  let range = null;
+  try { range = [active.selectionStart, active.selectionEnd]; } catch { /* not a text field */ }
+  return { key, index: same.indexOf(active), range };
+}
+
+function refocus(pane, { key, index, range }) {
+  const same = [...pane.querySelectorAll(FIELDS)].filter((n) => fieldKey(n) === key);
+  const again = same[index];
+  if (!again) return;
+  again.focus({ preventScroll: true });
+  if (range && range[0] != null) {
+    try { again.setSelectionRange(range[0], range[1]); } catch { /* not a text field */ }
+  }
 }
 
 // Sections you opened stay open when the page redraws.

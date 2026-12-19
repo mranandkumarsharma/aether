@@ -97,7 +97,7 @@ nothing outside the interpreter.
 | Folder | Holds | May import |
 |---|---|---|
 | `core/` | Building elements, calling the daemon, redrawing | `core` |
-| `parts/` | Pieces shared between screens, including the workflow builder (`workflow-model.js`, `step-editor.js`) | `core`, `parts` |
+| `parts/` | Pieces shared between screens, including the workflow builder: `workflow-model.js` (steps as edited, undo snapshots), `flow-canvas.js` (the flow drawn on the canvas), `node-picker.js` (the + menu and ready-made steps), `step-editor.js` (settings of the selected step and the timers), `icons.js` | `core`, `parts` |
 | `views/` | One file per screen | `core`, `parts` |
 | `app.js` | Signs in and picks the screen | `core`, `views` |
 

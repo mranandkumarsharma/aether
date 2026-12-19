@@ -32,9 +32,16 @@ const WORDS = {
 
 const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false });
 
+// Every step being edited has a uid, which is never saved: names can change,
+// and the builder still needs to know which step is which.
+let uids = 0;
+export const nextUid = () => "u" + ++uids;
+
+export const BLOCKS = ["then", "else", "body", "on_error"];
+
 export function newStep(type, id) {
   return {
-    id, type, agent: "", workflow: "", with: "", returns: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
+    uid: nextUid(), id, type, agent: "", workflow: "", with: "", returns: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
     mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
     body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
     retry_max: 0, retry_wait: "",
@@ -136,6 +143,69 @@ export function toDefinition(step) {
   }
   if (step.handler && step.on_error.length) out.on_error = step.on_error.map(toDefinition);
   return out;
+}
+
+// locate finds a step by uid: the list holding it, and where.
+export function locate(steps, uid) {
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (s.uid === uid) return { list: steps, index: i, step: s };
+    for (const block of BLOCKS) {
+      const found = locate(s[block], uid);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+// holds says whether a list is the given step's own block, or inside one.
+export function holds(step, list) {
+  for (const block of BLOCKS) {
+    if (step[block] === list) return true;
+    if (step[block].some((s) => holds(s, list))) return true;
+  }
+  return false;
+}
+
+// copyStep is a step and everything inside it, with new uids and free names.
+export function copyStep(root, step) {
+  const copy = JSON.parse(JSON.stringify(step, (k, v) => (TRANSIENT.has(k) ? undefined : v)));
+  const taken = new Set([...allSteps(root)].map((s) => s.id));
+  const rename = (s) => {
+    s.uid = nextUid();
+    const base = s.id.replace(/\d+$/, "") || s.type;
+    let n = 1;
+    while (taken.has(base + n)) n++;
+    s.id = base + n;
+    taken.add(s.id);
+    for (const block of BLOCKS) (s[block] ||= []).forEach(rename);
+  };
+  rename(copy);
+  return copy;
+}
+
+// What undo keeps: everything a person edits, nothing the page uses for itself.
+const TRANSIENT = new Set(["trying", "trial", "sample"]);
+export const snapshot = (draft) => JSON.stringify(
+  { name: draft.name, params: draft.params, minutes: draft.minutes, tokens: draft.tokens, steps: draft.steps, triggers: draft.triggers },
+  (k, v) => (TRANSIENT.has(k) ? undefined : v));
+export const restoreSnapshot = (draft, text) => Object.assign(draft, JSON.parse(text));
+
+// problem is the first thing a step needs before it can run, or "".
+export function problem(step) {
+  switch (step.type) {
+    case "agent": return !step.agent ? "Choose an agent" : !step.input.trim() ? "Write an instruction" : "";
+    case "tool": return !step.agent ? "Choose an agent" : !step.tool ? "Choose a tool" : "";
+    case "workflow": return step.workflow ? "" : "Choose a workflow";
+    case "set_variable": return step.name.trim() ? "" : "Name the variable";
+    case "if_else":
+    case "while": return step.rows.some((r) => !r.left.trim()) ? "Complete the condition" : "";
+    case "for_each": return step.items.trim() ? "" : "Say which list";
+    case "approval": return step.message.trim() ? "" : "Write the question";
+    case "sleep_for": return step.duration.trim() ? "" : "Say how long";
+    case "sleep_until": return step.until.trim() ? "" : "Say until when";
+    default: return "";
+  }
 }
 
 // names_ reads names separated by commas or spaces.

@@ -37,6 +37,54 @@ func (s *Executions) ListRecentExecutions(ctx context.Context, limit int) ([]exe
 	return out, rows.Err()
 }
 
+// maxSummaries bounds how many runs a count of activity reads.
+const maxSummaries = 20000
+
+// ExecutionsSince returns every run created at or after a time, oldest first,
+// with only what counting them needs.
+func (s *Executions) ExecutionsSince(ctx context.Context, since time.Time) ([]execution.RunSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, state, created_at, updated_at FROM executions
+		WHERE created_at >= ? ORDER BY created_at LIMIT ?`, since.UnixNano(), maxSummaries)
+	if err != nil {
+		return nil, fmt.Errorf("count executions: %w", err)
+	}
+	defer rows.Close()
+	var out []execution.RunSummary
+	for rows.Next() {
+		var r execution.RunSummary
+		var created, updated int64
+		if err := rows.Scan(&r.AgentID, &r.State, &created, &updated); err != nil {
+			return nil, fmt.Errorf("count executions: %w", err)
+		}
+		r.CreatedAt, r.UpdatedAt = fromNanos(created), fromNanos(updated)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// TokensSince returns the tokens of each model answer given at or after a time.
+func (s *Executions) TokensSince(ctx context.Context, since time.Time) ([]execution.TokenUse, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT created_at,
+		COALESCE(json_extract(payload, '$.usage.input_tokens'), 0), COALESCE(json_extract(payload, '$.usage.output_tokens'), 0)
+		FROM execution_events WHERE type = ? AND created_at >= ? LIMIT ?`,
+		string(execution.EventModelResponded), since.UnixNano(), maxSummaries*4)
+	if err != nil {
+		return nil, fmt.Errorf("count tokens: %w", err)
+	}
+	defer rows.Close()
+	var out []execution.TokenUse
+	for rows.Next() {
+		var u execution.TokenUse
+		var at int64
+		if err := rows.Scan(&at, &u.Input, &u.Output); err != nil {
+			return nil, fmt.Errorf("count tokens: %w", err)
+		}
+		u.At = fromNanos(at)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 const executionColumns = `id, agent_id, agent_version, session_id, state, input, output, error, created_at, updated_at, started_at, paused_nanos, script_tool, script_arguments`
 
 func scanExecution(r row) (execution.Execution, error) {

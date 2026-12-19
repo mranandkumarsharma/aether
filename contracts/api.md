@@ -219,6 +219,23 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
     one returns `409`.
 
+## Activity
+
+`GET /v1/stats` (any session) counts what Aether has done, in the database:
+
+-   `days`: the last 14 days by the Mac's clock, oldest first, each
+    `{date, runs, workflow_runs, tokens}`. `runs` and `workflow_runs` are
+    `{done, failed, other}` (other is cancelled, waiting, or still going), by the
+    day each began; `tokens` adds up input and output tokens of model answers.
+-   `agents` and `workflows`: the last 30 days, busiest first, each with `runs`,
+    `done`, `failed`, `other`, `last_at`, and `recent`, the states of its latest
+    10 runs, oldest first. Workflows are by name, all versions together; a
+    removed one is named `removed`.
+-   `waiting`: runs and workflow runs of the last 30 days that wait for a
+    person; `active`: those still at work.
+
+At most 20000 runs of each kind are counted.
+
 ## Event stream
 
 `GET /v1/executions/{id}/events` with `Accept: text/event-stream` returns

@@ -29,8 +29,9 @@ func (s *Server) routes() []route {
 		s.hook = workflows.hook
 		connections := &connectionAPI{replier: reply, store: s.Store, tools: s.Tools}
 		maintenance := &maintenanceAPI{replier: reply, store: s.Store}
+		stats := &statsAPI{replier: reply, store: s.Store}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
-			maintenance.routes(),
+			maintenance.routes(), stats.routes(),
 			[]route{{"POST /v1/ui/codes", s.newCode, false}})
 	})
 	return s.table

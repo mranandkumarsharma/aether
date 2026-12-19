@@ -163,6 +163,14 @@ type Definition struct {
 
 type RunState string
 
+// RunSummary is what counting runs needs of one workflow run.
+type RunSummary struct {
+	WorkflowID string
+	State      RunState
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 const (
 	RunRunning   RunState = "RUNNING"
 	RunWaiting   RunState = "WAITING_FOR_APPROVAL"

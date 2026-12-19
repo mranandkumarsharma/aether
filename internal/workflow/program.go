@@ -356,6 +356,17 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		}
 		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text}, nil
 
+	case StepAsk:
+		text, err := sc.Render(s.Message)
+		if err != nil {
+			return nil, err
+		}
+		if len(text) > maxPrompt {
+			return nil, errors.New("the question is too long")
+		}
+		// It waits for a person as an approval does; the answer comes through Answer.
+		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text}, nil
+
 	case StepSleepFor:
 		d, err := time.ParseDuration(s.Duration)
 		if err != nil {

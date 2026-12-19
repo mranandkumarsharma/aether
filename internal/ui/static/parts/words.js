@@ -8,7 +8,7 @@ const STATES = {
   RECOVERY_REQUIRED: ["Needs a check", "wait"], COMPLETED: ["Done", "ok"], DONE: ["Done", "ok"],
   FAILED: ["Failed", "bad"], CANCELLED: ["Cancelled", ""], PENDING: ["Not started", ""],
   SLEEPING: ["Sleeping", "busy"], SUCCEEDED: ["Done", "ok"], DENIED: ["Denied", "bad"], UNKNOWN: ["Unknown", "wait"],
-  REQUESTED: ["Requested", ""], AUTHORIZED: ["Approved", "busy"],
+  REQUESTED: ["Requested", ""], AUTHORIZED: ["Approved", "busy"], NEEDS_ANSWER: ["Needs your answer", "wait"],
 };
 export const stateOf = (state) => STATES[state] || [state, ""];
 export const pill = (state) => el("span", { class: "pill " + stateOf(state)[1] }, stateOf(state)[0]);

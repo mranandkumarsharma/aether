@@ -176,6 +176,16 @@ function fieldsFor(ctx, step) {
     }
     case "approval":
       return [text(ctx, step, step, "message", "Question for you", 3)];
+    case "ask": {
+      const options = bound(area(4, "yes\nno"), step, "options");
+      options.setAttribute("aria-label", "Answers to choose from");
+      const name = bound(textBox("answer"), step, "name");
+      name.setAttribute("aria-label", "Keep the answer as");
+      return [text(ctx, step, step, "message", "Question", 3),
+        field("Answers to choose from, one per line (leave empty to let the person type an answer)", options),
+        field("Keep the answer as the variable", name),
+        el("p", { class: "muted" }, "The run waits until someone answers on the run's page. Later steps use the answer as {{vars." + (step.name || "answer") + "}}.")];
+    }
     case "fail":
       return [text(ctx, step, step, "message", "Why it stops", 2)];
     case "set_variable": {

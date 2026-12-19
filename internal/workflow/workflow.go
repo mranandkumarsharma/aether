@@ -27,6 +27,8 @@ const (
 	// StepWorkflow runs another workflow as a run of its own, and waits for it.
 	StepWorkflow StepType = "workflow"
 	StepApproval StepType = "approval"
+	// StepAsk stops until a person answers a question; the answer becomes a variable.
+	StepAsk StepType = "ask"
 	// Control steps run inside the engine and touch nothing outside it.
 	StepSetVariable StepType = "set_variable"
 	StepIfElse      StepType = "if_else"
@@ -61,10 +63,14 @@ type Step struct {
 	Workflow string            `json:"workflow,omitempty"`
 	With     map[string]string `json:"with,omitempty"`
 	Returns  []string          `json:"returns,omitempty"`
-	// Message is what an approval step asks, or why a fail step stops the run.
-	Message string `json:"message,omitempty"`
+	// Message is what an approval or ask step asks, or why a fail step stops
+	// the run. Options, if given, are the answers an ask step accepts; without
+	// them a person may answer in their own words.
+	Message string   `json:"message,omitempty"`
+	Options []string `json:"options,omitempty"`
 
 	// Name, Value, and ValueType (text, number, boolean, or json) set a variable.
+	// Name is also the variable an ask step keeps its answer in.
 	Name      string `json:"name,omitempty"`
 	Value     string `json:"value,omitempty"`
 	ValueType string `json:"value_type,omitempty"`
@@ -105,6 +111,20 @@ type Step struct {
 	// Retry makes an agent or tool step try again after a failure that could
 	// not have changed anything.
 	Retry *Retry `json:"retry,omitempty"`
+}
+
+// Step finds a step of the definition by its id, inside blocks too.
+func (d Definition) Step(id string) (Step, bool) {
+	var found *Step
+	walk(d.Steps, func(s *Step) {
+		if s.ID == id {
+			found = s
+		}
+	})
+	if found == nil {
+		return Step{}, false
+	}
+	return *found, true
 }
 
 // Case is one branch of a switch: the value it matches, and its steps. A case
@@ -215,6 +235,9 @@ const (
 	maxSteps     = 100
 	maxDepth     = 5
 	maxCases     = 20
+	maxOptions   = 10
+	maxOption    = 100
+	maxAnswer    = 4000
 	maxTemplate  = 16 << 10
 	maxPrompt    = 256 << 10
 	maxRunsInput = 256 << 10

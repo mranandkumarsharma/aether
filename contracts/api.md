@@ -53,7 +53,8 @@ Creating such an agent starts the server.
 | `GET /v1/workflow-runs` | query `summary=true` (optional) | `200` `{runs}`, newest 50 |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
-| `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` | `200` Run |
+| `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |
+| `POST /v1/workflow-runs/{id}/answer` | `{step, answer}` (an ask step; one of its options if it has any) | `200` Run |
 
 A step is `{id, type, ...}`. Its fields depend on its type, and a field its type
 does not use is refused. Any step may have `on_error`, a list of steps.
@@ -63,6 +64,7 @@ does not use is refused. Any step may have `on_error`, a list of steps.
 | `agent` | `agent`, `input` |
 | `tool` | `agent`, `tool`, `arguments` (an object; text values may hold placeholders) |
 | `approval` | `message` |
+| `ask` | `message`, `options` (none, or 2 to 10 answers), `name` (the variable that keeps the answer) |
 | `set_variable` | `name`, `value`, `value_type` (`text`, `number`, `boolean`, `json`) |
 | `if_else` | `condition`, `then`, `else` |
 | `switch` | `value`, `cases` (a list of `{"match": text, "steps": [...]}`), `else`, `ignore_case` |

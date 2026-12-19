@@ -390,6 +390,28 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
 
 // ---- A workflow run
 
+// What was typed into an answer box, kept across redraws.
+const typedAnswers = new Map();
+
+// answerBox answers an ask step: a button for each option, or a text box.
+function answerBox(path, step) {
+  const send = (value) => () => api("POST", path + "/answer", { step: step.id, answer: value });
+  if (step.options && step.options.length) {
+    return el("div", { class: "actions" }, step.options.map((o) => decision(button(o, { class: "primary" }), send(o))));
+  }
+  const key = path + "/" + step.id + "/" + step.position;
+  const box = area(3, "Your answer");
+  box.setAttribute("aria-label", "Your answer");
+  box.value = typedAnswers.get(key) || "";
+  box.addEventListener("input", () => typedAnswers.set(key, box.value));
+  const go = act(button("Send answer", { class: "primary" }), async () => {
+    if (!box.value.trim()) throw new Error("Write an answer first.");
+    await send(box.value)();
+    typedAnswers.delete(key);
+  });
+  return el("div", { class: "answer" }, box, el("div", { class: "actions" }, go));
+}
+
 async function showWorkflowRun(id) {
   const path = "/v1/workflow-runs/" + enc(id);
   const run = done.get(id) || (await api("GET", path));
@@ -404,7 +426,8 @@ async function showWorkflowRun(id) {
   }
   const variables = Object.entries(run.variables || {});
   draw(detail, [run, pending], () => el("div", { class: "page" },
-    el("div", { class: "pagehead" }, el("h1", {}, run.name), pill(run.state), el("span", { class: "grow" }),
+    el("div", { class: "pagehead" }, el("h1", {}, run.name),
+      pill(run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Edit or run again"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
     run.trigger && el("p", { class: "muted" }, "Started by the timer " + run.trigger),
@@ -414,16 +437,19 @@ async function showWorkflowRun(id) {
     el("div", { class: "flow" }, run.steps.map((step, i) => {
       const answer = (value) => () => api("POST", path + "/decision", { step: step.id, decision: value });
       const waiting = step.state === "WAITING_FOR_APPROVAL";
+      const asking = waiting && step.type === "ask";
       return el("div", { class: "step " + step.type },
         el("div", { class: "stephead" }, el("span", { class: "number" }, String(i + 1)), el("strong", {}, step.id),
           step.block && el("span", { class: "muted" }, step.block),
-          pill(step.execution_state || step.child_state || step.state), el("span", { class: "grow" }),
+          pill(asking ? "NEEDS_ANSWER" : step.execution_state || step.child_state || step.state), el("span", { class: "grow" }),
           step.execution_id && el("a", { href: "#runs/" + step.execution_id }, "Details"),
           step.child_run_id && el("a", { href: "#workflows/" + step.child_run_id }, "Open its run")),
         step.state === "SLEEPING" && step.wake_at && el("p", { class: "muted" }, "Sleeping until " + new Date(step.wake_at).toLocaleString()),
         step.error && el("p", { class: "muted" }, step.error),
-        step.type === "approval" && step.prompt && el("pre", {}, step.prompt),
-        waiting && el("div", { class: "actions" },
+        (step.type === "approval" || step.type === "ask") && step.prompt && el("pre", {}, step.prompt),
+        asking && answerBox(path, step),
+        step.type === "ask" && !waiting && step.output && el("p", {}, "Answer: ", el("strong", {}, step.output)),
+        waiting && !asking && el("div", { class: "actions" },
           decision(button("Approve", { class: "primary" }), answer("approve")),
           decision(button("Deny"), answer("deny"))),
         (pending[step.position] || []).map(approvalCard),

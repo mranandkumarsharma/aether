@@ -8,6 +8,7 @@ export const FIELDS = {
   tool: ["agent", "tool", "arguments", "retry"],
   workflow: ["workflow", "input", "with", "returns"],
   approval: ["message"],
+  ask: ["message", "options", "name"],
   set_variable: ["name", "value", "value_type"],
   if_else: ["condition", "then", "else"],
   switch: ["value", "cases", "else", "ignore_case"],
@@ -27,7 +28,7 @@ export const COMPARISONS = [
 export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
 
 const WORDS = {
-  agent: "task", tool: "tool", workflow: "subflow", approval: "approval", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
+  agent: "task", tool: "tool", workflow: "subflow", approval: "approval", ask: "ask", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
   while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
 };
 
@@ -41,13 +42,16 @@ export const nextUid = () => "u" + ++uids;
 export const BLOCKS = ["then", "else", "body", "on_error"];
 
 export function newStep(type, id) {
-  return {
+  const step = {
     uid: nextUid(), id, type, agent: "", workflow: "", with: "", returns: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
     mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
     body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
     cases: type === "switch" ? [{ match: "", steps: [] }, { match: "", steps: [] }] : [], ignore_case: false,
+    options: "",
     retry_max: 0, retry_wait: "",
   };
+  if (type === "ask") step.name = "answer";
+  return step;
 }
 
 // innerLists are the lists of steps inside a step, a switch's cases included.
@@ -89,6 +93,7 @@ export function fromDefinition(s) {
   }
   if (s.cases) step.cases = s.cases.map((c) => ({ match: c.match || "", steps: (c.steps || []).map(fromDefinition) }));
   if (s.ignore_case) step.ignore_case = true;
+  if (s.options) step.options = s.options.join("\n");
   if (s.condition) {
     step.mode = s.condition.any && s.condition.any.length ? "any" : "all";
     step.rows = (s.condition[step.mode] || []).map((c) => ({ ...blankRow(), ...c }));
@@ -134,6 +139,9 @@ export function toDefinition(step) {
       if (Object.keys(given).length) out.with = given;
     } else if (field === "cases") {
       out.cases = step.cases.map((c) => (c.steps.length ? { match: c.match, steps: c.steps.map(toDefinition) } : { match: c.match }));
+    } else if (field === "options") {
+      const options = step.options.split("\n").map((o) => o.trim()).filter(Boolean);
+      if (options.length) out.options = options;
     } else if (field === "ignore_case") {
       if (step.ignore_case) out.ignore_case = true;
     } else if (field === "returns") {
@@ -215,6 +223,7 @@ export function problem(step) {
     case "switch": return !step.value.trim() ? "Say which value to compare" : step.cases.some((c) => !c.match.trim()) ? "Fill in every case" : "";
     case "for_each": return step.items.trim() ? "" : "Say which list";
     case "approval": return step.message.trim() ? "" : "Write the question";
+    case "ask": return !step.message.trim() ? "Write the question" : !step.name.trim() ? "Name the answer" : "";
     case "sleep_for": return step.duration.trim() ? "" : "Say how long";
     case "sleep_until": return step.until.trim() ? "" : "Say until when";
     default: return "";
@@ -243,7 +252,7 @@ export function scopes(root, params = []) {
       visit(s.body, [...locals, ...loop]);
       for (const c of s.cases || []) visit(c.steps, locals);
       if (s.type === "agent" || s.type === "tool" || s.type === "workflow") outputs.push(s.id);
-      if (s.type === "set_variable" && s.name && !variables.includes(s.name)) variables.push(s.name);
+      if ((s.type === "set_variable" || s.type === "ask") && s.name && !variables.includes(s.name)) variables.push(s.name);
       if (s.type === "workflow") {
         for (const name of names_(s.returns)) if (!variables.includes(name)) variables.push(name);
       }

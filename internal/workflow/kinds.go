@@ -36,6 +36,7 @@ var kinds = []Kind{
 	{StepFail, CategoryControl, "Fail", "Stop the run with a message, unless an error handler catches it."},
 	{StepStop, CategoryControl, "Stop", "End the run successfully now."},
 	{StepApproval, CategoryBlocking, "Ask for approval", "Stop until a person approves or denies."},
+	{StepAsk, CategoryBlocking, "Ask a person", "Stop until a person answers a question, in their own words or by picking an answer. The answer is {{vars.NAME}}."},
 	{StepSleepFor, CategoryBlocking, "Wait for a time", "Sleep for a duration, such as 30m."},
 	{StepSleepUntil, CategoryBlocking, "Wait until", "Sleep until a date and time."},
 }

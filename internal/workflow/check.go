@@ -70,6 +70,7 @@ var fields = map[StepType][]string{
 	StepTool:        {"agent", "tool", "arguments", "retry"},
 	StepWorkflow:    {"workflow", "input", "with", "returns"},
 	StepApproval:    {"message"},
+	StepAsk:         {"message", "options", "name"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepIfElse:      {"condition", "then", "else"},
 	StepSwitch:      {"value", "cases", "else", "ignore_case"},
@@ -97,6 +98,7 @@ func present(s *Step) []string {
 	add("tool", s.Tool != "")
 	add("arguments", len(s.Arguments) > 0)
 	add("message", s.Message != "")
+	add("options", len(s.Options) > 0)
 	add("name", s.Name != "")
 	add("value", s.Value != "")
 	add("value_type", s.ValueType != "")
@@ -285,6 +287,23 @@ func (sc *scope) step(s *Step, depth int) error {
 		if err := s.Condition.check(sc); err != nil {
 			return fail("%v", err)
 		}
+	case StepAsk:
+		if strings.TrimSpace(s.Message) == "" || !variable.MatchString(s.Name) {
+			return fail("an ask step needs a message and the name of the variable for its answer")
+		}
+		if len(s.Options) == 1 || len(s.Options) > maxOptions {
+			return fail("an ask step offers no options, or from 2 to %d", maxOptions)
+		}
+		seen := map[string]bool{}
+		for _, o := range s.Options {
+			if strings.TrimSpace(o) != o || o == "" || len(o) > maxOption || seen[o] {
+				return fail("each option must be different, 1 to %d characters, with no spaces at the ends", maxOption)
+			}
+			seen[o] = true
+		}
+		if err := templates(s.Message); err != nil {
+			return err
+		}
 	case StepSwitch:
 		if strings.TrimSpace(s.Value) == "" || len(s.Cases) == 0 {
 			return fail("a switch step needs a value and at least one case")
@@ -387,7 +406,7 @@ func (sc *scope) step(s *Step, depth int) error {
 		if len(sc.vars) > maxVariables {
 			return fail("a workflow has at most %d variables", maxVariables)
 		}
-	case StepSetVariable:
+	case StepSetVariable, StepAsk:
 		sc.vars[s.Name] = true
 		if len(sc.vars) > maxVariables {
 			return fail("a workflow has at most %d variables", maxVariables)

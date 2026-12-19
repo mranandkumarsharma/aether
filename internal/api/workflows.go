@@ -54,6 +54,8 @@ type WorkflowStep struct {
 	ExecutionState string `json:"execution_state,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
 	Output         string `json:"output,omitempty"`
+	// Options are the answers an ask step accepts; none means any text.
+	Options []string `json:"options,omitempty"`
 	// ChildRunID is the run a workflow step started, and ChildState its state
 	// while it is going.
 	ChildRunID string `json:"child_run_id,omitempty"`
@@ -138,6 +140,13 @@ type StepDecisionRequest struct {
 	Decision string `json:"decision"`
 }
 
+// StepAnswerRequest answers an ask step, named so that the answer cannot apply
+// to a different question.
+type StepAnswerRequest struct {
+	Step   string `json:"step"`
+	Answer string `json:"answer"`
+}
+
 // workflowStore is what the workflow endpoints need, beyond what running one
 // already requires.
 type workflowStore interface {
@@ -177,6 +186,7 @@ func (h *workflowAPI) routes() []route {
 		{"GET /v1/workflow-runs/{id}", h.getRun, true},
 		{"POST /v1/workflow-runs/{id}/cancel", h.cancelRun, true},
 		{"POST /v1/workflow-runs/{id}/decision", h.decideRun, true},
+		{"POST /v1/workflow-runs/{id}/answer", h.answerRun, true},
 	}
 }
 
@@ -408,6 +418,11 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 			ExecutionID: st.ExecutionID, Prompt: st.Prompt, Output: st.Output, Block: st.Block, Error: st.Error,
 			ChildRunID: st.ChildRunID,
 		}
+		if st.Type == workflow.StepAsk {
+			if def, found := d.Step(st.ID); found {
+				step.Options = def.Options
+			}
+		}
 		if st.State == workflow.StepRunning && st.ChildRunID != "" {
 			child, _, err := h.store.GetRun(r.Context(), st.ChildRunID)
 			if err != nil {
@@ -457,6 +472,20 @@ func (h *workflowAPI) cancelRun(w http.ResponseWriter, r *http.Request) {
 			h.log.Debug("cancel workflow step", "execution_id", executionID, "error", err)
 		}
 	}
+	h.writeRun(w, r, id)
+}
+
+func (h *workflowAPI) answerRun(w http.ResponseWriter, r *http.Request) {
+	var req StepAnswerRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	id := r.PathValue("id")
+	if err := workflow.Answer(r.Context(), h.store, id, req.Step, req.Answer); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.runner.Wake()
 	h.writeRun(w, r, id)
 }
 

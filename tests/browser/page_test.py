@@ -271,6 +271,32 @@ def check(url, work):
         page.get_by_role("button", name="Delete", exact=True).click()
         step("a switch sends the run down the matching case")
 
+        # Asking a person: the run waits, the answer becomes a variable.
+        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_placeholder("my-workflow").fill("asker")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        add_step("ask")
+        page.get_by_label("Question", exact=True).fill("Ship {{steps.task1.output}}?")
+        page.get_by_label("Answers to choose from").fill("yes\nno")
+        add_step("agent")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill("they said {{vars.answer}}")
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        asker = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "asker")
+        assert asker["steps"][1] == {"id": "ask1", "type": "ask", "message": "Ship {{steps.task1.output}}?",
+                                     "options": ["yes", "no"], "name": "answer"}, asker
+        run_it("v2")
+        expect(page.locator(".pagehead .pill").first).to_have_text("Needs your answer")
+        expect(page.locator(".step.ask pre")).to_have_text("Ship echo: v2?")
+        page.wait_for_timeout(1000)
+        page.get_by_role("button", name="yes", exact=True).click()
+        expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+        expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: they said yes")
+        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("button", name="Delete", exact=True).click()
+        step("an ask step waits for an answer that later steps use")
+
         # A step that runs one tool of an agent, with no model.
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tooled")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -513,6 +514,9 @@ func Decide(ctx context.Context, store Store, runID, stepID string, approve bool
 		if row.ID != stepID || row.State != StepWaiting {
 			continue
 		}
+		if row.Type == StepAsk {
+			return fmt.Errorf("%w: step %q asks a question; answer it instead", ErrConflict, stepID)
+		}
 		move := Advance{RunID: runID, Version: run.Version, From: RunWaiting, To: RunRunning}
 		if approve {
 			row.State, row.Output = StepDone, "approved"
@@ -528,6 +532,49 @@ func Decide(ctx context.Context, store Store, runID, stepID string, approve bool
 		return store.Advance(ctx, move)
 	}
 	return fmt.Errorf("%w: step %q is not waiting for approval", ErrConflict, stepID)
+}
+
+// Answer gives a person's answer to the ask step a run is waiting on. The
+// answer becomes the step's variable and its output, and the run goes on. With
+// options, the answer must be one of them.
+func Answer(ctx context.Context, store Store, runID, stepID, answer string) error {
+	answer = strings.TrimSpace(answer)
+	if answer == "" || len(answer) > maxAnswer {
+		return fmt.Errorf("%w: an answer is 1 to %d characters", ErrInvalid, maxAnswer)
+	}
+	run, rows, err := store.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.State != RunWaiting {
+		return fmt.Errorf("%w: run is %s", ErrConflict, run.State)
+	}
+	d, err := store.GetWorkflow(ctx, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	s, found := d.Step(stepID)
+	if !found || s.Type != StepAsk {
+		return fmt.Errorf("%w: step %q does not ask a question", ErrConflict, stepID)
+	}
+	if len(s.Options) > 0 && !slices.Contains(s.Options, answer) {
+		return fmt.Errorf("%w: the answer must be one of: %s", ErrInvalid, strings.Join(s.Options, ", "))
+	}
+	p := Compile(d)
+	st := p.Resume(run, rows)
+	for _, row := range rows {
+		if row.ID != stepID || row.State != StepWaiting {
+			continue
+		}
+		if err := st.set(s.Name, mustJSON(answer)); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		row.State, row.Output = StepDone, answer
+		p.Settle(&st, stepID, row.Position)
+		return store.Advance(ctx, Advance{RunID: runID, Version: run.Version, From: RunWaiting, To: RunRunning,
+			Write: []RunStep{row}, Engine: st})
+	}
+	return fmt.Errorf("%w: step %q is not waiting for an answer", ErrConflict, stepID)
 }
 
 // StartRun builds a run, fixing which agent version each step uses.

@@ -232,7 +232,7 @@ kinds of step.
 | Trigger | by hand (always), `timer` |
 | Action | `agent`, `tool` (one tool of an agent, no model), `workflow` (run another workflow and wait) |
 | Control | `set_variable`, `if_else`, `switch`, `for_each`, `while`, `fail`, `stop` |
-| Blocking | `approval`, `sleep_for`, `sleep_until` |
+| Blocking | `approval`, `ask` (a question; the answer becomes a variable), `sleep_for`, `sleep_until` |
 
 Any step may have an `on_error` list of steps, which runs if the step fails. A
 step may use `{{input}}`, `{{steps.ID.output}}` (the answer of an agent or tool

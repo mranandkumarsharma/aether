@@ -48,6 +48,8 @@ function changed() {
 // grouped, and becomes a step back when you pause or do something else.
 
 function commit() {
+  // A timer may come due after the workflow was closed or deleted.
+  if (!draft) return;
   const now = snapshot(draft);
   if (now === draft.lastSnap) return;
   draft.history.push(draft.lastSnap);
@@ -85,7 +87,10 @@ function typed() {
   if (at && canvas) refreshNode(canvas, at.step);
   if (draft.selected === "trigger" && canvas) refreshStart(canvas, draft);
   clearTimeout(typingTimer);
+  const typedInto = draft;
   typingTimer = setTimeout(() => {
+    // Typing belongs to the workflow it was done in, not one opened since.
+    if (draft !== typedInto) return;
     commit();
     const undoButton = document.querySelector(".builder [aria-label='Undo']");
     if (undoButton) undoButton.disabled = !draft.history.length;
@@ -351,6 +356,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     if (!window.confirm("Delete the workflow " + draft.name + "? Past runs are kept.")) return;
     const removed = draft.id;
     await api("DELETE", "/v1/workflows/" + enc(removed));
+    clearTimeout(typingTimer);
     draft = null;
     // Only if still looking at it: by now the person may have moved on.
     if (route().id === removed) location.hash = "workflows";

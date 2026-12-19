@@ -57,13 +57,17 @@ def check(url, work):
         response = route.fetch()
         route.fulfill(response=response, body=response.text().replace('"fake:', '"test:'))
 
+    passed = ["none yet"]
+
     def step(name):
         print("ok:", name)
+        passed[0] = name
 
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome")
         page = browser.new_page(viewport={"width": 1280, "height": 800})
-        page.on("pageerror", lambda e: problems.append(f"page error: {e}"))
+        # Which section was going, and where in the page's code, say what to fix.
+        page.on("pageerror", lambda e: problems.append(f"page error after '{passed[0]}': {e}\n{e.stack}"))
         page.on("console", lambda m: m.type == "error" and problems.append(f"console: {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
         page.route(re.compile(r".*/v1/(agents|executions).*"), show_test_models)

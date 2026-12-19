@@ -1,16 +1,16 @@
 // The Runs screen.
 
-import { area, button, el, empty, field, heading } from "../core/dom.js";
+import { area, button, el, field, heading } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { allEvents, api, enc } from "../core/api.js";
-import { act, decision, detail, draw, folding, list, refresh, route } from "../core/page.js";
-import { ago, dot, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
-import { agentNames, agents, picked, realRuns } from "../parts/agents.js";
+import { act, decision, detail, draw, folding, refresh, route } from "../core/page.js";
+import { ago, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
+import { agentNames, agents, avatar, picked, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
-import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
+import { applyFilter, filterTabs, hadFocus, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
 import { icon } from "../parts/icons.js";
-import { compact, idWithCopy, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
+import { compact, duration, idWithCopy, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
 let composer;
 
@@ -28,8 +28,10 @@ function newRun(all) {
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) start.click();
     });
-    const node = el("div", { class: "card" }, field("Agent", select), field("Task", input),
-      el("div", { class: "actions" }, start, el("span", { class: "muted" }, "⌘ + Enter to start")));
+    const node = el("section", { class: "card composer" },
+      el("div", { class: "cardhead" }, el("h2", {}, "New run"), el("span", { class: "muted" }, "⌘ + Enter to start")),
+      el("div", { class: "composerrow" }, field("Agent", select), field("Task", input)),
+      el("div", { class: "actions" }, start, el("span", { class: "muted" }, "It asks you before it changes anything.")));
     composer = { node, select, signature: "" };
   }
   const signature = all.map((a) => a.id).join();
@@ -44,35 +46,50 @@ function newRun(all) {
   return composer.node;
 }
 
+// How long a run took, or that it is still going.
+function took(x) {
+  if (!finished(x.state)) return "going";
+  return duration(new Date(x.updated_at) - new Date(x.started_at || x.created_at));
+}
+
+function runRow(x) {
+  const who = agentNames.get(x.agent_id) || "removed";
+  return el("a", {
+    class: "item runrow", href: "#runs/" + x.id,
+    "data-state": x.state, "data-text": (x.input + " " + who + " " + x.state).toLowerCase(),
+  },
+  el("span", { class: "status" }, pill(x.state)),
+  el("span", { class: "task" }, x.input),
+  el("span", { class: "agent" }, avatar(who, true), el("span", {}, who)),
+  el("span", { class: "when" }, ago(x.created_at)),
+  el("span", { class: "took" }, took(x)));
+}
+
 export async function showRuns(id) {
   const all = await agents();
   const executions = await realRuns((await api("GET", "/v1/executions?summary=true")).executions);
-  const cursor = hadFocus("runs");
-  draw(list, [id, executions.map((x) => [x.id, x.state, ago(x.created_at)])], () => [
-    el("a", { class: "button primary wideb", href: "#runs" }, icon("plus", 15), "New run"),
-    executions.length ? filterBar("runs") : null,
-    executions.length ? el("div", { class: "listhead" }, "History") : null,
-    ...executions.map((x) =>
-      el("a", {
-        class: "item" + (x.id === id ? " on" : ""), href: "#runs/" + x.id,
-        "data-state": x.state, "data-text": (x.input + " " + (agentNames.get(x.agent_id) || "removed") + " " + x.state).toLowerCase(),
-      },
-      el("div", { class: "title" }, x.input),
-      el("div", { class: "meta" }, dot(x.state), (agentNames.get(x.agent_id) || "removed") + " · " + ago(x.created_at)))),
-    nothingMatches(),
-  ]);
-  applyFilter("runs", cursor);
-
   if (id) return showRun(id, all);
-  draw(detail, ["new", all.map((a) => a.id)], () => el("div", { class: "page" },
-    heading("New run"),
-    all.length && el("p", { class: "lede" }, "Give one of your agents a task. It asks you before it changes anything."),
+
+  const cursor = hadFocus("runs");
+  draw(detail, ["runs", all.map((a) => a.id), executions.map((x) => [x.id, x.state, ago(x.created_at)])], () => el("div", { class: "page broad" },
+    heading("Runs"),
+    all.length > 0 && el("p", { class: "lede" }, "Give one of your agents a task, and see everything your agents have done. The newest 50 runs are listed."),
     all.length
       ? newRun(all)
       : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),
           el("h2", {}, "No agents yet"), el("p", {}, "An agent decides what it may do. Create one to begin."),
           el("div", { class: "actions" }, el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))),
+    all.length > 0 && el("section", { class: "card flush history" },
+      el("div", { class: "cardhead" }, el("h2", {}, "History"),
+        executions.length > 0 && filterTabs("runs", () => detail.querySelector(".runtable"))),
+      executions.length
+        ? el("div", { class: "runtable" },
+          el("div", { class: "runhead", "aria-hidden": "true" },
+            el("span", {}, "Status"), el("span", {}, "Task"), el("span", {}, "Agent"), el("span", {}, "Started"), el("span", {}, "Took")),
+          executions.map(runRow), nothingMatches())
+        : el("p", { class: "muted pad" }, "No runs yet. Write a task above and start one.")),
     executions.length > 0 && cleanupCard()));
+  applyFilter("runs", cursor);
 }
 
 function toolRow(call) {
@@ -119,7 +136,7 @@ function tokensUsed(events) {
 }
 
 const BUSY = ["QUEUED", "RUNNING", "WAITING_FOR_MODEL", "WAITING_FOR_TOOL"];
-const answerCard = (text) => el("div", { class: "card" }, markdown(text));
+const answerCard = (text) => el("div", { class: "card answer" }, el("div", { class: "cardlabel" }, icon("agent", 13), "Answer"), markdown(text));
 
 // The answer being written, and the run being followed to get it.
 let partial = { id: "", text: "" };
@@ -156,6 +173,7 @@ async function showRun(id, all) {
   if (partial.id !== id || run.state !== "WAITING_FOR_MODEL") partial = { id, text: "" };
   const agent = all.find((a) => a.id === run.agent_id);
   draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page broad" },
+    el("a", { class: "backlink", href: "#runs" }, icon("back", 14), "All runs"),
     el("div", { class: "pagehead" },
       el("h1", {}, agentNames.get(run.agent_id) || "Run"), pill(run.state), el("span", { class: "grow" }),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),

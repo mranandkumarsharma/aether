@@ -4,16 +4,10 @@ import { area, button, el, empty, field, filled, heading, lines, textBox } from 
 import { api, enc, isAdmin } from "../core/api.js";
 import { act, detail, draw, folding, forget } from "../core/page.js";
 import { ago, modelName, pill, toolWords } from "../parts/words.js";
-import { agents, picked } from "../parts/agents.js";
+import { agents, avatar, picked } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
 import { share, strip } from "../parts/activity.js";
 
-// Each agent keeps one colour, picked from its name, so it is easy to spot.
-function avatar(name) {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
-  return el("span", { class: "avatar hue" + (h % 8), "aria-hidden": "true" }, [...name][0] || "?");
-}
 
 // A card that opens its page when clicked anywhere but its own buttons.
 const opens = (hash) => (event) => { if (!event.target.closest("a, button")) location.hash = hash; };

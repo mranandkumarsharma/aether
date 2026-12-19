@@ -1,6 +1,15 @@
 // What the page knows about agents.
 
 import { api, enc } from "../core/api.js";
+import { el } from "../core/dom.js";
+
+// avatar is an agent's initial in a square. Each agent keeps one colour,
+// picked from its name, so it is easy to spot.
+export function avatar(name, small = false) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return el("span", { class: "avatar hue" + (h % 8) + (small ? " small" : ""), "aria-hidden": "true" }, [...name][0] || "?");
+}
 
 // An agent to preselect when a new run is written.
 export const picked = { agent: "" };

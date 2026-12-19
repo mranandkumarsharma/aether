@@ -1,7 +1,8 @@
 // Deleting old finished runs, from the Runs screen. Only runs that have finished
 // are ever deleted, and the person sees how many before it happens.
 
-import { button, el, field } from "../core/dom.js";
+import { button, el } from "../core/dom.js";
+import { icon } from "./icons.js";
 import { api, isAdmin } from "../core/api.js";
 import { act } from "../core/page.js";
 
@@ -34,11 +35,12 @@ export function cleanupCard() {
     result.textContent = "Deleted " + done.executions + " runs and " + done.workflow_runs + " workflow runs.";
   });
 
-  card = el("div", { class: "card" },
-    el("h3", {}, "Clean up"),
-    field("Delete runs that finished more than this many days ago", days),
-    el("div", { class: "actions" }, remove,
-      !isAdmin() && el("span", { class: "muted" }, "To delete, open the page with ./scripts/start.sh")),
+  card = el("div", { class: "card cleanup" },
+    el("div", { class: "cleanrow" },
+      el("span", { class: "chip-ico control" }, icon("trash", 14)),
+      el("span", { class: "words" }, el("strong", {}, "Clean up"), " Delete runs and workflow runs that finished more than"),
+      days, el("span", { class: "words" }, "days ago."), el("span", { class: "grow" }), remove),
+    !isAdmin() && el("p", { class: "muted" }, "To delete, open the page with ./scripts/start.sh"),
     result);
   return card;
 }

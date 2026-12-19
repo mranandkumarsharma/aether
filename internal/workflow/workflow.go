@@ -30,10 +30,12 @@ const (
 	// Control steps run inside the engine and touch nothing outside it.
 	StepSetVariable StepType = "set_variable"
 	StepIfElse      StepType = "if_else"
-	StepForEach     StepType = "for_each"
-	StepWhile       StepType = "while"
-	StepFail        StepType = "fail"
-	StepStop        StepType = "stop"
+	// StepSwitch runs the steps of the case that matches a value.
+	StepSwitch  StepType = "switch"
+	StepForEach StepType = "for_each"
+	StepWhile   StepType = "while"
+	StepFail    StepType = "fail"
+	StepStop    StepType = "stop"
 	// Waiting steps keep a run asleep until a time.
 	StepSleepFor   StepType = "sleep_for"
 	StepSleepUntil StepType = "sleep_until"
@@ -72,6 +74,12 @@ type Step struct {
 	Then      []Step     `json:"then,omitempty"`
 	Else      []Step     `json:"else,omitempty"`
 
+	// Cases of a switch: the steps of the first case whose Match equals Value,
+	// after placeholders and ignoring spaces at either end, run; Else runs if
+	// no case matches. IgnoreCase compares without regard to capitals.
+	Cases      []Case `json:"cases,omitempty"`
+	IgnoreCase bool   `json:"ignore_case,omitempty"`
+
 	// Items is the list for_each goes through, written as json or lines. Each
 	// item is a variable named As, with its position in As_index.
 	Items    string `json:"items,omitempty"`
@@ -97,6 +105,13 @@ type Step struct {
 	// Retry makes an agent or tool step try again after a failure that could
 	// not have changed anything.
 	Retry *Retry `json:"retry,omitempty"`
+}
+
+// Case is one branch of a switch: the value it matches, and its steps. A case
+// with no steps does nothing, which is a way to say "this value is fine".
+type Case struct {
+	Match string `json:"match"`
+	Steps []Step `json:"steps,omitempty"`
 }
 
 // Retry says how often a failed step is tried again, and how long to wait
@@ -199,6 +214,7 @@ type RunStep struct {
 const (
 	maxSteps     = 100
 	maxDepth     = 5
+	maxCases     = 20
 	maxTemplate  = 16 << 10
 	maxPrompt    = 256 << 10
 	maxRunsInput = 256 << 10

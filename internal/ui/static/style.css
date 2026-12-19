@@ -219,3 +219,6 @@ body.dragging-step .slot { height:58px; }
   .canvas { max-height:60vh; }
   .inspector { border-left:none; border-top:1px solid var(--line); }
 }
+.cases { display:flex; flex-direction:column; gap:6px; }
+.caserow { display:flex; align-items:center; gap:8px; } .caserow input { flex:1; } .caserow button { padding:4px 8px; }
+.block.switch > .split > .lane > .lanetitle { text-transform:none; letter-spacing:0; font-size:12px; }

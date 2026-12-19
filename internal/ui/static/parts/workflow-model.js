@@ -10,6 +10,7 @@ export const FIELDS = {
   approval: ["message"],
   set_variable: ["name", "value", "value_type"],
   if_else: ["condition", "then", "else"],
+  switch: ["value", "cases", "else", "ignore_case"],
   for_each: ["items", "format", "as", "max_items", "body"],
   while: ["condition", "max_iterations", "body"],
   fail: ["message"],
@@ -26,7 +27,7 @@ export const COMPARISONS = [
 export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
 
 const WORDS = {
-  agent: "task", tool: "tool", workflow: "subflow", approval: "approval", set_variable: "variable", if_else: "if", for_each: "each",
+  agent: "task", tool: "tool", workflow: "subflow", approval: "approval", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
   while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
 };
 
@@ -44,15 +45,19 @@ export function newStep(type, id) {
     uid: nextUid(), id, type, agent: "", workflow: "", with: "", returns: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
     mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
     body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
+    cases: type === "switch" ? [{ match: "", steps: [] }, { match: "", steps: [] }] : [], ignore_case: false,
     retry_max: 0, retry_wait: "",
   };
 }
+
+// innerLists are the lists of steps inside a step, a switch's cases included.
+export const innerLists = (s) => [s.then, s.else, s.body, s.on_error, ...(s.cases || []).map((c) => c.steps)];
 
 // every step in a list, and in the blocks inside it
 export function* allSteps(steps) {
   for (const s of steps) {
     yield s;
-    for (const inner of [s.then, s.else, s.body, s.on_error]) yield* allSteps(inner);
+    for (const inner of innerLists(s)) yield* allSteps(inner);
   }
 }
 
@@ -82,6 +87,8 @@ export function fromDefinition(s) {
     step.retry_max = s.retry.max;
     step.retry_wait = s.retry.wait || "";
   }
+  if (s.cases) step.cases = s.cases.map((c) => ({ match: c.match || "", steps: (c.steps || []).map(fromDefinition) }));
+  if (s.ignore_case) step.ignore_case = true;
   if (s.condition) {
     step.mode = s.condition.any && s.condition.any.length ? "any" : "all";
     step.rows = (s.condition[step.mode] || []).map((c) => ({ ...blankRow(), ...c }));
@@ -125,6 +132,10 @@ export function toDefinition(step) {
         given[line.slice(0, at).trim()] = line.slice(at + 1).trim();
       }
       if (Object.keys(given).length) out.with = given;
+    } else if (field === "cases") {
+      out.cases = step.cases.map((c) => (c.steps.length ? { match: c.match, steps: c.steps.map(toDefinition) } : { match: c.match }));
+    } else if (field === "ignore_case") {
+      if (step.ignore_case) out.ignore_case = true;
     } else if (field === "returns") {
       const names = names_(step.returns);
       if (names.length) out.returns = names;
@@ -150,8 +161,8 @@ export function locate(steps, uid) {
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
     if (s.uid === uid) return { list: steps, index: i, step: s };
-    for (const block of BLOCKS) {
-      const found = locate(s[block], uid);
+    for (const inner of innerLists(s)) {
+      const found = locate(inner, uid);
       if (found) return found;
     }
   }
@@ -160,9 +171,9 @@ export function locate(steps, uid) {
 
 // holds says whether a list is the given step's own block, or inside one.
 export function holds(step, list) {
-  for (const block of BLOCKS) {
-    if (step[block] === list) return true;
-    if (step[block].some((s) => holds(s, list))) return true;
+  for (const inner of innerLists(step)) {
+    if (inner === list) return true;
+    if (inner.some((s) => holds(s, list))) return true;
   }
   return false;
 }
@@ -179,6 +190,7 @@ export function copyStep(root, step) {
     s.id = base + n;
     taken.add(s.id);
     for (const block of BLOCKS) (s[block] ||= []).forEach(rename);
+    for (const c of s.cases || []) c.steps.forEach(rename);
   };
   rename(copy);
   return copy;
@@ -200,6 +212,7 @@ export function problem(step) {
     case "set_variable": return step.name.trim() ? "" : "Name the variable";
     case "if_else":
     case "while": return step.rows.some((r) => !r.left.trim()) ? "Complete the condition" : "";
+    case "switch": return !step.value.trim() ? "Say which value to compare" : step.cases.some((c) => !c.match.trim()) ? "Fill in every case" : "";
     case "for_each": return step.items.trim() ? "" : "Say which list";
     case "approval": return step.message.trim() ? "" : "Write the question";
     case "sleep_for": return step.duration.trim() ? "" : "Say how long";
@@ -228,6 +241,7 @@ export function scopes(root, params = []) {
       visit(s.then, locals);
       visit(s.else, locals);
       visit(s.body, [...locals, ...loop]);
+      for (const c of s.cases || []) visit(c.steps, locals);
       if (s.type === "agent" || s.type === "tool" || s.type === "workflow") outputs.push(s.id);
       if (s.type === "set_variable" && s.name && !variables.includes(s.name)) variables.push(s.name);
       if (s.type === "workflow") {

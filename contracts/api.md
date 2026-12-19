@@ -65,6 +65,7 @@ does not use is refused. Any step may have `on_error`, a list of steps.
 | `approval` | `message` |
 | `set_variable` | `name`, `value`, `value_type` (`text`, `number`, `boolean`, `json`) |
 | `if_else` | `condition`, `then`, `else` |
+| `switch` | `value`, `cases` (a list of `{"match": text, "steps": [...]}`), `else`, `ignore_case` |
 | `for_each` | `items`, `format` (`lines` or `json`), `as`, `max_items`, `body` |
 | `while` | `condition`, `max_iterations` (1 to 100), `body` |
 | `fail` | `message` |

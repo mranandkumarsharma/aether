@@ -30,6 +30,7 @@ var kinds = []Kind{
 	{StepWorkflow, CategoryAction, "Run a workflow", "Run another workflow with an input, and wait for it. Its last answer is {{steps.ID.output}}."},
 	{StepSetVariable, CategoryControl, "Set a variable", "Keep a value for later steps, as {{vars.NAME}}."},
 	{StepIfElse, CategoryControl, "If / else", "Run one list of steps or another, depending on a condition."},
+	{StepSwitch, CategoryControl, "Switch", "Run the steps of the case that matches a value, such as an answer's first word; otherwise run the default steps."},
 	{StepForEach, CategoryControl, "For each", "Repeat steps for every item of a list."},
 	{StepWhile, CategoryControl, "While", "Repeat steps while a condition holds, up to a limit."},
 	{StepFail, CategoryControl, "Fail", "Stop the run with a message, unless an error handler catches it."},

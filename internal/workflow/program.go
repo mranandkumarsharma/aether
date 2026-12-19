@@ -70,7 +70,11 @@ func Compile(d Definition) *Program {
 		for i := range steps {
 			s := &steps[i]
 			p.steps[s.ID], p.where[s.ID] = s, key
-			for branch, inner := range map[string][]Step{"then": s.Then, "else": s.Else, "body": s.Body, "on_error": s.OnError} {
+			branches := map[string][]Step{"then": s.Then, "else": s.Else, "body": s.Body, "on_error": s.OnError}
+			for i, c := range s.Cases {
+				branches[caseBlock(i)] = c.Steps
+			}
+			for branch, inner := range branches {
 				if len(inner) > 0 {
 					p.blocks[s.ID+"/"+branch] = inner
 					index(s.ID+"/"+branch, inner)
@@ -261,6 +265,22 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		branch, steps := "else", s.Else
 		if held {
 			branch, steps = "then", s.Then
+		}
+		if len(steps) > 0 {
+			st.Stack = append(st.Stack, Frame{Block: s.ID + "/" + branch})
+		}
+
+	case StepSwitch:
+		text, err := sc.Render(s.Value)
+		if err != nil {
+			return nil, err
+		}
+		branch, steps := "else", s.Else
+		for i, c := range s.Cases {
+			if sameText(text, c.Match, s.IgnoreCase) {
+				branch, steps = caseBlock(i), c.Steps
+				break
+			}
 		}
 		if len(steps) > 0 {
 			st.Stack = append(st.Stack, Frame{Block: s.ID + "/" + branch})
@@ -472,12 +492,35 @@ func (p *Program) label(st *State) string {
 		} else if f.Loop != nil {
 			part += " pass " + strconv.Itoa(f.Loop.Count)
 		}
-		if branch != "body" {
+		if n, isCase := caseNumber(branch); isCase && p.steps[owner] != nil && n < len(p.steps[owner].Cases) {
+			part += " = " + strconv.Quote(p.steps[owner].Cases[n].Match)
+		} else if branch != "body" {
 			part += " " + branch
 		}
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, " › ")
+}
+
+// caseBlock names the block of a switch's case; caseNumber reads it back.
+func caseBlock(i int) string { return "case" + strconv.Itoa(i+1) }
+
+func caseNumber(branch string) (int, bool) {
+	rest, ok := strings.CutPrefix(branch, "case")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	return n - 1, err == nil && n >= 1
+}
+
+// sameText compares a switch's value with a case, ignoring spaces at the ends.
+func sameText(value, match string, ignoreCase bool) bool {
+	a, b := strings.TrimSpace(value), strings.TrimSpace(match)
+	if ignoreCase {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 func mustJSON(v any) json.RawMessage {

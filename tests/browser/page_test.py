@@ -245,6 +245,32 @@ def check(url, work):
         page.get_by_role("button", name="Delete", exact=True).click()
         step("branch, loop, and approval built on the canvas and run")
 
+        # A switch: one lane on the canvas for each case, and one for Otherwise.
+        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_placeholder("my-workflow").fill("router")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        add_step("switch")
+        page.get_by_label("Value to compare, such as an answer").fill("{{steps.task1.output}}")
+        page.get_by_label("Case 1 matches").fill("echo: bug")
+        page.get_by_label("Case 2 matches").fill("echo: question")
+        page.get_by_label("Ignore capitals").check()
+        add_step("agent", "Case 1, in switch1")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill("fix it")
+        expect(page.get_by_role("group", name="Otherwise, in switch1", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        router = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "router")
+        assert router["steps"][1] == {"id": "switch1", "type": "switch", "value": "{{steps.task1.output}}", "ignore_case": True,
+                                      "cases": [{"match": "echo: bug", "steps": [{"id": "task2", "type": "agent", "agent": "echoer", "input": "fix it"}]},
+                                                {"match": "echo: question"}]}, router
+        run_it("BUG")
+        expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+        expect(page.locator(".flow .stephead .muted").first).to_have_text('switch1 = "echo: bug"')
+        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("button", name="Delete", exact=True).click()
+        step("a switch sends the run down the matching case")
+
         # A step that runs one tool of an agent, with no model.
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tooled")
@@ -288,7 +314,8 @@ def check(url, work):
         assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
         expect(page.locator("#list")).to_contain_text("⏰")
         page.get_by_role("button", name="When it starts").click()
-        expect(page.locator(".timeractivity")).to_contain_text("timer1: next at")
+        # Timers are looked at every 5 s, and the page refreshes every 1.5 s.
+        expect(page.locator(".timeractivity")).to_contain_text("timer1: next at", timeout=10000)
         expect(page.locator(".timeractivity")).to_contain_text("timer2: switched off")
         expect(page.locator(".timeractivity")).to_contain_text("No timer has come due yet.")
         run_it("go")

@@ -25,6 +25,8 @@ const (
 	// maxToolArguments is the most the engine passes to a tool; the tool runtime
 	// has the same limit.
 	maxToolArguments = 32 << 10
+	// maxMatch is the longest text a switch case compares with.
+	maxMatch = 200
 )
 
 // scope is what the templates of a step may refer to, found by reading the
@@ -70,6 +72,7 @@ var fields = map[StepType][]string{
 	StepApproval:    {"message"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepIfElse:      {"condition", "then", "else"},
+	StepSwitch:      {"value", "cases", "else", "ignore_case"},
 	StepForEach:     {"items", "format", "as", "max_items", "body"},
 	StepWhile:       {"condition", "max_iterations", "body"},
 	StepFail:        {"message"},
@@ -99,6 +102,8 @@ func present(s *Step) []string {
 	add("value_type", s.ValueType != "")
 	add("condition", s.Condition != nil)
 	add("then", len(s.Then) > 0)
+	add("cases", len(s.Cases) > 0)
+	add("ignore_case", s.IgnoreCase)
 	add("else", len(s.Else) > 0)
 	add("items", s.Items != "")
 	add("format", s.Format != "")
@@ -280,6 +285,30 @@ func (sc *scope) step(s *Step, depth int) error {
 		if err := s.Condition.check(sc); err != nil {
 			return fail("%v", err)
 		}
+	case StepSwitch:
+		if strings.TrimSpace(s.Value) == "" || len(s.Cases) == 0 {
+			return fail("a switch step needs a value and at least one case")
+		}
+		if len(s.Cases) > maxCases {
+			return fail("a switch step has at most %d cases", maxCases)
+		}
+		seen := map[string]bool{}
+		for _, c := range s.Cases {
+			match := strings.TrimSpace(c.Match)
+			if s.IgnoreCase {
+				match = strings.ToLower(match)
+			}
+			if len(c.Match) > maxMatch {
+				return fail("a case matches at most %d characters", maxMatch)
+			}
+			if seen[match] {
+				return fail("two cases match %q", c.Match)
+			}
+			seen[match] = true
+		}
+		if err := templates(s.Value); err != nil {
+			return err
+		}
 	case StepWhile:
 		if len(s.Body) == 0 || s.MaxIterations < 1 || s.MaxIterations > maxLoopPasses {
 			return fail("a while step needs a body and max_iterations from 1 to %d", maxLoopPasses)
@@ -328,12 +357,16 @@ func (sc *scope) step(s *Step, depth int) error {
 		sc.locals = append(sc.locals, names...)
 		return func() { sc.locals = sc.locals[:before] }
 	}
-	for _, b := range []struct {
+	type inner struct {
 		steps  []Step
 		locals []string
-	}{
-		{s.Then, nil}, {s.Else, nil}, {s.Body, s.loopNames()},
-	} {
+	}
+	blocks := []inner{{s.Then, nil}}
+	for _, c := range s.Cases {
+		blocks = append(blocks, inner{c.Steps, nil})
+	}
+	blocks = append(blocks, inner{s.Else, nil}, inner{s.Body, s.loopNames()})
+	for _, b := range blocks {
 		if len(b.steps) == 0 {
 			continue
 		}
@@ -436,12 +469,21 @@ func agentsByName(ctx context.Context, agents Agents) (map[string]agent.Agent, e
 	return byName, nil
 }
 
+// blocks are the lists of steps inside a step.
+func (s *Step) blocks() [][]Step {
+	out := [][]Step{s.Then, s.Else, s.Body, s.OnError}
+	for _, c := range s.Cases {
+		out = append(out, c.Steps)
+	}
+	return out
+}
+
 // walk visits every step, inside blocks too.
 func walk(steps []Step, visit func(*Step)) {
 	for i := range steps {
 		s := &steps[i]
 		visit(s)
-		for _, inner := range [][]Step{s.Then, s.Else, s.Body, s.OnError} {
+		for _, inner := range s.blocks() {
 			walk(inner, visit)
 		}
 	}

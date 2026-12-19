@@ -190,6 +190,22 @@ function fieldsFor(ctx, step) {
     }
     case "if_else":
       return [field("When", conditionEditor(ctx, step)), inside("The steps for each answer")];
+    case "switch": {
+      const ignore = el("input", { type: "checkbox", checked: step.ignore_case, "aria-label": "Ignore capitals" });
+      ignore.addEventListener("change", () => { step.ignore_case = ignore.checked; });
+      const cases = step.cases.map((c, i) => {
+        const match = bound(textBox("such as urgent"), c, "match");
+        match.setAttribute("aria-label", "Case " + (i + 1) + " matches");
+        return el("div", { class: "caserow" }, el("span", { class: "muted" }, String(i + 1)), match,
+          button("Remove", { class: "quiet danger", disabled: step.cases.length === 1, title: c.steps.length ? "Its steps are removed too" : "Remove this case",
+            onclick: () => { step.cases.splice(i, 1); ctx.changed(); } }));
+      });
+      return [text(ctx, step, step, "value", "Value to compare, such as an answer", 2),
+        el("label", { class: "inline" }, ignore, "Ignore capitals"),
+        field("Cases: the first one equal to the value runs (spaces at the ends do not count)", el("div", { class: "cases" }, cases,
+          step.cases.length < 20 && button("+ Add a case", { class: "quiet", onclick: () => { step.cases.push({ match: "", steps: [] }); ctx.changed(); } }))),
+        inside("The steps for each case, and for Otherwise")];
+    }
     case "while": {
       const limit = bound(el("input", { type: "number", min: 1, max: 100, "aria-label": "Most times" }), step, "max_iterations");
       return [field("While", conditionEditor(ctx, step)), field("At most this many times (up to 100)", limit), inside("The steps to repeat")];

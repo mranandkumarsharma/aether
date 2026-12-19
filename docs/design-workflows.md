@@ -59,6 +59,7 @@ other steps, so a definition is a tree.
 | Action | `workflow` | Run another workflow, by name, with an `input`, and wait. See below. |
 | Control | `set_variable` | Keep a value as `{{vars.NAME}}`. Text, number, boolean, or JSON. |
 | Control | `if_else` | Run the `then` or the `else` steps. |
+| Control | `switch` | Compare `value` (after placeholders, ignoring spaces at the ends, and capitals if `ignore_case`) with each case's `match`; run the steps of the first that is equal, or `else`. At most 20 cases; a case with no steps does nothing. |
 | Control | `for_each` | Run `body` for each item of a list. |
 | Control | `while` | Run `body` while a condition holds, up to `max_iterations` (at most 100). |
 | Control | `fail` | Stop with a message. |
@@ -109,7 +110,7 @@ A run keeps, in the database:
     in a loop has a record for each pass, labelled such as `each[2] › route then`.
 -   A **version** that rises with every change.
 
-Control steps (`set_variable`, `if_else`, the loops, `fail`, `stop`) run inside
+Control steps (`set_variable`, `if_else`, `switch`, the loops, `fail`, `stop`) run inside
 the engine and touch nothing outside it. The runner works through them in
 memory until it reaches a step that needs the world (an agent, a tool, an
 approval, a sleep), and then writes, in **one transaction**: the new state, the

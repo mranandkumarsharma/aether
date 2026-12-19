@@ -47,6 +47,7 @@ export function summary(step) {
     case "workflow": return step.workflow ? "runs " + step.workflow + (step.input ? " with " + short(step.input, 30) : "") : "";
     case "set_variable": return step.name ? step.name + " = " + short(step.value, 40) : "";
     case "if_else": return conditionText(step) ? "if " + conditionText(step) : "";
+    case "switch": return step.value.trim() ? "on " + short(step.value, 34) + " · " + step.cases.length + (step.cases.length === 1 ? " case" : " cases") : "";
     case "while": return conditionText(step) ? "while " + conditionText(step) + ", at most " + step.max_iterations + " times" : "";
     case "for_each": return step.items.trim() ? "each " + (step.as || "item") + " in " + short(step.items, 40) : "";
     case "approval": case "fail": return short(step.message, 60);
@@ -136,6 +137,10 @@ function stepBlock(ctx, step) {
   if (step.type === "if_else") {
     parts.push(el("div", { class: "split" },
       lane(ctx, step.then, "If yes, in " + step.id, "If yes"),
+      lane(ctx, step.else, "Otherwise, in " + step.id, "Otherwise")));
+  } else if (step.type === "switch") {
+    parts.push(el("div", { class: "split" },
+      step.cases.map((c, i) => lane(ctx, c.steps, "Case " + (i + 1) + ", in " + step.id, c.match.trim() ? "= " + short(c.match, 24) : "Case " + (i + 1))),
       lane(ctx, step.else, "Otherwise, in " + step.id, "Otherwise")));
   } else if (step.type === "for_each" || step.type === "while") {
     parts.push(el("div", { class: "loopbody" },

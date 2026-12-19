@@ -8,6 +8,7 @@ const PATHS = {
   workflow: "M4 4h6v6H4zM14 14h6v6h-6zM7 10v4a3 3 0 0 0 3 3h4",
   set_variable: "M8 4C6 4 5 5 5 7v2c0 1-1 2-2 3 1 1 2 2 2 3v2c0 2 1 3 3 3M16 4c2 0 3 1 3 3v2c0 1 1 2 2 3-1 1-2 2-2 3v2c0 2-1 3-3 3",
   if_else: "M6 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9",
+  switch: "M4 12h5M9 12l4-7h7M9 12l4 7h7M13 12h7",
   for_each: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3",
   while: "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5",
   fail: "M12 8v5M12 16h.01M8 2h8l6 6v8l-6 6H8l-6-6V8l6-6Z",

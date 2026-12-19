@@ -13,8 +13,11 @@ function flat(steps, out = new Map()) {
   for (const s of steps) {
     const own = { ...s };
     for (const n of NESTED) delete own[n];
+    // A switch's cases count as changed only if their matches did.
+    if (s.cases) own.cases = s.cases.map((c) => c.match);
     out.set(s.id, own);
     for (const n of NESTED) flat(s[n] || [], out);
+    for (const c of s.cases || []) flat(c.steps || [], out);
   }
   return out;
 }

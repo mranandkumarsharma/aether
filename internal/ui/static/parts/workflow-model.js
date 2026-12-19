@@ -294,6 +294,3 @@ export function describeTrigger(t) {
   const cron = t.kind ? t.kind === "cron" : !!t.cron;
   return cron ? "at " + (t.cron || "…") : "every " + (t.every || "…");
 }
-
-// triggerMark is the sign beside a workflow started by a trigger.
-export const triggerMark = (t) => (t.type === "webhook" ? "🔗" : t.type === "folder" ? "📂" : "⏰");

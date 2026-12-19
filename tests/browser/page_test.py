@@ -206,7 +206,7 @@ def check(url, work):
         step("workflow built, run, approved, deleted")
 
         # A workflow with a branch, a loop, and an approval, built on the canvas.
-        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tour")
         page.get_by_label("Agent", exact=True).select_option("echoer")
         page.get_by_label("Instruction").fill("urgent red\ngreen\nblue")
@@ -252,7 +252,7 @@ def check(url, work):
         step("branch, loop, and approval built on the canvas and run")
 
         # A switch: one lane on the canvas for each case, and one for Otherwise.
-        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("router")
         page.get_by_label("Agent", exact=True).select_option("echoer")
         add_step("switch")
@@ -278,7 +278,7 @@ def check(url, work):
         step("a switch sends the run down the matching case")
 
         # Asking a person: the run waits, the answer becomes a variable.
-        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("asker")
         page.get_by_label("Agent", exact=True).select_option("echoer")
         add_step("ask")
@@ -306,7 +306,7 @@ def check(url, work):
         # A webhook and a folder watch: a program on this Mac, and a new file, start runs.
         inbox = pathlib.Path(tempfile.mkdtemp(prefix="aether-inbox-"))
         (inbox / "already-there.txt").write_text("x")
-        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("hooked")
         page.get_by_label("Agent", exact=True).select_option("echoer")
         page.get_by_role("button", name="When it starts").click()
@@ -367,7 +367,7 @@ def check(url, work):
         step("a webhook call and a new file in a folder start runs")
 
         # A step that runs one tool of an agent, with no model.
-        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tooled")
         page.get_by_label("Agent", exact=True).select_option("echoer")
         page.get_by_label("Instruction").fill("warm up")
@@ -407,7 +407,7 @@ def check(url, work):
                             {"id": "timer2", "type": "timer", "cron": "0 9 * * MON-FRI", "zone": "UTC"}], triggers
         retry = [s.get("retry") for s in api("/v1/workflows")["workflows"][0]["steps"]]
         assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
-        expect(page.locator("#list")).to_contain_text("⏰")
+        expect(page.locator("#list .mark[title='Timer']")).to_have_count(1)
         page.get_by_role("button", name="When it starts").click()
         # Timers are looked at every 5 s, and the page refreshes every 1.5 s.
         expect(page.locator(".timeractivity")).to_contain_text("timer1: next at", timeout=10000)
@@ -420,7 +420,7 @@ def check(url, work):
         step("a tool step reads a file with no model")
 
         # A step that runs that workflow as a run of its own, and takes its answer.
-        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("wrapper")
         page.get_by_label("Agent", exact=True).select_option("echoer")
         # Clicking the empty canvas opens the workflow's own settings.

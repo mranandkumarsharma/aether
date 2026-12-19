@@ -9,6 +9,7 @@ import { agentNames, agents, picked, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
+import { icon } from "../parts/icons.js";
 
 let composer;
 
@@ -47,7 +48,7 @@ export async function showRuns(id) {
   const executions = await realRuns((await api("GET", "/v1/executions?summary=true")).executions);
   const cursor = hadFocus("runs");
   draw(list, [id, executions.map((x) => [x.id, x.state, ago(x.created_at)])], () => [
-    el("a", { class: "button primary wideb", href: "#runs" }, "+ New run"),
+    el("a", { class: "button primary wideb", href: "#runs" }, icon("plus", 15), "New run"),
     executions.length ? filterBar("runs") : null,
     executions.length ? el("div", { class: "listhead" }, "History") : null,
     ...executions.map((x) =>
@@ -64,10 +65,12 @@ export async function showRuns(id) {
   if (id) return showRun(id);
   draw(detail, ["new", all.map((a) => a.id)], () => el("div", { class: "page" },
     heading("New run"),
+    all.length && el("p", { class: "lede" }, "Give one of your agents a task. It asks you before it changes anything."),
     all.length
       ? newRun(all)
-      : empty("No agents yet", "An agent decides what it may do. Create one to begin.",
-          el("a", { class: "button primary", href: "#agents/new" }, "Create an agent")),
+      : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),
+          el("h2", {}, "No agents yet"), el("p", {}, "An agent decides what it may do. Create one to begin."),
+          el("div", { class: "actions" }, el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))),
     executions.length > 0 && cleanupCard()));
 }
 
@@ -153,7 +156,10 @@ async function showRun(id) {
   draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page" },
     el("div", { class: "pagehead" },
       el("h1", {}, agentNames.get(run.agent_id) || "Run"), pill(run.state), el("span", { class: "grow" }),
+      el("a", { class: "button", href: "#agents/" + run.agent_id }, "Agent"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
+    el("div", { class: "runmeta" }, el("span", {}, "Started " + ago(run.created_at)),
+      el("span", {}, new Date(run.created_at).toLocaleString()), tokensUsed(events) && el("span", {}, tokensUsed(events))),
     el("div", { class: "you" }, run.input),
     calls.length ? el("div", { class: "activity" }, calls.map(toolRow)) : null,
     approvals.filter((a) => a.state === "PENDING").map(approvalCard),
@@ -171,7 +177,6 @@ async function showRun(id) {
     BUSY.includes(run.state) && el("div", { id: "partial" }, partial.text ? answerCard(partial.text) : null),
     run.output && answerCard(run.output),
     run.error && el("div", { class: "card" }, el("h2", {}, "It did not finish"), el("pre", {}, run.error)),
-    tokensUsed(events) && el("div", { class: "muted" }, tokensUsed(events)),
     folding(run.id + "-events", { class: "more" }, "Technical details",
       el("div", { class: "muted" }, run.id + " · " + new Date(run.created_at).toLocaleString()),
       el("table", { class: "events" }, events.map((e) => el("tr", {},

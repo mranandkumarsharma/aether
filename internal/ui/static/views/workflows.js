@@ -12,7 +12,7 @@ import { editorContext, newTrigger, stepFields, triggerActivity, triggerEditor, 
 import { versionsPanel } from "../parts/versions.js";
 import { readFile, saveFile } from "../parts/portable.js";
 import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
-import { allSteps, copyStep, describeTrigger, freeStepId, fromDefinition, locate, names_, newStep, renameReferences, restoreSnapshot, snapshot, toDefinition, triggerMark } from "../parts/workflow-model.js";
+import { allSteps, copyStep, describeTrigger, freeStepId, fromDefinition, locate, names_, newStep, renameReferences, restoreSnapshot, snapshot, toDefinition } from "../parts/workflow-model.js";
 import { flowchart, kindOf, refreshNode, refreshStart } from "../parts/flow-canvas.js";
 import { closePicker, openPicker } from "../parts/node-picker.js";
 import { icon } from "../parts/icons.js";
@@ -33,7 +33,7 @@ function newDraft(key, definition) {
     key, id: definition ? definition.id : "", name: definition ? definition.name : "", params, steps, triggers, version: 0,
     minutes: String(limits.max_minutes || ""), tokens: String(limits.max_tokens || ""),
     // A new workflow opens on its first step; a saved one on its settings and Run.
-    selected: definition ? "" : steps[0].uid, history: [], future: [], scroll: { canvas: 0, inspector: 0 },
+    selected: definition ? "" : steps[0].uid, history: [], future: [], scroll: { canvas: 0, inspector: 0 }, zoom: 1,
   };
   made.lastSnap = snapshot(made);
   return made;
@@ -382,6 +382,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     }));
   canvas.addEventListener("click", (e) => { if (e.target === canvas || e.target.classList.contains("chart")) select(""); });
   canvas.addEventListener("scroll", () => { draft.scroll.canvas = canvas.scrollTop; });
+  const stage = el("div", { class: "stage" }, canvas, zoomBar(canvas));
 
   const selectedStep = draft.selected && draft.selected !== "trigger" && locate(draft.steps, draft.selected);
   const inspector = el("aside", { class: "inspector", "aria-label": "Settings", "data-selected": draft.selected || "workflow" },
@@ -394,7 +395,49 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
   inspector.addEventListener("change", typed);
   inspector.addEventListener("scroll", () => { draft.scroll.inspector = inspector.scrollTop; });
 
-  return el("div", { class: "builder" }, header, el("div", { class: "bbody" }, canvas, inspector));
+  return el("div", { class: "builder" }, header, el("div", { class: "bbody" }, stage, inspector));
+}
+
+// ---- Zoom: a large workflow can be seen whole. Kept per open workflow, not
+// part of undo, and changed without redrawing the page.
+
+const ZOOMS = [0.4, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
+
+function setZoom(canvas, value) {
+  draft.zoom = Math.min(1.5, Math.max(0.4, Math.round(value * 100) / 100));
+  const chart = canvas.querySelector(".chart");
+  if (chart) chart.style.zoom = String(draft.zoom);
+  const label = canvas.parentElement && canvas.parentElement.querySelector(".zoombar .level");
+  if (label) label.textContent = Math.round(draft.zoom * 100) + "%";
+}
+
+function zoomBar(canvas) {
+  requestAnimationFrame(() => {
+    // The first time a workflow is shown, one wider than the canvas is fitted to it.
+    if (!draft.fitted) {
+      draft.fitted = true;
+      const chart = canvas.querySelector(".chart");
+      const width = chart ? chart.getBoundingClientRect().width : 0;
+      if (width > canvas.clientWidth - 24) draft.zoom = Math.max(0.5, (canvas.clientWidth - 48) / width);
+    }
+    setZoom(canvas, draft.zoom);
+  });
+  const step = (up) => () => {
+    const next = up ? ZOOMS.find((z) => z > draft.zoom + 0.001) : [...ZOOMS].reverse().find((z) => z < draft.zoom - 0.001);
+    if (next) setZoom(canvas, next);
+  };
+  const fit = () => {
+    const chart = canvas.querySelector(".chart");
+    if (!chart) return;
+    chart.style.zoom = "1";
+    const width = chart.getBoundingClientRect().width;
+    setZoom(canvas, Math.min(1, (canvas.clientWidth - 48) / width));
+  };
+  return el("div", { class: "zoombar", role: "group", "aria-label": "Zoom" },
+    button(icon("minus", 15), { class: "quiet icon", "aria-label": "Zoom out", title: "Zoom out", onclick: step(false) }),
+    el("span", { class: "level", "aria-live": "polite" }, Math.round(draft.zoom * 100) + "%"),
+    button(icon("plus", 15), { class: "quiet icon", "aria-label": "Zoom in", title: "Zoom in", onclick: step(true) }),
+    button(icon("fit", 15), { class: "quiet icon", "aria-label": "Fit to width", title: "Fit the workflow to the width", onclick: fit }));
 }
 
 // ---- A workflow run
@@ -439,15 +482,20 @@ async function showWorkflowRun(id) {
       pill(run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Edit or run again"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
-    run.trigger && el("p", { class: "muted" }, "Started by its trigger " + run.trigger),
-    run.parent_run_id && el("p", { class: "muted" }, "Started by a step of ", el("a", { href: "#workflows/" + run.parent_run_id }, "another run")),
+    el("div", { class: "runmeta" },
+      run.trigger ? el("span", {}, "Started by its trigger " + run.trigger)
+        : run.parent_run_id ? el("span", {}, "Started by a step of ", el("a", { href: "#workflows/" + run.parent_run_id }, "another run"))
+          : el("span", {}, "Started by hand"),
+      el("span", {}, ago(run.created_at)), el("span", {}, new Date(run.created_at).toLocaleString())),
     el("div", { class: "you" }, run.input),
     run.error && el("div", { class: "card" }, el("pre", {}, run.error)),
     el("div", { class: "flow" }, run.steps.map((step, i) => {
       const answer = (value) => () => api("POST", path + "/decision", { step: step.id, decision: value });
       const waiting = step.state === "WAITING_FOR_APPROVAL";
       const asking = waiting && step.type === "ask";
-      return el("div", { class: "step " + step.type },
+      const stuck = waiting || step.execution_state === "WAITING_FOR_APPROVAL" || step.execution_state === "RECOVERY_REQUIRED";
+      return el("div", { class: "step " + step.type + (stuck ? " waiting" : "") + (step.state === "FAILED" ? " failed" : "") },
+        el("span", { class: "chip-ico rail " + categoryOf(step.type), title: step.type }, icon(step.type, 15)),
         el("div", { class: "stephead" }, el("span", { class: "number" }, String(i + 1)), el("strong", {}, step.id),
           step.block && el("span", { class: "muted" }, step.block),
           pill(asking ? "NEEDS_ANSWER" : step.execution_state || step.child_state || step.state), el("span", { class: "grow" }),
@@ -472,24 +520,48 @@ async function showWorkflowRun(id) {
 
 // ---- The index: every workflow as a card
 
+// The kind of a step (action, control, or blocking), for its colour.
+const categoryOf = (type) => (kinds || []).find((k) => k.type === type)?.category || "control";
+
+// A trigger's icon and name, for marks in the list and on cards.
+const TRIGGER_LOOKS = { timer: ["clock", "Timer"], webhook: ["webhook", "Webhook"], folder: ["folder", "Folder watch"] };
+const triggerLook = (t) => TRIGGER_LOOKS[t.type] || TRIGGER_LOOKS.timer;
+const triggerMarks = (triggers) => [...new Set(triggers.filter((t) => t.enabled).map((t) => t.type))]
+  .map((type) => { const [name, title] = triggerLook({ type }); return el("span", { class: "mark", title, "aria-label": title }, icon(name, 13)); });
+
+// The first steps of a workflow, as their icons.
+function chain(steps) {
+  const shown = steps.slice(0, 8);
+  return el("div", { class: "chain", "aria-label": steps.map((s) => s.id).join(", then ") },
+    shown.flatMap((s, i) => [i > 0 && el("span", { class: "link" }),
+      el("span", { class: "chip-ico " + categoryOf(s.type), title: s.id }, icon(s.type, 13))]),
+    steps.length > shown.length && el("span", { class: "muted" }, "+" + (steps.length - shown.length)));
+}
+
 function overview(workflows, runs) {
   if (!workflows.length) {
-    return el("div", { class: "page" }, empty("Workflows",
-      "Chain agents into steps, branch, repeat, wait, and stop for your approval wherever you like.",
-      el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow")));
+    return el("div", { class: "page" }, el("div", { class: "empty" }, el("div", { class: "art" }, icon("workflow", 26)),
+      el("h2", {}, "Workflows"),
+      el("p", {}, "Chain agents into steps, branch, repeat, wait, and stop for your approval wherever you like."),
+      el("div", { class: "actions" }, el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow"))));
   }
   return el("div", { class: "page broad" },
     heading("Workflows", el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow")),
+    el("p", { class: "lede" }, "Steps that run one after another: agents, tools, choices, loops, and questions for you. Start one by hand, or let a trigger start it."),
     el("div", { class: "grid" }, workflows.map((w) => {
       const last = runs.find((r) => r.workflow_id === w.id);
       const on = w.triggers.filter((t) => t.enabled);
-      return el("div", { class: "card wfcard" },
-        el("h2", {}, el("a", { href: "#workflows/" + w.id }, w.name)),
-        el("p", { class: "muted" }, w.steps.length + (w.steps.length === 1 ? " step" : " steps") + " · " +
-          (on.length ? on.map((t) => triggerMark(t) + " " + describeTrigger(t)).join(", ") : "started by hand")),
-        el("p", { class: "steps" }, w.steps.map((s) => s.id).join(" → ")),
-        last && el("p", { class: "meta" }, dot(last.state), "Last run ", ago(last.created_at)),
-        el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/" + w.id }, "Open")));
+      return el("div", { class: "card wfcard link", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "workflows/" + w.id; } },
+        el("div", { class: "agenthead" }, el("span", { class: "chip-ico trigger" }, icon("workflow", 17)),
+          el("div", {}, el("h2", {}, el("a", { href: "#workflows/" + w.id }, w.name)),
+            el("div", { class: "muted" }, w.steps.length + (w.steps.length === 1 ? " step" : " steps") + " · version " + w.version))),
+        chain(w.steps),
+        el("div", { class: "starts" }, on.length
+          ? on.map((t) => el("span", { class: "chip" }, icon(triggerLook(t)[0], 12), describeTrigger(t).replace(/^./, (c) => c.toUpperCase())))
+          : el("span", { class: "chip" }, icon("start", 12), "By hand")),
+        el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/" + w.id }, "Open"),
+          el("span", { class: "grow" }),
+          last ? el("span", { class: "meta" }, pill(last.state), ago(last.created_at)) : el("span", { class: "meta" }, "Not run yet")));
     })));
 }
 
@@ -502,12 +574,13 @@ export async function showWorkflows(id) {
   // using it would replace the draft that the new address shows.
   if (route().id !== id) return;
   const cursor = hadFocus("flowruns");
-  draw(list, [workflows.map((w) => w.id), runs.map((r) => [r.id, r.state, ago(r.created_at)])], () => [
-    el("a", { class: "button primary wideb", href: "#workflows/new" }, "+ New workflow"),
+  draw(list, [workflows.map((w) => [w.id, w.triggers.filter((t) => t.enabled).map((t) => t.type)]),
+    runs.map((r) => [r.id, r.state, ago(r.created_at)])], () => [
+    el("a", { class: "button primary wideb", href: "#workflows/new" }, icon("plus", 15), "New workflow"),
     workflows.length ? el("div", { class: "listhead" }, "Saved") : null,
     ...workflows.map((w) =>
       el("a", { class: "item" + (w.id === id ? " on" : ""), href: "#workflows/" + w.id },
-        el("div", { class: "title" }, w.name + [...new Set(w.triggers.filter((t) => t.enabled).map(triggerMark))].map((m) => "  " + m).join("")),
+        el("div", { class: "title" }, el("span", { class: "name" }, w.name), triggerMarks(w.triggers)),
         el("div", { class: "meta" }, w.steps.map((s) => s.id).join(" → ")))),
     runs.length ? el("div", { class: "listhead" }, "Runs") : null,
     runs.length ? filterBar("flowruns") : null,

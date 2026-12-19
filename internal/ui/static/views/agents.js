@@ -3,8 +3,19 @@
 import { area, button, el, empty, field, filled, heading, lines, textBox } from "../core/dom.js";
 import { api, enc, isAdmin } from "../core/api.js";
 import { act, detail, draw, folding, forget } from "../core/page.js";
-import { modelName } from "../parts/words.js";
+import { modelName, toolWords } from "../parts/words.js";
 import { agents, picked } from "../parts/agents.js";
+import { icon } from "../parts/icons.js";
+
+// Each agent keeps one colour, picked from its name, so it is easy to spot.
+function avatar(name) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return el("span", { class: "avatar hue" + (h % 8), "aria-hidden": "true" }, [...name][0] || "?");
+}
+
+// A card that opens its page when clicked anywhere but its own buttons.
+const opens = (hash) => (event) => { if (!event.target.closest("a, button")) location.hash = hash; };
 
 const FOLDER = "~/Documents/new_folder";
 const SKILLS = "~/Documents/new_folder_skills";
@@ -127,9 +138,10 @@ function agentForm(existing) {
 }
 
 function agentCard(agent) {
-  return el("div", { class: "card" },
-    el("h2", {}, agent.name),
-    el("p", { class: "muted" }, modelName(agent.model)),
+  return el("div", { class: "card agentcard link", onclick: opens("agents/" + agent.id) },
+    el("div", { class: "agenthead" }, avatar(agent.name),
+      el("div", {}, el("h2", {}, agent.name), el("div", { class: "muted" }, modelName(agent.model)))),
+    el("p", { class: "about" }, agent.instructions || "No instructions: it follows the task it is given."),
     el("div", {}, abilitiesOf(agent).map((a) => el("span", { class: "chip" }, a.label)),
       agent.mcp && el("span", { class: "chip" }, "MCP"),
       agent.python_tools && agent.python_tools.length ? el("span", { class: "chip" }, "Python tools") : null),
@@ -151,10 +163,12 @@ export async function showAgents(id) {
   const agent = all.find((a) => a.id === id);
   if (!agent) {
     return draw(detail, ["grid", all.map((a) => a.id)], () => el("div", { class: "page broad" },
-      heading("Agents", isAdmin() && el("a", { class: "button primary", href: "#agents/new" }, "+ New agent")),
+      heading("Agents", isAdmin() && el("a", { class: "button primary", href: "#agents/new" }, icon("plus", 15), "New agent")),
+      all.length > 0 && el("p", { class: "lede" }, "Each agent has a model, instructions, and the things it may do. Anything that changes something asks you first."),
       all.length ? el("div", { class: "grid" }, all.map(agentCard))
-        : empty("No agents yet", "Create one and choose what it may do.",
-            el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))));
+        : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),
+            el("h2", {}, "No agents yet"), el("p", {}, "Create one and choose what it may do."),
+            el("div", { class: "actions" }, el("a", { class: "button primary", href: "#agents/new" }, "Create an agent")))));
   }
 
   const memories = (await api("GET", "/v1/agents/" + enc(id) + "/memories")).memories;
@@ -162,8 +176,8 @@ export async function showAgents(id) {
     const grant = (title, values) => values && values.length ? [el("h3", {}, title), el("pre", {}, values.join("\n"))] : [];
     const custom = agent.python_tools && agent.python_tools.length;
     return el("div", { class: "page" },
-      el("p", {}, el("a", { href: "#agents" }, "← All agents")),
-      heading(agent.name,
+      el("a", { class: "backlink", href: "#agents" }, icon("back", 14), "All agents"),
+      el("div", { class: "pagehead" }, avatar(agent.name), el("h1", {}, agent.name), el("span", { class: "grow" }),
         act(button("Run", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "runs"; }),
         isAdmin() && !custom ? el("a", { class: "button", href: "#agents/edit-" + agent.id }, "Edit") : null,
         isAdmin() && act(button("Remove", { class: "danger" }), async () => {
@@ -171,11 +185,16 @@ export async function showAgents(id) {
           await api("DELETE", "/v1/agents/" + enc(agent.id));
           location.hash = "agents";
         })),
+      el("dl", { class: "facts" },
+        el("div", {}, el("dt", {}, "Model"), el("dd", {}, modelName(agent.model))),
+        el("div", {}, el("dt", {}, "Version"), el("dd", {}, String(agent.version))),
+        el("div", {}, el("dt", {}, "Tools"), el("dd", {}, String((agent.tools || []).length))),
+        el("div", {}, el("dt", {}, "Remembers"), el("dd", {}, memories.length === 1 ? "1 thing" : memories.length + " things"))),
       el("div", { class: "card" },
-        el("div", { class: "muted" }, modelName(agent.model) + " · version " + agent.version),
         custom ? el("p", { class: "muted" }, "This agent has Python tools. Change it in its script.") : null,
         grant("Instructions", agent.instructions ? [agent.instructions] : []),
-        grant("Tools", agent.tools),
+        (agent.tools || []).length > 0 && [el("h3", {}, "Tools"),
+          el("div", {}, agent.tools.map((t) => el("span", { class: "chip", title: t }, toolWords(t))))],
         grant("May read", agent.allowed_paths),
         grant("May change, with approval", agent.write_paths),
         grant("Web sites", agent.allowed_hosts),

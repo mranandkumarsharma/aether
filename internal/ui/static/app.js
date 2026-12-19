@@ -6,6 +6,7 @@ import { showRuns } from "./views/runs.js";
 import { showAgents } from "./views/agents.js";
 import { showWorkflows } from "./views/workflows.js";
 import { showConnections } from "./views/connections.js";
+import { updateNav } from "./views/nav.js";
 
 const views = { runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections };
 const WIDE = ["agents", "connections"];
@@ -21,6 +22,7 @@ async function showCurrent() {
   for (const link of document.querySelectorAll("#nav a")) link.classList.toggle("on", link.hash === "#" + current);
   if (!isSignedIn()) throw new Error("Not signed in. Run ./scripts/start.sh in a terminal.");
   document.getElementById("connections-link").hidden = !isAdmin();
+  updateNav();
   await views[current](id);
 }
 

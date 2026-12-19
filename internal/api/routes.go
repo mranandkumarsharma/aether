@@ -24,7 +24,9 @@ func (s *Server) routes() []route {
 		reply := s.reply()
 		agents := &agentAPI{replier: reply, store: s.Store, registry: registry.New(s.Store, s.Tools, s.Providers)}
 		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop}
-		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows, engine: s.Engine}
+		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows, engine: s.Engine,
+			address: s.Address}
+		s.hook = workflows.hook
 		connections := &connectionAPI{replier: reply, store: s.Store, tools: s.Tools}
 		maintenance := &maintenanceAPI{replier: reply, store: s.Store}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
@@ -69,6 +71,8 @@ func (s *Server) Handler() http.Handler {
 		root.Handle("GET /ui/", ui.Handler())
 		root.HandleFunc("POST /v1/ui/sessions", s.newSession)
 	}
+	// A webhook's secret is its only key, so it needs no session or token.
+	root.HandleFunc("POST /v1/hooks/{workflow}/{trigger}", s.hook)
 	root.Handle("/", s.authenticate(token, browser, admin))
 	return root
 }

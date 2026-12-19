@@ -555,3 +555,61 @@ func (s *Workflows) NoteTimerRun(ctx context.Context, key, runID string) error {
 	}
 	return nil
 }
+
+// HookSecret returns the hash of a webhook's secret, and when it was made.
+func (s *Workflows) HookSecret(ctx context.Context, key string) (string, time.Time, bool, error) {
+	var hash string
+	var at int64
+	err := s.db.QueryRowContext(ctx, `SELECT hash, created_at FROM workflow_hook_secrets WHERE key = ?`, key).Scan(&hash, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, false, nil
+	}
+	if err != nil {
+		return "", time.Time{}, false, fmt.Errorf("read webhook secret: %w", err)
+	}
+	return hash, fromNanos(at), true, nil
+}
+
+// SetHookSecret keeps the hash of a webhook's new secret, in place of any old one.
+func (s *Workflows) SetHookSecret(ctx context.Context, key, hash string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO workflow_hook_secrets (key, hash, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET hash = excluded.hash, created_at = excluded.created_at`, key, hash, at.UnixNano())
+	if err != nil {
+		return fmt.Errorf("keep webhook secret: %w", err)
+	}
+	return nil
+}
+
+// FolderSeen returns the names of the files a folder trigger has seen.
+func (s *Workflows) FolderSeen(ctx context.Context, key string) ([]string, error) {
+	var text string
+	err := s.db.QueryRowContext(ctx, `SELECT names FROM workflow_folder_seen WHERE key = ?`, key).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read seen files: %w", err)
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(text), &names); err != nil {
+		return nil, fmt.Errorf("read seen files: %w", err)
+	}
+	return names, nil
+}
+
+// SetFolderSeen records the names of the files a folder trigger has seen.
+func (s *Workflows) SetFolderSeen(ctx context.Context, key string, names []string) error {
+	if names == nil {
+		names = []string{}
+	}
+	text, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO workflow_folder_seen (key, names) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET names = excluded.names`, key, string(text))
+	if err != nil {
+		return fmt.Errorf("record seen files: %w", err)
+	}
+	return nil
+}

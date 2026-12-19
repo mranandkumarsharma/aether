@@ -131,8 +131,14 @@ label.inline { display:inline-flex; align-items:center; gap:6px; font-weight:400
 label.handler { margin-top:12px; }
 label.inline input[type=checkbox] { width:auto; flex:none; margin:0; }
 
-.triggers .timer { display:flex; flex-direction:column; gap:4px; padding:12px; margin:10px 0; border:1px solid var(--line); border-radius:10px; }
-.triggers .timer .row { display:flex; align-items:center; gap:8px; }
+.triggers .tcard { display:flex; flex-direction:column; gap:4px; padding:12px; margin:10px 0; border:1px solid var(--line); border-radius:10px; }
+.triggers .tcard .row { display:flex; align-items:center; gap:8px; }
+.triggers .tcard > .quiet.danger { align-self:flex-start; }
+.addtriggers { flex-wrap:wrap; }
+.hookbox { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; }
+.hookbox code { word-break:break-all; }
+.hookbox .secret { background:var(--soft); border-radius:8px; padding:8px 10px; margin:6px 0; }
+.hookbox .secret pre { white-space:pre-wrap; word-break:break-all; margin:6px 0; }
 
 .filterbar { display:flex; gap:6px; margin:10px 0 0; }
 .filterbar input { flex:1; min-width:0; }

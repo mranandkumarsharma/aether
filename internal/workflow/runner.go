@@ -65,6 +65,9 @@ type Store interface {
 	LogTimer(ctx context.Context, key string, e TimerEvent) error
 	// TimerLog returns a timer's latest events, the newest first.
 	TimerLog(ctx context.Context, key string, limit int) ([]TimerEvent, error)
+	// The files each folder trigger has seen.
+	FolderSeen(ctx context.Context, key string) ([]string, error)
+	SetFolderSeen(ctx context.Context, key string, names []string) error
 	Agents
 	// CancelRun atomically cancels a run, the runs its workflow steps started
 	// that are still going, and the executions they were running. It returns
@@ -96,6 +99,9 @@ type Runner struct {
 	now func() time.Time
 	// checked is when timers were last looked at.
 	checked time.Time
+	// trouble is the last problem each folder trigger had looking, so that one
+	// is recorded once rather than at every look.
+	trouble map[string]string
 }
 
 // timerCheck is how often timers are looked at, which is often enough for
@@ -593,7 +599,8 @@ func StartRun(ctx context.Context, agents Agents, d Definition, input string) (R
 	}, nil
 }
 
-// fireTimers starts a run for each enabled timer that is due.
+// fireTimers starts a run for each enabled timer that is due, and for each new
+// file in a watched folder.
 //
 // A timer that was off, or new, begins counting from now. One due while its
 // last run is still going waits for the next time. A start is claimed before it
@@ -611,11 +618,15 @@ func (r *Runner) fireTimers(ctx context.Context) error {
 	var failures []error
 	for _, d := range defs {
 		for _, t := range d.Triggers {
-			if t.Type != TriggerTimer || !t.Enabled {
-				continue
+			var err error
+			switch {
+			case t.Type == TriggerTimer && t.Enabled:
+				err = r.fire(ctx, d, t, now)
+			case t.Type == TriggerFolder:
+				err = r.watch(ctx, d, t, now)
 			}
-			if err := r.fire(ctx, d, t, now); err != nil {
-				failures = append(failures, fmt.Errorf("timer %s of %s: %w", t.ID, d.Name, err))
+			if err != nil {
+				failures = append(failures, fmt.Errorf("trigger %s of %s: %w", t.ID, d.Name, err))
 			}
 		}
 	}

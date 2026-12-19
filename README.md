@@ -229,7 +229,7 @@ kinds of step.
 
 | Kind | Steps |
 | ---- | ----- |
-| Trigger | by hand (always), `timer` |
+| Trigger | by hand (always), `timer`, `webhook` (a POST from a program on this Mac), `folder` (a new file in a folder) |
 | Action | `agent`, `tool` (one tool of an agent, no model), `workflow` (run another workflow and wait) |
 | Control | `set_variable`, `if_else`, `switch`, `for_each`, `while`, `fail`, `stop` |
 | Blocking | `approval`, `ask` (a question; the answer becomes a variable), `sleep_for`, `sleep_until` |
@@ -263,6 +263,17 @@ step), and `{{vars.NAME}}`.
     `0 9 * * MON-FRI` in a time zone, but only while Aether is running,
     and only once it is switched on. It does not catch up on times missed, and
     waits while its last run is going.
+-   A **webhook** starts a run when a program on this Mac sends a POST, with
+    the webhook's secret in `X-Aether-Secret`, to
+    `http://ADDRESS/v1/hooks/WORKFLOW/TRIGGER`; the body is the input. Make the
+    secret on the page or with `aether workflow hook-secret WORKFLOW TRIGGER`;
+    it is shown once. A call while its last run is going gets 429.
+-   A **folder** trigger starts a run for each new file in a folder, with the
+    file's path as the input. Files already there when it is switched on are
+    left alone; files that arrive while Aether is off are picked up when it
+    starts.
+-   An **ask** step waits for a person's answer, picked from its options or
+    typed, on the run's page or with `aether workflow answer RUN STEP ANSWER`.
 -   Loops stop at 100 passes, a run at 500 steps, and a sleep at 7 days.
 
 See [docs/design-workflows.md](docs/design-workflows.md) for how it works.

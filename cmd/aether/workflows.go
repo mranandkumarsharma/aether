@@ -138,6 +138,75 @@ func where(step api.WorkflowStep) string {
 	return step.ID + " (" + step.Block + ")"
 }
 
+// answerStep answers the ask step a run is waiting on.
+func answerStep(ctx context.Context, runID, step, answer string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var run api.WorkflowRun
+	path := "/v1/workflow-runs/" + url.PathEscape(runID) + "/answer"
+	return c.do(ctx, http.MethodPost, path, api.StepAnswerRequest{Step: step, Answer: answer}, &run)
+}
+
+// newHookSecret makes a new secret for a webhook trigger and prints it, once,
+// with how to call the webhook. The old secret stops working.
+func newHookSecret(ctx context.Context, name, trigger string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	d, err := workflowNamed(ctx, c, name)
+	if err != nil {
+		return err
+	}
+	var made api.HookSecret
+	path := "/v1/workflows/" + url.PathEscape(d.ID) + "/hooks/" + url.PathEscape(trigger) + "/secret"
+	if err := c.do(ctx, http.MethodPost, path, nil, &made); err != nil {
+		return err
+	}
+	fmt.Printf("secret: %s\nIt is not shown again. A program on this Mac starts a run with:\n\n", made.Secret)
+	fmt.Printf("  curl -X POST '%s' \\\n    -H '%s: %s' \\\n    --data 'the input for the run'\n", made.URL, made.Header, made.Secret)
+	return nil
+}
+
+// workflowNamed finds the newest version of a workflow by its name.
+func workflowNamed(ctx context.Context, c *client, name string) (api.Workflow, error) {
+	var list api.WorkflowList
+	if err := c.do(ctx, http.MethodGet, "/v1/workflows", nil, &list); err != nil {
+		return api.Workflow{}, err
+	}
+	for _, d := range list.Workflows {
+		if d.Name == name {
+			return d, nil
+		}
+	}
+	return api.Workflow{}, fmt.Errorf("no workflow named %q", name)
+}
+
+// triggerWhen says in a few words what a trigger, of a kind the API names,
+// waits for.
+func triggerWhen(kind, every, cron, zone, folder, pattern string) string {
+	switch kind {
+	case "webhook":
+		return "a webhook call"
+	case "folder":
+		when := "new files in " + printable(folder)
+		if pattern != "" {
+			when += " like " + printable(pattern)
+		}
+		return when
+	}
+	if cron != "" {
+		when := "at " + printable(cron)
+		if zone != "" {
+			when += " " + printable(zone)
+		}
+		return when
+	}
+	return "every " + printable(every)
+}
+
 // exportWorkflow prints a workflow as the JSON that `workflow add` reads. Its
 // timers are printed switched off, since a file should not start work by itself.
 func exportWorkflow(ctx context.Context, name string) error {
@@ -193,6 +262,15 @@ func showTimers(ctx context.Context, name string) error {
 		for _, t := range timers.Timers {
 			state := "off"
 			switch {
+			case t.Enabled && t.Type == "webhook" && t.SecretAt == nil:
+				state = "on, but it needs a secret: aether workflow hook-secret " + printable(name) + " " + printable(t.ID)
+			case t.Enabled && t.Type == "webhook":
+				state = "on, takes a POST at " + printable(t.URL) + " with its secret in " + api.HookHeader
+			case t.Enabled && t.Type == "folder":
+				state = "watching " + printable(t.Folder)
+				if t.Pattern != "" {
+					state += " for " + printable(t.Pattern)
+				}
 			case t.Enabled && t.NextAt != nil:
 				state = "next " + t.NextAt.Local().Format("2006-01-02 15:04")
 			case t.Enabled:
@@ -232,14 +310,7 @@ func listWorkflows(ctx context.Context) error {
 			if t.Enabled {
 				state = "on"
 			}
-			when := "every " + printable(t.Every)
-			if t.Cron != "" {
-				when = "at " + printable(t.Cron)
-				if t.Zone != "" {
-					when += " " + printable(t.Zone)
-				}
-			}
-			fmt.Printf("  %s %s %s (%s)\n", printable(t.ID), printable(t.Type), when, state)
+			fmt.Printf("  %s %s %s (%s)\n", printable(t.ID), printable(t.Type), triggerWhen(t.Type, t.Every, t.Cron, t.Zone, t.Folder, t.Pattern), state)
 		}
 	}
 	return nil

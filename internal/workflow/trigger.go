@@ -2,11 +2,22 @@ package workflow
 
 import (
 	"fmt"
+	"path/filepath"
 	"time"
+	"unicode/utf8"
 )
 
-// TriggerTimer starts a run at regular intervals while Aether is running.
-const TriggerTimer = "timer"
+// The kinds of trigger.
+const (
+	// TriggerTimer starts a run at regular intervals while Aether is running.
+	TriggerTimer = "timer"
+	// TriggerWebhook starts a run when a program on this Mac sends a request,
+	// with the trigger's secret, to the daemon's address. The body is the input.
+	TriggerWebhook = "webhook"
+	// TriggerFolder starts a run for each file that appears in a folder. The
+	// file's full path is the input.
+	TriggerFolder = "folder"
+)
 
 const (
 	maxTriggers     = 5
@@ -15,6 +26,10 @@ const (
 	maxTriggerInput = 4 << 10
 	// defaultTimerInput is what a timer's run is given when none is written.
 	defaultTimerInput = "scheduled run"
+	// defaultHookInput is what a webhook's run is given when the request has no body.
+	defaultHookInput = "webhook call"
+	maxFolderPath    = 1024
+	maxFolderPattern = 100
 )
 
 // Trigger says when a workflow starts by itself. Starting one by hand, from the
@@ -31,7 +46,12 @@ type Trigger struct {
 	// the Mac's own zone if empty.
 	Cron string `json:"cron,omitempty"`
 	Zone string `json:"zone,omitempty"`
-	// Input is the text each run is given.
+	// Folder is the folder a folder trigger watches, a full path, and Pattern
+	// the names it cares about, such as *.pdf; every name if empty.
+	Folder  string `json:"folder,omitempty"`
+	Pattern string `json:"pattern,omitempty"`
+	// Input is the text each run of a timer is given, or a webhook's run when
+	// the request has no body.
 	Input string `json:"input,omitempty"`
 	// Enabled switches the trigger on. Saving a trigger that is off starts
 	// nothing.
@@ -58,6 +78,12 @@ func (t Trigger) Next(from time.Time) time.Time {
 
 // Spec names the schedule, so that a change to it can be seen.
 func (t Trigger) Spec() string {
+	switch t.Type {
+	case TriggerWebhook:
+		return "webhook"
+	case TriggerFolder:
+		return "folder " + t.Folder + " " + t.Pattern
+	}
 	if t.Cron == "" {
 		return "every " + t.Every
 	}
@@ -77,6 +103,9 @@ func (t Trigger) location() *time.Location {
 
 // RunInput is the input of a run this trigger starts.
 func (t Trigger) RunInput() string {
+	if t.Input == "" && t.Type == TriggerWebhook {
+		return defaultHookInput
+	}
 	if t.Input == "" {
 		return defaultTimerInput
 	}
@@ -93,10 +122,24 @@ func checkTriggers(triggers []Trigger) error {
 			return fmt.Errorf("trigger id %q is invalid or repeated", t.ID)
 		}
 		seen[t.ID] = true
-		if t.Type != TriggerTimer {
-			return fmt.Errorf("trigger %q: type must be %s", t.ID, TriggerTimer)
+		var err error
+		switch t.Type {
+		case TriggerTimer:
+			if t.Folder != "" || t.Pattern != "" {
+				err = fmt.Errorf("folder and pattern go with a folder trigger")
+			} else {
+				err = checkSchedule(t)
+			}
+		case TriggerWebhook:
+			if t.Every != "" || t.Cron != "" || t.Zone != "" || t.Folder != "" || t.Pattern != "" {
+				err = fmt.Errorf("a webhook takes only an input")
+			}
+		case TriggerFolder:
+			err = checkFolder(t)
+		default:
+			err = fmt.Errorf("type must be %s, %s, or %s", TriggerTimer, TriggerWebhook, TriggerFolder)
 		}
-		if err := checkSchedule(t); err != nil {
+		if err != nil {
 			return fmt.Errorf("trigger %q: %w", t.ID, err)
 		}
 		if len(t.Input) > maxTriggerInput {
@@ -107,6 +150,25 @@ func checkTriggers(triggers []Trigger) error {
 }
 
 // checkSchedule checks that a timer has one way of saying when: every, or cron.
+// checkFolder checks a folder trigger. The folder need not exist yet: it may be
+// on a disk that is not plugged in.
+func checkFolder(t Trigger) error {
+	switch {
+	case t.Every != "" || t.Cron != "" || t.Zone != "" || t.Input != "":
+		return fmt.Errorf("a folder trigger takes a folder and a pattern; each run's input is the file's path")
+	case !filepath.IsAbs(t.Folder) || filepath.Clean(t.Folder) != t.Folder:
+		return fmt.Errorf("folder must be a full path, such as /Users/you/Downloads")
+	case len(t.Folder) > maxFolderPath || !utf8.ValidString(t.Folder):
+		return fmt.Errorf("folder is too long")
+	case len(t.Pattern) > maxFolderPattern:
+		return fmt.Errorf("pattern is too long")
+	}
+	if _, err := filepath.Match(t.Pattern, ""); err != nil {
+		return fmt.Errorf("pattern %q is not a pattern such as *.pdf", t.Pattern)
+	}
+	return nil
+}
+
 func checkSchedule(t Trigger) error {
 	if (t.Every == "") == (t.Cron == "") {
 		return fmt.Errorf("give either every, such as 6h, or cron, such as 0 9 * * MON-FRI")
@@ -138,7 +200,7 @@ func checkSchedule(t Trigger) error {
 	return nil
 }
 
-// What a timer did when it came due.
+// What a trigger did when it came due, was called, or saw a file.
 const (
 	// TimerStarted means it started a run.
 	TimerStarted = "STARTED"
@@ -146,6 +208,10 @@ const (
 	TimerSkipped = "SKIPPED"
 	// TimerFailed means it could not start a run.
 	TimerFailed = "FAILED"
+	// TimerRefused means a webhook call was turned away, such as for a wrong secret.
+	TimerRefused = "REFUSED"
+	// TimerWatching means a folder trigger began watching, or could not look.
+	TimerWatching = "WATCHING"
 )
 
 // maxTimerLog is how many events are kept for each timer.

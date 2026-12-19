@@ -15,6 +15,8 @@ var (
 	ErrInvalid  = errors.New("invalid workflow")
 	ErrNotFound = errors.New("workflow not found")
 	ErrConflict = errors.New("workflow state conflict")
+	// ErrBusy means a trigger's last run is still going.
+	ErrBusy = errors.New("the last run is still going")
 )
 
 // StepType says what a step does.

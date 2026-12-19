@@ -335,7 +335,9 @@ func TestTriggersAreSavedAndChecked(t *testing.T) {
 	}
 	for body, want := range map[string]string{
 		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"timer","every":"5s"}]}`:   "every must be",
-		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"webhook","every":"1h"}]}`: "type must be timer",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"email","every":"1h"}]}`:   "type must be timer, webhook, or folder",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"webhook","every":"1h"}]}`: "a webhook takes only an input",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"folder","folder":"in"}]}`: "folder must be a full path",
 	} {
 		rec := call(h, "PUT", "/v1/workflows", "secret", body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {

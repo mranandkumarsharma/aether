@@ -55,6 +55,8 @@ Creating such an agent starts the server.
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |
 | `POST /v1/workflow-runs/{id}/answer` | `{step, answer}` (an ask step; one of its options if it has any) | `200` Run |
+| `POST /v1/workflows/{id}/hooks/{trigger}/secret` (token or admin session) | | `201` `{secret, url, header}` |
+| `POST /v1/hooks/{workflow}/{trigger}` (the webhook's secret, no token) | the run's input, any text up to 256 KiB | `202` `{run_id}` |
 
 A step is `{id, type, ...}`. Its fields depend on its type, and a field its type
 does not use is refused. Any step may have `on_error`, a list of steps.
@@ -95,11 +97,15 @@ unknown agent or tool, or a value the sample lacks, is `400`.
 `GET /v1/workflows/{id}/versions` returns `{workflows: [...]}`, every version of
 that workflow, the newest first, each as in `GET /v1/workflows`.
 
-`GET /v1/workflows/{id}/timers` returns `{timers: [{id, every?, cron?, zone?,
-enabled, next_at?, events: [{at, outcome, run_id?, detail?}]}]}`, the newest
-event first, at most 20 of each. `outcome` is `STARTED`, `SKIPPED` (the last run
-was still going), or `FAILED` (`detail` says why). `next_at` is present once an
-enabled timer has been seen running.
+`GET /v1/workflows/{id}/timers` returns every trigger, `{timers: [{id, type,
+every?, cron?, zone?, folder?, pattern?, url?, secret_at?, enabled, next_at?,
+events: [{at, outcome, run_id?, detail?}]}]}`, the newest event first, at most 20
+of each. `outcome` is `STARTED`, `SKIPPED` (the last run was still going),
+`FAILED` (`detail` says why), `REFUSED` (a webhook call turned away: no or wrong
+secret, or switched off), or `WATCHING` (a folder trigger began watching, or could
+not look). `next_at` is present once an enabled timer has been seen running. A
+webhook has `url`, and `secret_at` once it has a secret; the secret itself is
+never shown again.
 
 A workflow may have `limits`, `{max_minutes?, max_tokens?}`, with 0 or absent for
 no limit: a run still going after `max_minutes` (up to 10080), or whose own steps
@@ -123,6 +129,27 @@ A trigger is `{id, type: "timer", every | cron, zone?, input?, enabled?}`. Give
 month, month, day of the week) such as `0 9 * * MON-FRI`, with `zone`, a time
 zone name such as `Europe/London`, or the Mac's own zone if absent. Nothing
 fires until `enabled` is true.
+
+A webhook is `{id, type: "webhook", input?, enabled?}`. Make its secret with
+`POST /v1/workflows/{id}/hooks/{trigger}/secret`, which shows it once and stops
+any older one working; only its SHA-256 hash is kept. A program then sends
+`POST /v1/hooks/{workflow name}/{trigger id}` to the daemon's address with the
+secret in `X-Aether-Secret`; the body, if not empty, is the run's input, else
+`input`, else `webhook call`. The call is refused with `403` if its `Host` is not
+a loopback IP such as `127.0.0.1` (use the `url` given, not `localhost`) or it carries an `Origin` (a web page), `401` without the right
+secret, `409` while it is switched off, `413` over 256 KiB, `400` if not text, and
+`429` with `Retry-After` while the last run it started is still going.
+
+A folder trigger is `{id, type: "folder", folder, pattern?, enabled?}`. `folder`
+is a full path, which need not exist yet; `pattern`, such as `*.pdf`, matches
+names ignoring capitals. About every 5 seconds it starts a run for each new file,
+with the file's full path as the input, at most 5 at a look. Folders, links,
+hidden files, and partial downloads (`.crdownload`, `.download`, `.part`,
+`.partial`, `.tmp`) are skipped, and a file must have been unchanged for 2
+seconds. Files there when it is first switched on, or when its folder or pattern
+changes, are left alone; a file that is removed and comes back is new again; files
+that arrive while the daemon is off are picked up when it starts. A folder of more
+than 5000 entries is not watched.
 
 A changed definition, triggers included, is stored as a new version with a new
 `id`. Run states: `RUNNING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`,

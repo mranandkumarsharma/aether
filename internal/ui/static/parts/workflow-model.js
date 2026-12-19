@@ -285,3 +285,15 @@ export function renameReferences(root, from, to) {
     }
   }
 }
+
+// describeTrigger says in a few words what starts a run, for a saved trigger
+// or one being edited.
+export function describeTrigger(t) {
+  if (t.type === "webhook") return "a webhook call";
+  if (t.type === "folder") return "new files in " + ((t.folder || "").split("/").filter(Boolean).pop() || "…") + (t.pattern ? " (" + t.pattern + ")" : "");
+  const cron = t.kind ? t.kind === "cron" : !!t.cron;
+  return cron ? "at " + (t.cron || "…") : "every " + (t.every || "…");
+}
+
+// triggerMark is the sign beside a workflow started by a trigger.
+export const triggerMark = (t) => (t.type === "webhook" ? "🔗" : t.type === "folder" ? "📂" : "⏰");

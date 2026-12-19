@@ -1,8 +1,8 @@
-// The builder's settings for one step, and for the workflow's timers. The
+// The builder's settings for one step, and for the workflow's triggers. The
 // steps themselves, and the blocks inside them, are drawn by flow-canvas.js.
 
 import { area, button, el, field, textBox } from "../core/dom.js";
-import { api } from "../core/api.js";
+import { api, isAdmin } from "../core/api.js";
 import { act } from "../core/page.js";
 import { modelName, toolWords } from "./words.js";
 import { COMPARISONS, isUnary, names_, references, scopes, toDefinition } from "./workflow-model.js";
@@ -248,56 +248,124 @@ export function editorContext(draft, agents, kinds, changed, workflows) {
   return { draft, agents, kinds, changed, workflows, scopes: scopes(draft.steps, names_(draft.params)) };
 }
 
-const MAX_TIMERS = 5;
+const MAX_TRIGGERS = 5;
 
-const OUTCOMES = { STARTED: "started a run", SKIPPED: "waited", FAILED: "could not start a run" };
+const OUTCOMES = {
+  STARTED: "started a run", SKIPPED: "waited", FAILED: "could not start a run",
+  REFUSED: "turned a call away", WATCHING: "",
+};
 
-// timerActivity shows when each saved timer fires next, and what the timers did
-// when they came due. Everything is text.
-export function timerActivity(timers) {
-  const events = timers.flatMap((t) => t.events.map((e) => ({ ...e, timer: t.id })))
-    .sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 20);
-  return el("div", { class: "card timeractivity" },
-    el("h3", {}, "Timer activity"),
-    timers.map((t) => el("p", { class: "muted" }, t.id + ": " + (!t.enabled ? "switched off"
-      : t.next_at ? "next at " + new Date(t.next_at).toLocaleString() : "on; it starts counting when Aether next looks"))),
-    events.length ? el("table", { class: "events" }, events.map((e) => el("tr", {},
-      el("td", {}, new Date(e.at).toLocaleString()), el("td", {}, e.timer),
-      el("td", {}, (OUTCOMES[e.outcome] || e.outcome) + (e.detail ? ": " + e.detail : "")),
-      el("td", {}, e.run_id ? el("a", { href: "#workflows/" + e.run_id }, "Open run") : ""))))
-      : el("p", { class: "muted" }, "No timer has come due yet."));
+// Secrets made on this page, shown until the page is left: only their hash is kept.
+const shownSecrets = new Map();
+
+// triggerState says what a saved trigger is doing.
+function triggerState(t) {
+  if (!t.enabled) return "switched off";
+  if (t.type === "webhook") return t.secret_at ? "on; it takes calls with its secret" : "on, but it needs a secret before it takes calls";
+  if (t.type === "folder") return "watching " + t.folder + (t.pattern ? " for " + t.pattern : "") + "; a new file starts a run within seconds";
+  return t.next_at ? "next at " + new Date(t.next_at).toLocaleString() : "on; it starts counting when Aether next looks";
 }
 
+// hookBox shows where a saved webhook takes calls, and makes its secret.
+function hookBox(workflowId, t) {
+  const key = workflowId + "/" + t.id;
+  const shown = shownSecrets.get(key);
+  const make = act(button(t.secret_at ? "Make a new secret" : "Make a secret", {
+    class: t.secret_at ? "quiet" : "primary", disabled: !isAdmin(),
+    title: isAdmin() ? "The old secret stops working" : "Needs an admin session: run aether ui -admin",
+  }), async () => {
+    shownSecrets.set(key, await api("POST", "/v1/workflows/" + encodeURIComponent(workflowId) + "/hooks/" + encodeURIComponent(t.id) + "/secret"));
+  });
+  const box = el("div", { class: "hookbox" },
+    el("p", {}, el("strong", {}, t.id), " takes a POST at ", el("code", {}, t.url)),
+    el("p", { class: "muted" }, t.secret_at ? "Its secret was made " + new Date(t.secret_at).toLocaleString() + "." : "It has no secret yet."),
+    shown && el("div", { class: "secret" },
+      el("p", {}, "Copy the secret now: it is not shown again. For example:"),
+      el("pre", {}, "curl -X POST '" + shown.url + "' \\\n  -H '" + shown.header + ": " + shown.secret + "' \\\n  --data 'the input for the run'"),
+      button("Hide it", { class: "quiet", onclick: () => { shownSecrets.delete(key); box.querySelector(".secret").remove(); } })),
+    el("div", { class: "actions" }, make));
+  return box;
+}
+
+// triggerActivity shows what each saved trigger is doing and what it did:
+// timers coming due, webhook calls, and files seen. Everything is text.
+export function triggerActivity(workflowId, triggers) {
+  const events = triggers.flatMap((t) => t.events.map((e) => ({ ...e, trigger: t.id })))
+    .sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 20);
+  return el("div", { class: "card timeractivity" },
+    el("h3", {}, "Trigger activity"),
+    triggers.map((t) => el("p", { class: "muted" }, t.id + ": " + triggerState(t))),
+    triggers.filter((t) => t.type === "webhook").map((t) => hookBox(workflowId, t)),
+    events.length ? el("table", { class: "events" }, events.map((e) => el("tr", {},
+      el("td", {}, new Date(e.at).toLocaleString()), el("td", {}, e.trigger),
+      el("td", {}, [OUTCOMES[e.outcome] ?? e.outcome, e.detail].filter(Boolean).join(": ")),
+      el("td", {}, e.run_id ? el("a", { href: "#workflows/" + e.run_id }, "Open run") : ""))))
+      : el("p", { class: "muted" }, "No trigger has done anything yet."));
+}
+
+// One trigger's settings.
+function triggerCard(ctx, t, remove) {
+  const enabled = el("input", { type: "checkbox", checked: t.enabled, "aria-label": "Switched on" });
+  enabled.addEventListener("change", () => { t.enabled = enabled.checked; ctx.changed(); });
+  const head = el("div", { class: "row" }, el("strong", {}, t.id), el("span", { class: "muted" }, KINDS[t.type]),
+    el("span", { class: "grow" }), el("label", { class: "inline" }, enabled, "Switched on"));
+  const removal = button("Remove", { class: "quiet danger", "aria-label": "Remove " + t.id, onclick: remove });
+  if (t.type === "webhook") {
+    return el("div", { class: "tcard webhook" }, head,
+      el("p", { class: "muted" }, "A program on this Mac starts a run by sending a POST, with the webhook's secret, to the address shown under Trigger activity once it is saved. " +
+        "The body of the request is the run's input. While its last run is still going, a call is refused (429), and the caller may try again."),
+      field("Input when a call has no body", bound(textBox("webhook call"), t, "input")),
+      removal);
+  }
+  if (t.type === "folder") {
+    const folder = bound(textBox("/Users/you/Downloads"), t, "folder");
+    folder.setAttribute("aria-label", "Folder to watch");
+    const pattern = bound(textBox("*.pdf"), t, "pattern");
+    pattern.setAttribute("aria-label", "Only names like");
+    return el("div", { class: "tcard folder" }, head,
+      el("p", { class: "muted" }, "Each new file in the folder starts a run, with its full path as the input. Files already there when it is switched on are left alone; " +
+        "files that arrive while Aether is off are picked up when it starts. macOS may ask to let Aether see folders such as Downloads."),
+      field("Folder to watch, a full path", folder),
+      field("Only names like, such as *.pdf (every file if empty; capitals ignored)", pattern),
+      removal);
+  }
+  const kind = el("select", { "aria-label": "How often" },
+    el("option", { value: "every" }, "Every so often"), el("option", { value: "cron" }, "At set times"));
+  kind.value = t.kind;
+  kind.addEventListener("change", () => { t.kind = kind.value; ctx.changed(); });
+  return el("div", { class: "tcard timer" }, head,
+    field("How often", kind),
+    t.kind === "cron"
+      ? el("div", { class: "two" },
+        field("Minute hour day month weekday", bound(textBox("0 9 * * MON-FRI"), t, "cron")),
+        field("Time zone (this Mac's if empty)", bound(textBox("this Mac's zone"), t, "zone")))
+      : field("Every, such as 30m or 6h", bound(textBox("1h"), t, "every")),
+    field("Input for each run", bound(textBox("scheduled run"), t, "input")),
+    removal);
+}
+
+const KINDS = { timer: "Timer", webhook: "Webhook", folder: "Folder watch" };
+
+// newTrigger is a trigger as the builder edits it, switched off.
+export const newTrigger = (type, id) => ({ id, type, kind: "every", every: type === "timer" ? "1h" : "", cron: "", zone: "",
+  input: "", folder: "", pattern: "", enabled: false });
+
 // triggerEditor is the part of the builder that says when a workflow starts by
-// itself. Starting it by hand always works, so only timers are set up.
+// itself. Starting it by hand always works, so only triggers are set up.
 export function triggerEditor(ctx) {
-  const timers = ctx.draft.triggers;
+  const triggers = ctx.draft.triggers;
+  const add = (type, prefix) => () => {
+    let n = 1;
+    while (triggers.some((t) => t.id === prefix + n)) n++;
+    triggers.push(newTrigger(type, prefix + n));
+    ctx.changed();
+  };
   return el("div", { class: "triggers" },
-    el("p", { class: "muted" }, "You can always start it by hand: from this page, the command line, or the API. A timer starts it by itself, only while Aether is running: " +
-      "runs missed while it was off are not made up, and it waits while its last run is still going."),
-    timers.map((timer, i) => {
-      const enabled = el("input", { type: "checkbox", checked: timer.enabled, "aria-label": "Switched on" });
-      enabled.addEventListener("change", () => { timer.enabled = enabled.checked; ctx.changed(); });
-      const kind = el("select", { "aria-label": "How often" },
-        el("option", { value: "every" }, "Every so often"), el("option", { value: "cron" }, "At set times"));
-      kind.value = timer.kind;
-      kind.addEventListener("change", () => { timer.kind = kind.value; ctx.changed(); });
-      return el("div", { class: "timer" },
-        el("div", { class: "row" }, el("strong", {}, timer.id), el("span", { class: "grow" }),
-          el("label", { class: "inline" }, enabled, "Switched on")),
-        field("How often", kind),
-        timer.kind === "cron"
-          ? el("div", { class: "two" },
-            field("Minute hour day month weekday", bound(textBox("0 9 * * MON-FRI"), timer, "cron")),
-            field("Time zone (this Mac's if empty)", bound(textBox("this Mac's zone"), timer, "zone")))
-          : field("Every, such as 30m or 6h", bound(textBox("1h"), timer, "every")),
-        field("Input for each run", bound(textBox("scheduled run"), timer, "input")),
-        button("Remove timer", { class: "quiet danger", onclick: () => { timers.splice(i, 1); ctx.changed(); } }));
-    }),
-    timers.length < MAX_TIMERS && button("+ Add a timer", { onclick: () => {
-      let n = 1;
-      while (timers.some((t) => t.id === "timer" + n)) n++;
-      timers.push({ id: "timer" + n, type: "timer", kind: "every", every: "1h", cron: "", zone: "", input: "", enabled: false });
-      ctx.changed();
-    } }));
+    el("p", { class: "muted" }, "You can always start it by hand: from this page, the command line, or the API. Triggers start it by themselves, only while Aether is running " +
+      "and only once switched on. A timer's runs missed while Aether was off are not made up, and it waits while its last run is still going."),
+    triggers.map((t, i) => triggerCard(ctx, t, () => { triggers.splice(i, 1); ctx.changed(); })),
+    triggers.length < MAX_TRIGGERS && el("div", { class: "actions addtriggers" },
+      button("+ Add a timer", { onclick: add("timer", "timer") }),
+      button("+ Add a webhook", { onclick: add("webhook", "hook") }),
+      button("+ Add a folder watch", { onclick: add("folder", "folder") })));
 }

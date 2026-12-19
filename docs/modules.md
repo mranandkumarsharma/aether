@@ -84,6 +84,7 @@ as `createExecution` and `transition`.
 | `check.go`, `template.go`, `condition.go` | Everything checked when a definition is saved, and the templates and conditions |
 | `program.go` | The interpreter: pure, no database or clock; where a run is and what it needs next |
 | `runner.go` | Reads state, settles what a run waited for, writes one atomic move, fires timers |
+| `folder.go`, `hook.go` | Folder triggers (a new file starts a run) and webhook triggers (a call starts one) |
 
 Adding a step type means: a constant and a field list (`workflow.go`,
 `check.go`), its checks, a case in `program.go`'s `enter`, and, if it needs the

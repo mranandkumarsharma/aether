@@ -225,9 +225,13 @@ and a request that may have been received but was not answered is `UNKNOWN`.
 
 ## 5. Triggers
 
-Starting by hand needs no setup. A **timer** starts a run with the trigger's
-`input`, either every `every` (from a minute to a week) or at the times of a
-`cron` expression in a `zone`.
+Starting by hand needs no setup. Three triggers start runs by themselves, each
+only once `enabled`: a **timer**, a **webhook**, and a **folder** watch. Their
+state and history share `workflow_timers` and `workflow_timer_log`, named by
+workflow and trigger id, so all three carry over to new versions.
+
+A **timer** starts a run with the trigger's `input`, either every `every` (from
+a minute to a week) or at the times of a `cron` expression in a `zone`.
 
 A cron expression has five fields: minute, hour, day of the month, month, day of
 the week. Each takes `*`, a number, a range `a-b`, a step `*/n` or `a-b/n`, or a
@@ -256,10 +260,47 @@ the next five years, such as 30 February, is refused. The parser is in
     the run), `SKIPPED` (its last run was still going), or `FAILED` (no run could
     be made, with why). The latest 50 of each timer are kept, in
     `workflow_timer_log`. `GET /v1/workflows/{id}/timers`, `aether workflow timers
-    NAME`, and the builder's "Timer activity" show them, with when each timer fires
-    next. A write to the history that fails is logged and never stops a timer.
--   A run it starts records the trigger's id, and the page marks such runs with
-    ⏰ in the list and says so in the run.
+    NAME`, and the builder's "Trigger activity" show them, with when each timer
+    fires next. A write to the history that fails is logged and never stops a timer.
+-   A run it starts records the trigger's id, and the page says so in the list
+    and in the run.
+
+A **webhook** lets a program on this Mac start a run: a script, a Shortcut, or
+another app. It sends a POST to `/v1/hooks/{workflow}/{trigger}` with the
+webhook's secret in `X-Aether-Secret`, and the body becomes the input.
+
+-   The route sits outside the session and token check, since the secret is
+    its only key. The secret is 32 random bytes, shown once when made (on the page,
+    or `aether workflow hook-secret`), and kept only as a SHA-256 hash in
+    `workflow_hook_secrets`, compared in constant time. Making a new one ends the
+    old one. Making one needs the token or an admin session.
+-   A call whose `Host` is not a loopback address, or that carries an `Origin`,
+    is refused, so a web page cannot use the address, even through DNS
+    rebinding. A page also cannot set the secret header without a CORS preflight
+    the daemon never allows.
+-   Like a timer, it starts nothing while its last run is still going: the call
+    gets `429` with `Retry-After`, and the caller may try again. A lock makes the
+    check and the start one step, so two calls at once start one run.
+-   Refused calls are written to the history as `REFUSED`, so a wrong secret
+    shows up in "Trigger activity".
+
+A **folder** trigger starts a run for each new file in a folder, with its full
+path as the input. The runner looks at the same pass as the timers, every 5
+seconds.
+
+-   The names it has seen are kept in `workflow_folder_seen`, so a restart
+    neither repeats a file nor misses one that arrived while Aether was off.
+-   Switched on, or pointed at another folder or pattern, it first records
+    what is there and starts nothing (`WATCHING`). Switched off, it marks itself
+    `off`, so switching it on again also starts from what is there then.
+-   A new file counts once it has been unchanged for 2 seconds, so a download
+    or a copy is not taken half done; known partial-download names are
+    skipped. At most 5 runs start at a look; the rest wait for the next.
+-   It reads only the folder's listing: names, kinds, and times. What a run does
+    with the file is up to its steps and the agents' permissions.
+-   A folder it cannot read is noted once in the history, not every 5 seconds,
+    until it can be read again. macOS may ask before letting the daemon see
+    folders such as Downloads or Documents.
 
 Webhooks, file watchers, and triggers from other services are not built. A
 listener that accepts events from outside would widen what can start work on

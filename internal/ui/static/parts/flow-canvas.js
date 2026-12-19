@@ -6,7 +6,7 @@
 import { el, reveal } from "../core/dom.js";
 import { icon } from "./icons.js";
 import { PRESETS } from "./node-picker.js";
-import { holds, locate, problem } from "./workflow-model.js";
+import { describeTrigger, holds, locate, problem } from "./workflow-model.js";
 import { toolWords } from "./words.js";
 
 const short = (text, n = 70) => {
@@ -81,9 +81,15 @@ export function flowchart(ctx) {
     el("div", { class: "endnode" }, icon("end", 13), "End"));
 }
 
-const startsText = (timers) => ["By hand", ...timers.map((t) => (t.kind === "cron" ? "At " + (t.cron || "…") : "Every " + (t.every || "…")) + (t.enabled ? "" : " (off)"))].join(" · ");
+const startsText = (triggers) => ["By hand", ...triggers.map((t) => {
+  const words = describeTrigger(t);
+  return words[0].toUpperCase() + words.slice(1) + (t.enabled ? "" : " (off)");
+})].join(" · ");
 
-// refreshStart updates the start node while timers are typed.
+// The start node's icon follows the first trigger that is switched on.
+const startIcon = (t) => (!t ? "start" : t.type === "webhook" ? "webhook" : t.type === "folder" ? "folder" : "sleep_for");
+
+// refreshStart updates the start node while triggers are typed.
 export function refreshStart(root, draft) {
   const s = root.querySelector(".node.trigger .summary");
   if (s) s.textContent = reveal(startsText(draft.triggers));
@@ -94,7 +100,7 @@ function startNode(ctx) {
   const selected = ctx.selected === "trigger";
   const node = el("div", { class: "node trigger" + (selected ? " selected" : ""), role: "button", tabindex: 0,
     "aria-pressed": String(selected), "aria-label": "When it starts" },
-  el("span", { class: "chip-ico trigger" }, icon(timers.some((t) => t.enabled) ? "sleep_for" : "start")),
+  el("span", { class: "chip-ico trigger" }, icon(startIcon(timers.find((t) => t.enabled)))),
   el("span", { class: "text" }, el("span", { class: "kname" }, "When it starts"), el("span", { class: "summary" }, startsText(timers))));
   activate(node, () => ctx.select("trigger"));
   return node;

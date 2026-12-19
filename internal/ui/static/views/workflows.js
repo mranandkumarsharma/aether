@@ -8,11 +8,11 @@ import { act, decision, detail, draw, folding, forget, list, refresh, route } fr
 import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
-import { editorContext, stepFields, timerActivity, triggerEditor, tryPanel } from "../parts/step-editor.js";
+import { editorContext, newTrigger, stepFields, triggerActivity, triggerEditor, tryPanel } from "../parts/step-editor.js";
 import { versionsPanel } from "../parts/versions.js";
 import { readFile, saveFile } from "../parts/portable.js";
 import { applyFilter, filterBar, hadFocus, nothingMatches } from "../parts/filter.js";
-import { allSteps, copyStep, fromDefinition, locate, names_, newStep, freeStepId, renameReferences, restoreSnapshot, snapshot, toDefinition } from "../parts/workflow-model.js";
+import { allSteps, copyStep, describeTrigger, freeStepId, fromDefinition, locate, names_, newStep, renameReferences, restoreSnapshot, snapshot, toDefinition, triggerMark } from "../parts/workflow-model.js";
 import { flowchart, kindOf, refreshNode, refreshStart } from "../parts/flow-canvas.js";
 import { closePicker, openPicker } from "../parts/node-picker.js";
 import { icon } from "../parts/icons.js";
@@ -25,7 +25,7 @@ function newDraft(key, definition) {
   const steps = definition ? definition.steps.map(fromDefinition) : [newStep("agent", "task1")];
   if (!definition) steps[0].input = "{{input}}";
   const triggers = (definition ? definition.triggers : []).map((t) => ({
-    input: "", enabled: false, every: "", cron: "", zone: "", ...t, kind: t.cron ? "cron" : "every",
+    ...newTrigger(t.type, t.id), ...t, kind: t.cron ? "cron" : "every",
   }));
   const params = definition ? definition.params.join(", ") : "";
   const limits = definition ? definition.limits : {};
@@ -283,7 +283,7 @@ function workflowPanel(agentList, versions) {
   importer.addEventListener("change", async () => {
     try {
       const file = importer.files[0];
-      openAsNew(await readFile(file), "Imported " + file.name + ". Review it, then save. Its timers are switched off.");
+      openAsNew(await readFile(file), "Imported " + file.name + ". Review it, then save. Its triggers are switched off.");
     } catch (error) {
       draft.saved = error.message;
       importer.value = "";
@@ -317,13 +317,16 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     commit();
     const triggers = draft.triggers.map((t) => {
       const out = { id: t.id, type: t.type };
-      if (t.kind === "cron") {
+      if (t.type === "folder") {
+        out.folder = t.folder.trim();
+        if (t.pattern.trim()) out.pattern = t.pattern.trim();
+      } else if (t.type === "timer" && t.kind === "cron") {
         out.cron = t.cron.trim();
         if (t.zone.trim()) out.zone = t.zone.trim();
-      } else {
+      } else if (t.type === "timer") {
         out.every = t.every.trim();
       }
-      if (t.input) out.input = t.input;
+      if (t.input && t.type !== "folder") out.input = t.input;
       if (t.enabled) out.enabled = true;
       return out;
     });
@@ -341,7 +344,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
 
   const copy = draft.id && button("Duplicate", { class: "quiet", onclick: () => {
     const c = { ...definition, id: "", name: definition.name + "-copy", triggers: definition.triggers.map((t) => ({ ...t, enabled: false })) };
-    openAsNew(c, "A copy of " + definition.name + ". Rename it if you like, then save. Its timers are switched off.");
+    openAsNew(c, "A copy of " + definition.name + ". Rename it if you like, then save. Its triggers are switched off.");
   } });
   const exportFile = draft.id && button("Export", { class: "quiet", onclick: () => saveFile(definition) });
   const removeWorkflow = draft.id && isAdmin() && act(button("Delete", { class: "quiet danger" }), async () => {
@@ -379,7 +382,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     selectedStep ? stepPanel(context, selectedStep.step)
       : draft.selected === "trigger" ? el("div", { class: "panel" },
         panelHead("trigger", "start", "When it starts", ""),
-        triggerEditor(context), activity.length > 0 && timerActivity(activity))
+        triggerEditor(context), activity.length > 0 && triggerActivity(draft.id, activity))
         : workflowPanel(agentList, versions));
   inspector.addEventListener("input", typed);
   inspector.addEventListener("change", typed);
@@ -430,7 +433,7 @@ async function showWorkflowRun(id) {
       pill(run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Edit or run again"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
-    run.trigger && el("p", { class: "muted" }, "Started by the timer " + run.trigger),
+    run.trigger && el("p", { class: "muted" }, "Started by its trigger " + run.trigger),
     run.parent_run_id && el("p", { class: "muted" }, "Started by a step of ", el("a", { href: "#workflows/" + run.parent_run_id }, "another run")),
     el("div", { class: "you" }, run.input),
     run.error && el("div", { class: "card" }, el("pre", {}, run.error)),
@@ -473,11 +476,11 @@ function overview(workflows, runs) {
     heading("Workflows", el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow")),
     el("div", { class: "grid" }, workflows.map((w) => {
       const last = runs.find((r) => r.workflow_id === w.id);
-      const timers = w.triggers.filter((t) => t.enabled);
+      const on = w.triggers.filter((t) => t.enabled);
       return el("div", { class: "card wfcard" },
         el("h2", {}, el("a", { href: "#workflows/" + w.id }, w.name)),
         el("p", { class: "muted" }, w.steps.length + (w.steps.length === 1 ? " step" : " steps") + " · " +
-          (timers.length ? "⏰ " + timers.map((t) => (t.cron ? "at " + t.cron : "every " + t.every)).join(", ") : "started by hand")),
+          (on.length ? on.map((t) => triggerMark(t) + " " + describeTrigger(t)).join(", ") : "started by hand")),
         el("p", { class: "steps" }, w.steps.map((s) => s.id).join(" → ")),
         last && el("p", { class: "meta" }, dot(last.state), "Last run ", ago(last.created_at)),
         el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/" + w.id }, "Open")));
@@ -498,7 +501,7 @@ export async function showWorkflows(id) {
     workflows.length ? el("div", { class: "listhead" }, "Saved") : null,
     ...workflows.map((w) =>
       el("a", { class: "item" + (w.id === id ? " on" : ""), href: "#workflows/" + w.id },
-        el("div", { class: "title" }, w.name + (w.triggers.some((t) => t.enabled) ? "  ⏰" : "")),
+        el("div", { class: "title" }, w.name + [...new Set(w.triggers.filter((t) => t.enabled).map(triggerMark))].map((m) => "  " + m).join("")),
         el("div", { class: "meta" }, w.steps.map((s) => s.id).join(" → ")))),
     runs.length ? el("div", { class: "listhead" }, "Runs") : null,
     runs.length ? filterBar("flowruns") : null,
@@ -508,7 +511,7 @@ export async function showWorkflows(id) {
         "data-state": r.state, "data-text": (r.input + " " + r.name + " " + (r.trigger || "") + " " + r.state).toLowerCase(),
       },
       el("div", { class: "title" }, r.input),
-      el("div", { class: "meta" }, dot(r.state), r.name + (r.trigger ? " · ⏰ " + r.trigger : "") + (r.parent_run_id ? " · inside another" : "") + " · " + ago(r.created_at)))),
+      el("div", { class: "meta" }, dot(r.state), r.name + (r.trigger ? " · by " + r.trigger : "") + (r.parent_run_id ? " · inside another" : "") + " · " + ago(r.created_at)))),
     nothingMatches(),
   ]);
   applyFilter("flowruns", cursor);
@@ -524,7 +527,7 @@ export async function showWorkflows(id) {
     closePicker();
     draft = newDraft(id, definition);
   }
-  // What the saved timers have done, kept current with the rest of the page.
+  // What the saved triggers have done, kept current with the rest of the page.
   const activity = definition && definition.triggers.length
     ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/timers")).timers : [];
   const versions = definition ? (await api("GET", "/v1/workflows/" + enc(definition.id) + "/versions")).workflows : [];

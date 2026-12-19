@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"sync"
 
 	"aether/internal/execution"
@@ -70,6 +71,7 @@ type Server struct {
 	// The features are built once, so that every handler shares their state.
 	build sync.Once
 	table []route
+	hook  http.HandlerFunc
 }
 
 func (s *Server) reply() replier { return replier{s.Log} }

@@ -105,11 +105,17 @@ type TryStepRequest struct {
 
 // WorkflowTimer is a timer of a workflow with what it has done lately.
 type WorkflowTimer struct {
-	ID      string `json:"id"`
-	Every   string `json:"every,omitempty"`
-	Cron    string `json:"cron,omitempty"`
-	Zone    string `json:"zone,omitempty"`
-	Enabled bool   `json:"enabled"`
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// URL and SecretAt are a webhook's address, and when its secret was made.
+	URL      string     `json:"url,omitempty"`
+	SecretAt *time.Time `json:"secret_at,omitempty"`
+	Folder   string     `json:"folder,omitempty"`
+	Pattern  string     `json:"pattern,omitempty"`
+	Every    string     `json:"every,omitempty"`
+	Cron     string     `json:"cron,omitempty"`
+	Zone     string     `json:"zone,omitempty"`
+	Enabled  bool       `json:"enabled"`
 	// NextAt is when it fires next, once it has been seen running.
 	NextAt *time.Time `json:"next_at,omitempty"`
 	// Events are the latest times it came due, the newest first.
@@ -160,6 +166,8 @@ type workflowStore interface {
 	CreateRun(ctx context.Context, run workflow.Run) error
 	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
+	HookSecret(ctx context.Context, key string) (string, time.Time, bool, error)
+	SetHookSecret(ctx context.Context, key, hash string, at time.Time) error
 }
 
 // workflowAPI serves workflow definitions and their runs.
@@ -170,6 +178,8 @@ type workflowAPI struct {
 	// runner is woken when a run can advance.
 	runner interface{ Wake() }
 	engine Engine
+	// address is where the daemon takes calls, for webhook URLs.
+	address string
 }
 
 func (h *workflowAPI) routes() []route {
@@ -187,6 +197,7 @@ func (h *workflowAPI) routes() []route {
 		{"POST /v1/workflow-runs/{id}/cancel", h.cancelRun, true},
 		{"POST /v1/workflow-runs/{id}/decision", h.decideRun, true},
 		{"POST /v1/workflow-runs/{id}/answer", h.answerRun, true},
+		{"POST /v1/workflows/{id}/hooks/{trigger}/secret", h.newHookSecret, false},
 	}
 }
 
@@ -313,13 +324,25 @@ func (h *workflowAPI) timers(w http.ResponseWriter, r *http.Request) {
 	out := WorkflowTimerList{Timers: []WorkflowTimer{}}
 	for _, t := range d.Triggers {
 		key := workflow.TimerKey(d.Name, t.ID)
-		item := WorkflowTimer{ID: t.ID, Every: t.Every, Cron: t.Cron, Zone: t.Zone, Enabled: t.Enabled, Events: []TimerEvent{}}
+		item := WorkflowTimer{ID: t.ID, Type: t.Type, Every: t.Every, Cron: t.Cron, Zone: t.Zone, Folder: t.Folder, Pattern: t.Pattern,
+			Enabled: t.Enabled, Events: []TimerEvent{}}
 		timer, found, err := h.store.Timer(r.Context(), key)
 		if err != nil {
 			h.error(w, err)
 			return
 		}
-		if found && t.Enabled {
+		if t.Type == workflow.TriggerWebhook {
+			item.URL = h.hookURL(d.Name, t.ID)
+			_, at, made, err := h.store.HookSecret(r.Context(), key)
+			if err != nil {
+				h.error(w, err)
+				return
+			}
+			if made {
+				item.SecretAt = &at
+			}
+		}
+		if found && t.Enabled && t.Type == workflow.TriggerTimer {
 			next := timer.Next
 			item.NextAt = &next
 		}

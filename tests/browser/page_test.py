@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -297,6 +299,69 @@ def check(url, work):
         page.get_by_role("button", name="Delete", exact=True).click()
         step("an ask step waits for an answer that later steps use")
 
+        # A webhook and a folder watch: a program on this Mac, and a new file, start runs.
+        inbox = pathlib.Path(tempfile.mkdtemp(prefix="aether-inbox-"))
+        (inbox / "already-there.txt").write_text("x")
+        page.get_by_role("link", name="+ New workflow").click()
+        page.get_by_placeholder("my-workflow").fill("hooked")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_role("button", name="When it starts").click()
+        page.get_by_role("button", name="+ Add a webhook").click()
+        page.locator(".triggers .webhook").get_by_label("Switched on").check()
+        page.get_by_role("button", name="+ Add a folder watch").click()
+        folder = page.locator(".triggers .folder")
+        folder.get_by_label("Folder to watch").fill(str(inbox))
+        folder.get_by_label("Only names like").fill("*.txt")
+        folder.get_by_label("Switched on").check()
+        expect(page.locator(".node.trigger .summary")).to_have_text(f"By hand · A webhook call · New files in {inbox.name} (*.txt)")
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        hooked = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "hooked")
+        assert hooked["triggers"] == [{"id": "hook1", "type": "webhook", "enabled": True},
+                                      {"id": "folder1", "type": "folder", "folder": str(inbox), "pattern": "*.txt", "enabled": True}], hooked
+        page.get_by_role("button", name="When it starts").click()
+        expect(page.locator(".hookbox")).to_contain_text("It has no secret yet.")
+        page.get_by_role("button", name="Make a secret").click()
+        shown = page.locator(".hookbox .secret pre")
+        expect(shown).to_contain_text("X-Aether-Secret: whs_")
+        secret = re.search(r"whs_[\w-]+", shown.inner_text()).group()
+        hook_url = re.search(r"http://\S+/v1/hooks/hooked/hook1", shown.inner_text()).group()
+        # The secret stays shown through the page's refreshes, until hidden.
+        page.wait_for_timeout(2000)
+        expect(shown).to_be_visible()
+        call = urllib.request.Request(hook_url, data=b"from a script", method="POST", headers={"X-Aether-Secret": secret})
+        with urllib.request.urlopen(call, timeout=10) as answer:
+            assert answer.status == 202, answer.status
+            hook_run = json.loads(answer.read())["run_id"]
+        try:
+            urllib.request.urlopen(urllib.request.Request(hook_url, data=b"x", method="POST", headers={"X-Aether-Secret": "whs_wrong"}), timeout=10)
+            raise AssertionError("a wrong secret was taken")
+        except urllib.error.HTTPError as refused:
+            assert refused.code == 401, refused.code
+        # A folder trigger looks every 5 s; files there at its first look are left alone.
+        activity = page.locator(".timeractivity")
+        expect(activity).to_contain_text("folder1: watching " + str(inbox))
+        expect(activity).to_contain_text("began watching, leaving alone the 1 matching file already there", timeout=10000)
+        (inbox / "new.txt").write_text("hello")
+        (inbox / "skip.pdf").write_text("x")
+        old = time.time() - 60
+        for name in ("new.txt", "skip.pdf"):
+            os.utime(inbox / name, (old, old))
+        expect(activity).to_contain_text("started a run: new.txt", timeout=15000)
+        expect(activity).to_contain_text("turned a call away")
+        page.get_by_role("button", name="Hide it").click()
+        expect(shown).to_have_count(0)
+        expect(page.locator(".hookbox")).to_contain_text("Its secret was made")
+        page.goto(url.split("#")[0] + "#workflows/" + hook_run)
+        expect(page.get_by_text("Started by its trigger hook1")).to_be_visible()
+        expect(page.locator(".flow .step").first).to_contain_text("echo: from a script", timeout=10000)
+        runs = [r for r in api("/v1/workflow-runs")["runs"] if r["name"] == "hooked"]
+        assert sorted(r["input"] for r in runs) == sorted(["from a script", str(inbox / "new.txt")]), runs
+        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("button", name="Delete", exact=True).click()
+        shutil.rmtree(inbox)
+        step("a webhook call and a new file in a folder start runs")
+
         # A step that runs one tool of an agent, with no model.
         page.get_by_role("link", name="+ New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tooled")
@@ -343,7 +408,7 @@ def check(url, work):
         # Timers are looked at every 5 s, and the page refreshes every 1.5 s.
         expect(page.locator(".timeractivity")).to_contain_text("timer1: next at", timeout=10000)
         expect(page.locator(".timeractivity")).to_contain_text("timer2: switched off")
-        expect(page.locator(".timeractivity")).to_contain_text("No timer has come due yet.")
+        expect(page.locator(".timeractivity")).to_contain_text("No trigger has done anything yet.")
         run_it("go")
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")
         expect(page.locator(".flow .step").nth(1)).to_contain_text("from the page")

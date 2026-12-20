@@ -645,11 +645,11 @@ async function workflowIndex(tab, workflows) {
         el("h2", {}, "No workflows yet"),
         el("p", {}, "Chain agents into steps, branch, repeat, wait, and stop for your approval wherever you like."),
         el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/new" }, "Build a workflow"),
-          runs.length > 0 && el("a", { class: "button quiet", href: "#workflows/runs" }, "Earlier runs"))));
+          runs.length > 0 && el("a", { class: "button quiet", href: "#runs/workflows" }, "Earlier runs"))));
     }
     return el("div", { class: "page broad" },
       head,
-      pageTabs([["list", "Workflows", "#workflows", workflows.length], ["runs", "All runs", "#workflows/runs", runs.length]], tab),
+      pageTabs([["list", "Workflows", "#workflows", workflows.length], ["runs", "All runs", "#runs/workflows", runs.length]], tab),
       el("section", { class: "card flush" }, tab === "runs" ? runsTable(runs, true) : el("table", { class: "data" },
         el("thead", {}, el("tr", {}, el("th", {}, "Workflow"), el("th", {}, "ID"), el("th", {}, "Version"), el("th", {}, "Starts"),
           el("th", {}, "Last run"), el("th", {}, "Runs, 30 days"))),
@@ -724,7 +724,7 @@ async function showWorkflow(id, sub, workflows) {
       return;
     }
     return draw(detail, ["wf-gone", id], () => el("div", { class: "page" },
-      empty("This workflow was deleted", "Its runs are kept.", el("a", { class: "button", href: "#workflows/runs" }, "All runs"))));
+      empty("This workflow was deleted", "Its runs are kept.", el("a", { class: "button", href: "#runs/workflows" }, "All runs"))));
   }
   const tab = sub === "runs" || sub === "versions" ? sub : "overview";
   const [{ runs }, { workflows: versions }] = await Promise.all([

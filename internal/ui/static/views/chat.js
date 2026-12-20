@@ -7,7 +7,7 @@ import { markdown } from "../core/markdown.js";
 import { api, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, list, refresh, route } from "../core/page.js";
 import { ago, finished, modelName, stateOf, subject, toolWords, MODELS } from "../parts/words.js";
-import { agentNames, agents, avatar } from "../parts/agents.js";
+import { agentNames, agents, avatar, picked } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { icon } from "../parts/icons.js";
 import { idWithCopy } from "../parts/activity.js";
@@ -42,7 +42,9 @@ function composer(key, send, busy) {
     act(go, async () => {
       const text = input.value.trim();
       if (!text) return;
-      await send(text);
+      // The box outlives the page that made it: send as the page now shown
+      // says, such as to the agent picked there now.
+      await boxes.get(key).send(text);
       input.value = "";
       input.style.height = "";
     });
@@ -190,6 +192,11 @@ function newChat(all) {
     return draw(detail, ["chat-none"], () => el("div", { class: "page" },
       empty("No agents yet", "Chat with an agent once you have made one.",
         el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))));
+  }
+  // An agent picked elsewhere, such as just made, is the one to talk to.
+  if (picked.agent && all.some((a) => a.id === picked.agent)) {
+    chosenAgent = picked.agent;
+    picked.agent = "";
   }
   if (!all.some((a) => a.id === chosenAgent)) chosenAgent = all[0].id;
   const pick = el("select", { "aria-label": "Agent to chat with" }, all.map((a) => el("option", { value: a.id }, a.name + " — " + modelName(a.model))));

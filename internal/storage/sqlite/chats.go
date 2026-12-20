@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"aether/internal/execution"
 )
@@ -106,4 +107,45 @@ func (s *Executions) AddTurn(ctx context.Context, x execution.Execution) error {
 		}
 		return insertExecution(ctx, tx, x)
 	})
+}
+
+// ExecutionSources says, for each of the executions given, what it was part
+// of: a chat, or a step of a workflow run. Executions on their own are left
+// out.
+func (s *Executions) ExecutionSources(ctx context.Context, ids []string) (map[string]execution.Source, error) {
+	out := make(map[string]execution.Source, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	in := "(" + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + ")"
+	for _, q := range []struct{ kind, query string }{
+		{execution.SourceChat, `SELECT e.id, s.id, s.title FROM executions e JOIN sessions s ON s.id = e.session_id
+			WHERE s.chat = 1 AND e.id IN ` + in},
+		{execution.SourceWorkflow, `SELECT st.execution_id, st.run_id, w.name FROM workflow_steps st
+			JOIN workflow_runs r ON r.id = st.run_id JOIN workflows w ON w.id = r.workflow_id
+			WHERE st.execution_id IN ` + in},
+	} {
+		rows, err := s.db.QueryContext(ctx, q.query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("find what runs belong to: %w", err)
+		}
+		for rows.Next() {
+			var id string
+			src := execution.Source{Kind: q.kind}
+			if err := rows.Scan(&id, &src.ID, &src.Name); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("find what runs belong to: %w", err)
+			}
+			src.Name, _, _ = strings.Cut(src.Name, "~")
+			out[id] = src
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

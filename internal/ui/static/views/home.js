@@ -55,7 +55,7 @@ export async function showHome() {
   // Getting started: shown until each first step is done.
   const steps = [
     ["Create an agent", true, "#agents/new"],
-    ["Give it a task", stats.agents.length > 0, "#runs"],
+    ["Chat with it", stats.agents.length > 0, "#chat"],
     ["Build a workflow", workflows.length > 0, "#workflows/new"],
     ["Let a trigger start one", workflows.some((w) => w.triggers.some((t) => t.enabled)), "#workflows"],
   ];
@@ -87,7 +87,7 @@ export async function showHome() {
     return el("div", { class: "page broad" },
       pageTitle("home", "home", "Home", [dateLine, fact(stats.active, "at work now"), fact(stats.waiting, "waiting for you")],
         el("a", { class: "button", href: "#workflows/new" }, "Build a workflow"),
-        el("a", { class: "button primary", href: "#runs" }, icon("plus", 15), "New run")),
+        el("a", { class: "button primary", href: "#chat" }, icon("plus", 15), "New chat")),
       el("div", { class: "tiles" },
         tile("Runs today", String(runsOn(today)), delta(runsOn(today), runsOn(yesterday)), "", spark(stats.days.map(runsOn))),
         tile("Succeeded, 7 days", share(weekDone, weekFailed), weekDone + weekFailed ? weekDone + " of " + (weekDone + weekFailed) + " finished" : "Nothing finished yet",
@@ -99,7 +99,7 @@ export async function showHome() {
           el("section", { class: "card" }, el("div", { class: "cardhead" }, el("h2", {}, "Activity"),
             el("span", { class: "muted" }, "Runs and workflow runs begun each day")), dayChart(stats.days)),
           el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Recent runs"),
-            el("a", { href: "#runs" }, "All runs")),
+            el("a", { href: "#runs" }, "History")),
           recent.length ? el("div", { class: "rows" }, recent.map((r) => row(r.href, r.kind, r.title, r.who, r.state, r.at)))
             : el("p", { class: "muted pad" }, "No runs yet. Start one from Runs."))),
         el("div", { class: "col" },

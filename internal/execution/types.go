@@ -18,6 +18,20 @@ var (
 	ErrInvalidTransition = errors.New("invalid execution state transition")
 )
 
+// Source is what a run was part of: a chat (ID is the chat's, Name its title)
+// or a workflow run (ID is the run's, Name the workflow's). A run with no
+// source was started on its own, through the API or the command line.
+type Source struct {
+	Kind string
+	ID   string
+	Name string
+}
+
+const (
+	SourceChat     = "chat"
+	SourceWorkflow = "workflow"
+)
+
 type Session struct {
 	ID        string
 	AgentID   string

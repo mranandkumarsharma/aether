@@ -323,7 +323,7 @@ label.handler { margin-top:12px; }
 .tabs .tab .n { font-variant-numeric:tabular-nums; color:var(--muted); font-size:11.5px; }
 .tabs .tab .n:empty { display:none; }
 .runtable { display:flex; flex-direction:column; }
-.runhead, .runrow { display:grid; grid-template-columns:150px minmax(0,1fr) 140px 160px 64px 90px 80px; gap:14px; align-items:center; padding:9px 18px; }
+.runhead, .runrow { display:grid; grid-template-columns:118px minmax(0,1fr) 170px 128px 150px 56px 84px 72px; gap:14px; align-items:center; padding:9px 18px; }
 .runhead { font-size:11.5px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; border-top:1px solid var(--line); padding-top:8px; padding-bottom:8px; background:var(--sunk); }
 .runrow { border-top:1px solid var(--line); color:inherit; border-radius:0; margin:0; }
 .runrow:hover { background:var(--sunk); }
@@ -657,3 +657,12 @@ table.data a.mono { text-decoration:none; }
 .rows .row .who.mono { font-size:11.5px; }
 .msg.theirs .turnid { display:inline-block; margin-top:4px; font:11px ui-monospace, Menlo, monospace; color:var(--muted); text-decoration:none; }
 .msg.theirs .turnid:hover { color:var(--fg); text-decoration:underline; }
+.runrow .from { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--fg-2); min-width:0; }
+.runrow .from span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.runrow .from.direct { color:var(--muted); }
+.card.belongs { display:flex; align-items:center; gap:10px; padding:12px 16px; background:var(--sunk); }
+.history .cardhead .tabs { margin:0; }
+p.lead { margin:-12px 0 16px; }
+.runrow .from { display:flex; overflow:hidden; max-width:100%; }
+.runrow .from svg { flex:none; }
+.runrow .from span { min-width:0; }

@@ -129,9 +129,11 @@ function agentForm(existing, grants) {
         skills_dir: on("skills") ? skills.value.trim() : "",
         mcp_tools: lines(mcp.value),
       });
+      // A new agent opens in a chat, ready to talk to; an edited one shows
+      // its page, with the new version.
       picked.agent = agent.id;
       forget(detail);
-      location.hash = "runs";
+      location.hash = existing ? "agents/" + agent.id : "chat";
     } catch (error) {
       notice.className = "notice error";
       notice.textContent = error.message;
@@ -182,7 +184,7 @@ function agentCard(agent, stats) {
       agent.python_tools && agent.python_tools.length ? el("span", { class: "chip" }, "Python tools") : null),
     usage(stats),
     el("div", { class: "actions" },
-      act(button("Run", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "runs"; }),
+      act(button("Chat", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "chat"; }),
       el("a", { class: "button", href: "#agents/" + agent.id }, "Details")));
 }
 
@@ -223,7 +225,7 @@ export async function showAgents(id) {
     return el("div", { class: "page" },
       el("a", { class: "backlink", href: "#agents" }, icon("back", 14), "All agents"),
       el("div", { class: "pagehead" }, avatar(agent.name), el("h1", {}, agent.name), el("span", { class: "grow" }),
-        act(button("Run", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "runs"; }),
+        act(button("Chat", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "chat"; }),
         canBuild() && !custom ? el("a", { class: "button", href: "#agents/edit-" + agent.id }, "Edit") : null,
         canBuild() && act(button("Remove", { class: "danger" }), async () => {
           if (!window.confirm("Remove the agent " + agent.name + "? Its memory is deleted; past runs are kept.")) return;

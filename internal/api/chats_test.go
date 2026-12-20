@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"aether/internal/execution"
+	"aether/internal/workflow"
 )
 
 func TestChattingWithAnAgent(t *testing.T) {
@@ -51,5 +52,43 @@ func TestChattingWithAnAgent(t *testing.T) {
 	}
 	if rec := call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"  "}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("an empty message: %d", rec.Code)
+	}
+}
+
+func TestRunsSayWhatTheyWerePartOf(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	ag := decodeAs[Agent](t, call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`), http.StatusCreated)
+	chat := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"hello there"}`), http.StatusAccepted)
+	alone := decodeAs[Execution](t, call(h, "POST", "/v1/agents/"+ag.ID+"/executions", "secret", `{"input":"hi"}`), http.StatusAccepted)
+	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret", `{"name":"greet","steps":[{"id":"a","type":"agent","agent":"e","input":"{{input}}"}]}`), http.StatusOK)
+	run := decodeAs[WorkflowRun](t, call(h, "POST", "/v1/workflows/"+flow.ID+"/runs", "secret", `{"input":"wf"}`), http.StatusAccepted)
+	runner := workflow.NewRunner(s.Store, s.Engine.(*execution.Engine), func() {}, s.Log)
+	if err := runner.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]*RunSource{}
+	for _, x := range decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?summary=true", "secret", ""), http.StatusOK).Executions {
+		got[x.ID] = x.Source
+	}
+	if src := got[chat.Turn.ID]; src == nil || src.Kind != "chat" || src.ID != chat.Chat.ID || src.Name != "hello there" {
+		t.Errorf("chat turn source = %+v", src)
+	}
+	var step *RunSource
+	for _, src := range got {
+		if src != nil && src.Kind == "workflow" {
+			step = src
+		}
+	}
+	if step == nil || step.ID != run.ID || step.Name != "greet" {
+		t.Errorf("a workflow step's source = %+v", step)
+	}
+	if src, ok := got[alone.ID]; !ok || src != nil {
+		t.Errorf("a run on its own = %+v", src)
+	}
+	one := decodeAs[Execution](t, call(h, "GET", "/v1/executions/"+chat.Turn.ID, "secret", ""), http.StatusOK)
+	if one.Source == nil || one.Source.Kind != "chat" {
+		t.Errorf("one run's source = %+v", one.Source)
 	}
 }

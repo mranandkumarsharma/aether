@@ -91,6 +91,16 @@ type Execution struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 	StartedAt    *time.Time `json:"started_at,omitempty"`
+	// Source is what the run was part of: a chat or a workflow run. It is
+	// absent for a run started on its own.
+	Source *RunSource `json:"source,omitempty"`
+}
+
+// RunSource names the chat or workflow run that a run was part of.
+type RunSource struct {
+	Kind string `json:"kind"` // chat or workflow
+	ID   string `json:"id"`   // the chat's ID, or the workflow run's
+	Name string `json:"name"` // the chat's title, or the workflow's name
 }
 
 type Approval struct {

@@ -116,9 +116,19 @@ func run(log *slog.Logger) error {
 	}
 	defer trail.Close()
 
+	key := security.ProviderKey
+	if os.Getenv("AETHER_TEST_MODELS") == "1" {
+		// Under test, no request ever reaches a real model with the owner's
+		// keys, whatever an agent names: the keys are not read at all.
+		key = func(string, string) func(context.Context) (string, error) {
+			return func(context.Context) (string, error) {
+				return "", errors.New("real models are off while AETHER_TEST_MODELS=1")
+			}
+		}
+	}
 	providers := inference.Registry{
-		"groq":   groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
-		"gemini": gemini.New(security.ProviderKey("GEMINI_API_KEY", "aether-gemini")),
+		"groq":   groq.New(key("GROQ_API_KEY", "aether-groq")),
+		"gemini": gemini.New(key("GEMINI_API_KEY", "aether-gemini")),
 	}
 	// A stand-in model that makes no network calls, for the automated tests
 	// only.

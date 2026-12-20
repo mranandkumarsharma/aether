@@ -89,8 +89,9 @@ def check(url, work):
         page.get_by_text("Read web pages").click()
         expect(page.get_by_text("Web sites it may use")).to_be_hidden()
         page.get_by_role("button", name="Create agent").click()
-        expect(page.get_by_role("button", name="Start run")).to_be_visible()
-        step("created an agent with the form; Runs preselects it")
+        expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+        expect(page.get_by_label("Agent to chat with").locator("option:checked")).to_contain_text("assistant")
+        step("created an agent with the form; a chat with it is ready")
         page.goto(base + "#agents")
         page.get_by_role("link", name="Details").first.click()
         expect(page.get_by_role("heading", name="May read")).to_be_visible()
@@ -98,8 +99,10 @@ def check(url, work):
         page.get_by_text("More options").click()
         page.locator(".field:has-text('Instructions') textarea").fill("Be brief.")
         page.get_by_role("button", name="Save changes").click()
-        expect(page.get_by_role("button", name="Start run")).to_be_visible()
-        step("agent details and edit")
+        # The edit is a new version; the agent's page lists both.
+        expect(page.locator("table.data tr", has_text="current")).to_contain_text("v2")
+        expect(page.locator("table.data tbody tr")).to_have_count(2)
+        step("agent details, edit, and its versions")
 
         # Agents with test models, so that runs need no network.
         page.evaluate("""async (work) => {
@@ -113,12 +116,16 @@ def check(url, work):
         }""", work)
 
         def run(agent, text):
-            page.goto(base + "#runs")
-            select = page.get_by_label("Agent")
-            value = select.locator("option", has_text=agent).get_attribute("value")
-            select.select_option(value)
-            page.locator("textarea").fill(text)
-            page.get_by_role("button", name="Start run").click()
+            """Starts a run on its own, as the API or the command line would, and opens its page."""
+            made = page.evaluate("""async ([agent, text]) => {
+                const headers = { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") };
+                const { agents } = await (await fetch("/v1/agents", { headers })).json();
+                const id = agents.find((a) => a.name === agent).id;
+                const r = await fetch("/v1/agents/" + id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: text }) });
+                if (!r.ok) throw new Error(await r.text());
+                return r.json();
+            }""", [agent, text])
+            page.goto(base + "#runs/" + made["id"])
 
         run("echoer", "hi\n\n## Title\n\n- **bold** and `code`\n\n| a | b |\n|---|---|\n| 1 | <img src=x> |")
         expect(page.locator(".md strong")).to_have_text("bold")
@@ -158,6 +165,22 @@ def check(url, work):
         page.keyboard.press("Enter")
         expect(page.locator(".msg.theirs .bubble").last).to_contain_text("Answer in French.")
         step("a chat remembers earlier turns and has settings of its own")
+
+        # History lists every run, by where it came from; a chat's runs open the chat.
+        page.goto(base + "#runs")
+        expect(page.get_by_role("heading", name="History")).to_be_visible()
+        page.get_by_role("button", name="Chats").click()
+        rows = page.locator(".runtable a.item")
+        expect(rows.first).to_have_attribute("href", re.compile(r"^#chat/sess_"))
+        expect(rows.first.locator(".from")).to_contain_text("my name is Ana")
+        page.get_by_role("button", name="Direct").click()
+        expect(rows.first).to_have_attribute("href", re.compile(r"^#runs/exec_"))
+        page.get_by_role("button", name="Chats").click()
+        rows.first.click()
+        expect(page.locator(".chathead h1")).to_contain_text("my name is Ana")
+        page.goto(base + "#runs")
+        page.get_by_role("button", name="Everything").click()
+        step("History shows where each run came from and opens it there")
 
         # An answer appears while it is still being written.
         run("typist", "one two three four five six seven eight")
@@ -543,7 +566,7 @@ def check(url, work):
         # Finding runs in the list, and cleaning up old ones.
         expect(page).to_have_url(base + "#workflows")
         page.goto(base + "#runs")
-        expect(page.get_by_role("heading", name="New run")).to_be_visible()
+        expect(page.get_by_role("heading", name="History")).to_be_visible()
         expect(page.locator(".runtable a.item[data-state]").first).to_be_visible()
         total = page.locator(".runtable a.item[data-state]").count()
         assert total >= 3, total

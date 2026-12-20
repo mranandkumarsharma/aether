@@ -1,50 +1,37 @@
-// The Runs screen.
+// The History screen: every run of an agent, wherever it came from, and the
+// page of a run started on its own.
 
-import { area, button, el, field } from "../core/dom.js";
+import { button, el } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { allEvents, api, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, refresh, route } from "../core/page.js";
 import { ago, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
-import { agentNames, agents, avatar, picked, realRuns } from "../parts/agents.js";
+import { agentNames, agents, avatar, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { applyFilter, filterTabs, hadFocus, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
 import { icon } from "../parts/icons.js";
 import { compact, duration, fact, idWithCopy, pageTitle, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
-let composer;
+// Where a run came from: a chat, a workflow run, or on its own. A run that is
+// part of a chat or a workflow is looked at there, where it makes sense.
+const FROM = {
+  chat: { icon: "ask", words: "Chat", href: (src) => "#chat/" + src.id },
+  workflow: { icon: "workflow", words: "Workflow", href: (src) => "#workflows/" + src.id },
+};
+const fromOf = (x) => (x.source && FROM[x.source.kind]) || null;
+const hrefOf = (x) => (fromOf(x) ? fromOf(x).href(x.source) : "#runs/" + x.id);
 
-function newRun(all) {
-  if (!composer) {
-    const select = el("select", { "aria-label": "Agent" });
-    const input = area(4, "What should your agent do?");
-    const start = button("Start run", { class: "primary" });
-    act(start, async () => {
-      if (!input.value.trim()) throw new Error("Write what the agent should do first.");
-      const run = await api("POST", "/v1/agents/" + enc(select.value) + "/executions", { input: input.value });
-      input.value = "";
-      location.hash = "runs/" + run.id;
-    });
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) start.click();
-    });
-    const node = el("section", { class: "card composer" },
-      el("div", { class: "cardhead" }, el("h2", {}, "New run"), el("span", { class: "muted" }, "⌘ + Enter to start")),
-      el("div", { class: "composerrow" }, field("Agent", select), field("Task", input)),
-      el("div", { class: "actions" }, start, el("span", { class: "muted" }, "It asks you before it changes anything.")));
-    composer = { node, select, signature: "" };
-  }
-  const signature = all.map((a) => a.id).join();
-  if (composer.signature !== signature) {
-    composer.signature = signature;
-    composer.select.replaceChildren(...all.map((a) => el("option", { value: a.id }, a.name + "  —  " + modelName(a.model))));
-  }
-  if (picked.agent && all.some((a) => a.id === picked.agent)) {
-    composer.select.value = picked.agent;
-    picked.agent = "";
-  }
-  return composer.node;
+function fromCell(x) {
+  const f = fromOf(x);
+  if (!f) return el("span", { class: "from direct", title: "Started on its own, from the API or the command line" }, icon("runs", 12), "Direct");
+  return el("span", { class: "from src-" + x.source.kind, title: f.words + ": " + x.source.name }, icon(f.icon, 12), el("span", {}, x.source.name || f.words));
 }
+
+// Which runs are shown, by where they came from.
+let showing = "all";
+const SOURCES = [["all", "Everything"], ["chat", "Chats"], ["workflow", "Workflows"], ["direct", "Direct"]];
+const kindOf = (x) => (x.source ? x.source.kind : "direct");
 
 // How long a run took, or that it is still going.
 function took(x) {
@@ -55,11 +42,12 @@ function took(x) {
 function runRow(x) {
   const who = agentNames.get(x.agent_id) || "removed";
   return el("a", {
-    class: "item runrow", href: "#runs/" + x.id,
-    "data-state": x.state, "data-text": (x.input + " " + who + " " + x.state).toLowerCase(),
+    class: "item runrow", href: hrefOf(x),
+    "data-state": x.state, "data-text": (x.input + " " + who + " " + x.state + " " + (x.source ? x.source.name : "direct")).toLowerCase(),
   },
   el("span", { class: "status" }, pill(x.state)),
   el("span", { class: "task" }, x.input),
+  fromCell(x),
   el("span", { class: "runid mono", title: x.id }, x.id.slice(0, 13) + "…"),
   el("span", { class: "agent" }, avatar(who, true), el("span", {}, who)),
   el("span", { class: "ver" }, "v" + x.agent_version),
@@ -73,25 +61,31 @@ export async function showRuns(id) {
   if (id) return showRun(id, all);
 
   const cursor = hadFocus("runs");
-  draw(detail, ["runs", all.map((a) => a.id), executions.map((x) => [x.id, x.state, ago(x.created_at)])], () => el("div", { class: "page broad" },
-    pageTitle("run", "runs", "Runs", [fact(executions.length, executions.length === 1 ? "run listed" : "runs listed"),
+  const count = (kind) => (kind === "all" ? executions.length : executions.filter((x) => kindOf(x) === kind).length);
+  const shown = showing === "all" ? executions : executions.filter((x) => kindOf(x) === showing);
+  const sourceTabs = el("div", { class: "tabs", role: "group", "aria-label": "Where runs came from" }, SOURCES.map(([key, words]) =>
+    button([words, el("span", { class: "n" }, String(count(key)))], {
+      class: "tab" + (showing === key ? " on" : ""), "aria-pressed": String(showing === key),
+      onclick: () => { showing = key; refresh(); },
+    })));
+  draw(detail, ["runs", showing, all.map((a) => a.id), executions.map((x) => [x.id, x.state, ago(x.created_at), x.source && x.source.id])], () => el("div", { class: "page broad" },
+    pageTitle("run", "clock", "History", [fact(executions.length, executions.length === 1 ? "run listed" : "runs listed"),
       fact(executions.filter((x) => ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"].includes(x.state)).length, "need you"),
-      fact(executions.filter((x) => !finished(x.state)).length, "not finished")]),
-    all.length
-      ? newRun(all)
-      : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),
-          el("h2", {}, "No agents yet"), el("p", {}, "An agent decides what it may do. Create one to begin."),
-          el("div", { class: "actions" }, el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))),
-    all.length > 0 && el("section", { class: "card flush history" },
-      el("div", { class: "cardhead" }, el("h2", {}, "History"),
+      fact(executions.filter((x) => !finished(x.state)).length, "not finished")],
+      el("a", { class: "button primary", href: "#chat" }, icon("ask", 14), "New chat")),
+    el("p", { class: "muted lead" }, "Every time an agent worked: in a chat, in a workflow, or on its own. A run that was part of a chat or a workflow opens there."),
+    el("section", { class: "card flush history" },
+      el("div", { class: "cardhead" }, sourceTabs, el("span", { class: "grow" }),
         executions.length > 0 && filterTabs("runs", () => detail.querySelector(".runtable"))),
-      executions.length
+      shown.length
         ? el("div", { class: "runtable" },
           el("div", { class: "runhead", "aria-hidden": "true" },
-            el("span", {}, "Status"), el("span", {}, "Task"), el("span", {}, "Run ID"), el("span", {}, "Agent"), el("span", {}, "Version"),
-            el("span", {}, "Started"), el("span", {}, "Took")),
-          executions.map(runRow), nothingMatches())
-        : el("p", { class: "muted pad" }, "No runs yet. Write a task above and start one.")),
+            el("span", {}, "Status"), el("span", {}, "Task"), el("span", {}, "From"), el("span", {}, "Run ID"), el("span", {}, "Agent"),
+            el("span", {}, "Version"), el("span", {}, "Started"), el("span", {}, "Took")),
+          shown.map(runRow), nothingMatches())
+        : el("p", { class: "muted pad" }, executions.length ? "None of these yet."
+          : all.length ? ["No runs yet. ", el("a", { href: "#chat" }, "Start a chat"), " or run a workflow."]
+            : ["No agents yet. ", el("a", { href: "#agents/new" }, "Create one"), " to begin."])),
     executions.length > 0 && cleanupCard()));
   applyFilter("runs", cursor);
 }
@@ -177,10 +171,14 @@ async function showRun(id, all) {
   if (partial.id !== id || run.state !== "WAITING_FOR_MODEL") partial = { id, text: "" };
   const agent = all.find((a) => a.id === run.agent_id);
   draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page broad" },
-    el("a", { class: "backlink", href: "#runs" }, icon("back", 14), "All runs"),
+    el("a", { class: "backlink", href: "#runs" }, icon("back", 14), "History"),
     el("div", { class: "pagehead" },
       el("h1", {}, agentNames.get(run.agent_id) || "Run"), pill(run.state), el("span", { class: "grow" }),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
+    fromOf(run) && el("div", { class: "card belongs" }, icon(fromOf(run).icon, 16),
+      el("span", {}, "This run is part of " + (run.source.kind === "chat" ? "the chat " : "a run of the workflow "), el("strong", {}, run.source.name), "."),
+      el("span", { class: "grow" }),
+      el("a", { class: "button", href: hrefOf(run) }, run.source.kind === "chat" ? "Open the chat" : "Open the workflow run")),
     el("div", { class: "runlayout" }, el("div", { class: "main" },
     el("div", { class: "you" }, run.input),
     calls.length ? el("div", { class: "activity" }, calls.map(toolRow)) : null,

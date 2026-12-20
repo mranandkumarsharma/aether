@@ -22,6 +22,25 @@ type runStore interface {
 	ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]execution.Event, error)
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 	ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error)
+	ExecutionSources(ctx context.Context, ids []string) (map[string]execution.Source, error)
+}
+
+// withSources marks each run with the chat or workflow run it was part of.
+func (h *runAPI) withSources(ctx context.Context, items []Execution) error {
+	ids := make([]string, len(items))
+	for i, x := range items {
+		ids[i] = x.ID
+	}
+	found, err := h.store.ExecutionSources(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if src, ok := found[items[i].ID]; ok {
+			items[i].Source = &RunSource{Kind: src.Kind, ID: src.ID, Name: src.Name}
+		}
+	}
+	return nil
 }
 
 // Observer describes what happened to a call whose outcome is unknown.
@@ -73,6 +92,10 @@ func (h *runAPI) list(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Executions = append(out.Executions, item)
 	}
+	if err := h.withSources(r.Context(), out.Executions); err != nil {
+		h.error(w, err)
+		return
+	}
 	h.respond(w, http.StatusOK, out)
 }
 
@@ -116,7 +139,12 @@ func (h *runAPI) get(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
-	h.respond(w, http.StatusOK, toExecution(x))
+	one := []Execution{toExecution(x)}
+	if err := h.withSources(r.Context(), one); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, one[0])
 }
 
 // PartialAnswer is the part of an answer received so far. It is not saved, and

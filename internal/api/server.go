@@ -30,6 +30,7 @@ type Store interface {
 	connectionStore
 	maintenanceStore
 	statsStore
+	changeStore
 }
 
 // ToolRuntime is likewise the sum of what the features ask of tools.

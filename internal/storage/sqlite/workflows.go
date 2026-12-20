@@ -635,3 +635,30 @@ func (s *Workflows) RunsSince(ctx context.Context, since time.Time) ([]workflow.
 	}
 	return out, rows.Err()
 }
+
+// WorkflowNames returns the name of each workflow version asked for, in one
+// query. A version not found is left out.
+func (s *Workflows) WorkflowNames(ctx context.Context, ids []string) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name FROM workflows WHERE id IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("name workflows: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("name workflows: %w", err)
+		}
+		out[id], _, _ = strings.Cut(name, "~")
+	}
+	return out, rows.Err()
+}

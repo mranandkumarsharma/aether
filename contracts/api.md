@@ -219,6 +219,15 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
     one returns `409`.
 
+## Changes
+
+`GET /v1/changes?since=VERSION` (any session) answers `{version}`, a name for
+the state of Aether's data that differs after any write that changed a row, and
+after the daemon restarts. With no `since`, or one that differs, it answers at
+once; otherwise at the next change, after 20 seconds with the same version, or
+when the daemon stops. The page keeps one such request open and redraws only
+when the version moves, instead of asking for everything every few seconds.
+
 ## Activity
 
 `GET /v1/stats` (any session) counts what Aether has done, in the database:

@@ -2,9 +2,10 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
+	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"aether/internal/execution"
@@ -72,7 +73,8 @@ type statsStore interface {
 	ExecutionsSince(ctx context.Context, since time.Time) ([]execution.RunSummary, error)
 	TokensSince(ctx context.Context, since time.Time) ([]execution.TokenUse, error)
 	RunsSince(ctx context.Context, since time.Time) ([]workflow.RunSummary, error)
-	GetWorkflow(ctx context.Context, id string) (workflow.Definition, error)
+	WorkflowNames(ctx context.Context, ids []string) (map[string]string, error)
+	ChangeVersion() string
 }
 
 // statsAPI counts what Aether has done, for the home screen.
@@ -80,6 +82,11 @@ type statsAPI struct {
 	replier
 	store statsStore
 	now   func() time.Time
+
+	// The last answer, kept until the data changes or the day turns.
+	mu     sync.Mutex
+	key    string
+	cached Stats
 }
 
 func (h *statsAPI) routes() []route {
@@ -93,6 +100,15 @@ func (h *statsAPI) stats(w http.ResponseWriter, r *http.Request) {
 		now = h.now()
 	}
 	now = now.In(time.Local)
+	key := h.store.ChangeVersion() + " " + now.Format(time.DateOnly)
+	h.mu.Lock()
+	if key == h.key {
+		out := h.cached
+		h.mu.Unlock()
+		h.respond(w, http.StatusOK, out)
+		return
+	}
+	h.mu.Unlock()
 	since := now.Add(-statsWindow)
 	runs, err := h.store.ExecutionsSince(ctx, since)
 	if err != nil {
@@ -110,23 +126,29 @@ func (h *statsAPI) stats(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
-	names := map[string]string{}
+	ids := make([]string, 0, len(flows))
+	for _, f := range flows {
+		ids = append(ids, f.WorkflowID)
+	}
+	names, err := h.store.WorkflowNames(ctx, slices.Compact(slices.Sorted(slices.Values(ids))))
+	if err != nil {
+		h.error(w, err)
+		return
+	}
 	nameOf := func(id string) (string, error) {
 		if name, ok := names[id]; ok {
 			return name, nil
 		}
-		d, err := h.store.GetWorkflow(ctx, id)
-		if errors.Is(err, workflow.ErrNotFound) {
-			d.Name, err = "removed", nil
-		}
-		names[id] = d.Name
-		return d.Name, err
+		return "removed", nil
 	}
 	out, err := countActivity(now, runs, flows, tokens, nameOf)
 	if err != nil {
 		h.error(w, err)
 		return
 	}
+	h.mu.Lock()
+	h.key, h.cached = key, out
+	h.mu.Unlock()
 	h.respond(w, http.StatusOK, out)
 }
 

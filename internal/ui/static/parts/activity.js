@@ -109,3 +109,7 @@ export function tickElapsed(root) {
     node.textContent = duration(Date.now() - new Date(node.dataset.since)) + " so far";
   }
 }
+
+// The page redraws only when something changes, so a run's time counts here,
+// with no request.
+setInterval(() => { if (!document.hidden) tickElapsed(document); }, 1000);

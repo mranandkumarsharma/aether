@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"aether/internal/execution"
@@ -166,6 +167,7 @@ type workflowStore interface {
 	CreateRun(ctx context.Context, run workflow.Run) error
 	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
+	WorkflowNames(ctx context.Context, ids []string) (map[string]string, error)
 	HookSecret(ctx context.Context, key string) (string, time.Time, bool, error)
 	SetHookSecret(ctx context.Context, key, hash string, at time.Time) error
 }
@@ -404,17 +406,21 @@ func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := WorkflowRunList{Runs: make([]WorkflowRun, 0, len(runs))}
-	names := make(map[string]string)
+	ids := make([]string, 0, len(runs))
 	for _, run := range runs {
-		if names[run.WorkflowID] == "" {
-			d, err := h.store.GetWorkflow(r.Context(), run.WorkflowID)
-			if err != nil {
-				h.error(w, err)
-				return
-			}
-			names[run.WorkflowID] = d.Name
+		ids = append(ids, run.WorkflowID)
+	}
+	names, err := h.store.WorkflowNames(r.Context(), slices.Compact(slices.Sorted(slices.Values(ids))))
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	for _, run := range runs {
+		name, found := names[run.WorkflowID]
+		if !found {
+			name = "removed"
 		}
-		item := toRun(run, names[run.WorkflowID])
+		item := toRun(run, name)
 		if wantsSummary(r) {
 			item.Input, item.Error = brief(item.Input), brief(item.Error)
 		}

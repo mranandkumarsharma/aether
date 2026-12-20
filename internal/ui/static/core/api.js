@@ -2,7 +2,14 @@
 
 const KEY = "aether-session";
 
-export async function api(method, path, body) {
+// One redraw reads each address once: the screen and the sidebar share what
+// they ask for. Each reader gets its own copy. Writes, and waits for changes,
+// are never shared.
+let cycle = null;
+export const beginCycle = () => { cycle = new Map(); };
+export const endCycle = () => { cycle = null; };
+
+async function send(method, path, body) {
   const headers = { Authorization: "Aether-Session " + sessionStorage.getItem(KEY) };
   if (body) headers["Content-Type"] = "application/json";
   const res = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
@@ -10,6 +17,13 @@ export async function api(method, path, body) {
   if (res.status === 401) throw new Error("Signed out. Run ./scripts/start.sh again.");
   if (!res.ok) throw new Error(data.error ? data.error.message : "Request failed: " + res.status);
   return data;
+}
+
+export async function api(method, path, body) {
+  const shared = cycle && method === "GET" && !path.startsWith("/v1/changes");
+  if (!shared) return send(method, path, body);
+  if (!cycle.has(path)) cycle.set(path, send(method, path, body));
+  return structuredClone(await cycle.get(path));
 }
 
 export async function signIn() {

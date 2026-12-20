@@ -21,7 +21,7 @@ import (
 )
 
 // database is the one connection every area shares, with its transactions.
-type database struct{ db *sql.DB }
+type database struct{ db *conn }
 
 // Each area of the data has its own type, holding only its own queries. They
 // share the connection, so one transaction can still cover several tables: a
@@ -81,7 +81,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// One connection serializes writes, which suits a single-machine runtime.
 	db.SetMaxOpenConns(1)
 
-	shared := database{db}
+	shared := database{&conn{DB: db, changes: newChanges()}}
 	if err := shared.migrate(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -153,11 +153,23 @@ func (s database) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback() // A no-op after Commit.
+	// Rows changed on this transaction's connection, before and after: a
+	// transaction that only read is not a change.
+	var before, after int64
+	if err := tx.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&before); err != nil {
+		return fmt.Errorf("count changes: %w", err)
+	}
 	if err := fn(tx); err != nil {
 		return err
 	}
+	if err := tx.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&after); err != nil {
+		return fmt.Errorf("count changes: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
+	}
+	if after > before {
+		s.db.changes.bump()
 	}
 	return nil
 }

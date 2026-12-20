@@ -1,12 +1,9 @@
 // The counts beside Runs and Workflows in the sidebar: how many are waiting for
-// you, for an approval, an answer, or a check. Asked for at most every few
-// seconds, whatever screen is open.
+// you, for an approval, an answer, or a check. Read at each redraw, sharing
+// what the screen reads.
 
 import { api } from "../core/api.js";
 import { realRuns } from "../parts/agents.js";
-
-const EVERY_MS = 4000;
-let asked = 0;
 
 const NEEDS = ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"];
 
@@ -20,8 +17,6 @@ function show(view, n) {
 }
 
 export async function updateNav() {
-  if (Date.now() - asked < EVERY_MS) return;
-  asked = Date.now();
   try {
     const [{ executions }, { runs }] = await Promise.all(
       [api("GET", "/v1/executions?summary=true"), api("GET", "/v1/workflow-runs?summary=true")]);

@@ -147,12 +147,14 @@ def check(url, work):
         expect(page.locator("details.tool pre")).to_contain_text("Request:")
         step("approval, file written, tool details")
 
-        # A finished run is read once, and a tab that cannot be seen asks for nothing.
+        # A finished run is read once; with nothing changing the page waits to
+        # hear of a change rather than asking again; and a tab that cannot be
+        # seen asks for nothing.
         asked = []
         note = lambda request: asked.append(request.url)
         page.on("request", note)
         page.wait_for_timeout(3500)
-        assert asked and not [u for u in asked if "/v1/executions/exec_" in u], asked
+        assert not [u for u in asked if "/v1/executions/exec_" in u], asked
         page.evaluate('Object.defineProperty(document, "hidden", { configurable: true, get: () => true })')
         page.wait_for_timeout(500)
         asked.clear()

@@ -1,5 +1,6 @@
 // The page's three panes, and redrawing them as data changes.
 
+import { api, beginCycle, endCycle } from "./api.js";
 import { el } from "./dom.js";
 
 export const app = document.getElementById("app");
@@ -96,6 +97,7 @@ let busy = false, again = false;
 export async function refresh() {
   if (busy) { again = true; return; }
   busy = true;
+  beginCycle();
   try {
     await render();
     if (statusLine.dataset.offline) { statusLine.textContent = ""; delete statusLine.dataset.offline; }
@@ -103,11 +105,40 @@ export async function refresh() {
     statusLine.textContent = error.message;
     statusLine.dataset.offline = "1";
   }
+  endCycle();
   busy = false;
   if (again) { again = false; refresh(); }
 }
 
 // start shows what show() draws, and keeps it current.
+// SLOW_MS is how often the page redraws with nothing changed, so that times
+// such as "2 min ago" move on.
+const SLOW_MS = 30000;
+
+// watch waits for the daemon to say something changed, and redraws then. It
+// asks nothing while the tab cannot be seen.
+async function watch() {
+  let version = "";
+  for (;;) {
+    if (document.hidden) {
+      await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
+      continue;
+    }
+    try {
+      const now = (await api("GET", "/v1/changes?since=" + encodeURIComponent(version))).version;
+      if (now !== version) {
+        if (version) refresh();
+        version = now;
+      }
+    } catch {
+      // The daemon cannot be reached, or the session ended: the redraw says
+      // which, and the page tries again in a moment.
+      refresh();
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+}
+
 export function start(show) {
   render = show;
   window.addEventListener("hashchange", () => {
@@ -120,5 +151,6 @@ export function start(show) {
   // Nothing is asked for while the tab cannot be seen.
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 1500);
+  watch();
+  setInterval(() => { if (!document.hidden) refresh(); }, SLOW_MS);
 }

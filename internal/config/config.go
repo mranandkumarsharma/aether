@@ -41,6 +41,9 @@ func (c Config) Socket() string { return filepath.Join(c.Home, "aether.sock") }
 // MaxSocketPath is the longest socket path macOS accepts.
 const MaxSocketPath = 103
 
-func (c Config) Database() string  { return filepath.Join(c.Home, "aether.db") }
+func (c Config) Database() string { return filepath.Join(c.Home, "aether.db") }
+
+// Accounts is the database of the people who may sign in.
+func (c Config) Accounts() string  { return filepath.Join(c.Home, "accounts.db") }
 func (c Config) TokenFile() string { return filepath.Join(c.Home, "token") }
 func (c Config) LockFile() string  { return filepath.Join(c.Home, "aetherd.lock") }

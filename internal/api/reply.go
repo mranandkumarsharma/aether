@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"aether/internal/accounts"
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/inference"
@@ -41,15 +42,15 @@ func (h replier) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func (h replier) error(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, agent.ErrInvalid), errors.Is(err, inference.ErrUnknownProvider),
-		errors.Is(err, workflow.ErrInvalid):
+		errors.Is(err, workflow.ErrInvalid), errors.Is(err, accounts.ErrInvalid):
 		h.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, agent.ErrNotFound), errors.Is(err, execution.ErrNotFound),
 		errors.Is(err, execution.ErrApprovalNotFound), errors.Is(err, execution.ErrToolNotFound),
 		errors.Is(err, memory.ErrNotFound), errors.Is(err, workflow.ErrNotFound),
-		errors.Is(err, mcp.ErrServerNotFound):
+		errors.Is(err, mcp.ErrServerNotFound), errors.Is(err, accounts.ErrNotFound):
 		h.fail(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, agent.ErrExists), errors.Is(err, execution.ErrConflict),
-		errors.Is(err, workflow.ErrConflict):
+		errors.Is(err, workflow.ErrConflict), errors.Is(err, accounts.ErrExists):
 		h.fail(w, http.StatusConflict, "conflict", err.Error())
 	default:
 		h.log.Error("request failed", "error", err)

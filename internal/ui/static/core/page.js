@@ -1,6 +1,6 @@
 // The page's three panes, and redrawing them as data changes.
 
-import { api, beginCycle, endCycle } from "./api.js";
+import { api, beginCycle, endCycle, isSignedIn } from "./api.js";
 import { el } from "./dom.js";
 
 export const app = document.getElementById("app");
@@ -122,6 +122,12 @@ async function watch() {
   for (;;) {
     if (document.hidden) {
       await new Promise((resolve) => document.addEventListener("visibilitychange", resolve, { once: true }));
+      continue;
+    }
+    if (!isSignedIn()) {
+      // Nothing to wait for until someone signs in.
+      version = "";
+      await new Promise((resolve) => setTimeout(resolve, 1000));
       continue;
     }
     try {

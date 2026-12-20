@@ -47,7 +47,8 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 | `storage/sqlite` | Persistence, one type per area |
 | `memory` | Remembered facts, as a type |
 | `api` | HTTP handlers and wire types, one type per feature |
-| `ui` | Web page assets and browser sessions |
+| `ui` | Web page assets and browser sessions, each knowing whose it is |
+| `accounts` | The people who may sign in: names, roles (admin or member), PBKDF2 password hashes, in `accounts.db` |
 | `security` | Token, socket, and credential rules |
 | `config`, `id`, `text` | Settings, identifiers, safe display of text |
 
@@ -65,6 +66,7 @@ one feature cannot reach another's data.
 | `workflows.go` | `workflowAPI` | Workflows and their runs |
 | `connections.go` | `connectionAPI` | MCP servers |
 | `maintenance.go` | `maintenanceAPI` | Backups and deleting old runs |
+| `users.go` | `userAPI` | Signing in with a password (rate-limited), signing out, who am I, accounts for admins |
 
 A new endpoint goes in its feature's `routes()`. The `true` or `false` there
 says whether an ordinary dashboard session may call it.

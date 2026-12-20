@@ -14,7 +14,11 @@ async function send(method, path, body) {
   if (body) headers["Content-Type"] = "application/json";
   const res = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) throw new Error("Signed out. Run ./scripts/start.sh again.");
+  if (res.status === 401) {
+    // The session ended: the page shows the sign-in screen at its next redraw.
+    forgetSession();
+    throw new Error("Your session ended. Sign in again.");
+  }
   if (!res.ok) throw new Error(data.error ? data.error.message : "Request failed: " + res.status);
   return data;
 }
@@ -36,15 +40,47 @@ export async function signIn() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: match[1] }),
   });
-  if (res.ok) {
-    const { session, admin } = await res.json();
-    sessionStorage.setItem(KEY, session);
-    sessionStorage.setItem(KEY + "-admin", admin ? "1" : "");
-  }
+  if (res.ok) keepSession(await res.json());
 }
+
+function keepSession({ session, admin, user }) {
+  sessionStorage.setItem(KEY, session);
+  sessionStorage.setItem(KEY + "-admin", admin ? "1" : "");
+  sessionStorage.setItem(KEY + "-user", user || "");
+}
+
+function forgetSession() {
+  for (const k of [KEY, KEY + "-admin", KEY + "-user"]) sessionStorage.removeItem(k);
+}
+
+// signInWithPassword signs in with an account's name and password.
+export async function signInWithPassword(name, password) {
+  const res = await fetch("/v1/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ? data.error.message : "Could not sign in: " + res.status);
+  keepSession(data);
+}
+
+// signOut ends this browser's session.
+export async function signOut() {
+  try {
+    await send("POST", "/v1/logout");
+  } catch {
+    // Signed out either way.
+  }
+  forgetSession();
+}
+
+// renewSession keeps the new session given after a password change.
+export const renewSession = (data) => keepSession(data);
 
 export const isSignedIn = () => !!sessionStorage.getItem(KEY);
 export const isAdmin = () => !!sessionStorage.getItem(KEY + "-admin");
+export const userName = () => sessionStorage.getItem(KEY + "-user") || "owner";
 export const enc = encodeURIComponent;
 
 // allEvents returns the events after the given sequence number.

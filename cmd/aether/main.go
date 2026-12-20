@@ -22,6 +22,11 @@ const usage = `usage:
   aether run AGENT_NAME INPUT
   aether eval [-agent NAME ...] [-repeat N] [-json FILE] SUITE.json
   aether ui [-print] [-admin]
+  aether user list
+  aether user add [-admin] [-password-stdin] NAME
+  aether user passwd [-password-stdin] NAME
+  aether user disable|enable|remove NAME
+  aether user role NAME admin|member
   aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
   aether mcp list
   aether mcp tools NAME
@@ -96,6 +101,8 @@ func run(ctx context.Context, args []string) error {
 		return runEval(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "ui":
 		return openDashboard(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "user":
+		return runUser(ctx, args[1:])
 	case command == "agent create":
 		return createAgent(ctx, args[2:])
 	case command == "agent remove" && len(args) == 3:

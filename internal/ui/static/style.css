@@ -73,7 +73,33 @@ code { font:12px ui-monospace, "SF Mono", Menlo, monospace; background:var(--sof
 .ico { flex:none; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; opacity:.9; }
 #nav .count { margin-left:auto; min-width:20px; height:20px; padding:0 6px; border-radius:10px; display:grid; place-items:center;
   background:var(--wait); color:var(--wait-ink); font-size:11px; font-weight:700; }
-.foot { margin-top:auto; padding:8px 10px 2px; color:var(--muted); font-size:11.5px; display:flex; align-items:center; gap:7px; }
+.foot { margin-top:auto; padding:10px 6px 2px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px; display:flex; align-items:center; gap:6px; }
+#nav .foot a.me { flex:1; min-width:0; padding:6px 6px; gap:8px; font-size:12.5px; color:var(--fg-2); }
+#nav .foot a.me span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.foot #signout { min-height:0; padding:5px 8px; font-size:12px; }
+
+/* Signing in: the page is only the sign-in card. */
+#app.signedout { grid-template-columns:1fr; }
+#app.signedout #nav, #app.signedout #list { display:none; }
+#app.signedout #detail { grid-column:1; display:grid; place-items:center; }
+.signin { width:100%; max-width:380px; }
+.signincard { padding:30px 28px; }
+.signincard h1 { font-size:20px; margin:18px 0 4px; }
+.signincard label { margin:14px 0 0; }
+.signincard label input { margin-top:6px; }
+.signincard .wide { width:100%; margin-top:20px; }
+.signincard .notice:empty { display:none; }
+.signincard .notice { margin:12px 0 0; }
+.brand.big { padding:0; font-size:18px; }
+.signinfoot { text-align:center; margin-top:14px; }
+.userrow { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:12px; padding:11px 18px; border-top:1px solid var(--line); }
+.userrow.off { opacity:.6; }
+.userrow .who { display:flex; flex-direction:column; min-width:0; }
+.userrow .who .muted { font-size:12px; }
+.userrow .role { font-size:12px; font-weight:600; padding:2px 9px; border-radius:20px; background:var(--soft); color:var(--fg-2); }
+.userrow .role.admin { background:var(--brand-soft); color:var(--brand); }
+.userrow .acts { display:flex; gap:2px; flex-wrap:wrap; justify-content:flex-end; }
+.userrow button { min-height:0; padding:4px 8px; font-size:12.5px; }
 .foot .live { width:7px; height:7px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 3px var(--ok-soft); }
 
 #list { overflow:auto; background:var(--panel); border-right:1px solid var(--line); padding:14px 12px 24px; }

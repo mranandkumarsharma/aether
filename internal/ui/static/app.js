@@ -1,18 +1,31 @@
 // The web page: signs in, then shows the screen named in the address.
 
-import { isAdmin, isSignedIn, signIn } from "./core/api.js";
-import { app, forget, list, route, start } from "./core/page.js";
+import { isAdmin, isSignedIn, signIn, signOut, userName } from "./core/api.js";
+import { app, detail, forget, list, refresh, route, start } from "./core/page.js";
 import { showHome } from "./views/home.js";
 import { showRuns } from "./views/runs.js";
 import { showAgents } from "./views/agents.js";
 import { showWorkflows } from "./views/workflows.js";
 import { showConnections } from "./views/connections.js";
+import { showLogin } from "./views/login.js";
+import { showAccount, showUsers } from "./views/users.js";
 import { updateNav } from "./views/nav.js";
 
-const views = { home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections };
-const WIDE = ["home", "runs", "agents", "connections"];
+const views = {
+  home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections,
+  account: showAccount, users: showUsers,
+};
+const WIDE = ["home", "runs", "agents", "connections", "account", "users"];
 
 async function showCurrent() {
+  // With no session, the sign-in screen is all there is.
+  const signedIn = isSignedIn();
+  app.classList.toggle("signedout", !signedIn);
+  if (!signedIn) {
+    list.replaceChildren();
+    forget(list);
+    return showLogin();
+  }
   const { view, id } = route();
   const current = views[view] ? view : "home";
   // The workflow builder needs the whole width: its list of workflows is one
@@ -25,12 +38,20 @@ async function showCurrent() {
     list.replaceChildren();
     forget(list);
   }
-  document.getElementById("detail").classList.toggle("building", building);
+  detail.classList.toggle("building", building);
   for (const link of document.querySelectorAll("#nav a")) link.classList.toggle("on", link.hash === "#" + current);
-  if (!isSignedIn()) throw new Error("Not signed in. Run ./scripts/start.sh in a terminal.");
   document.getElementById("connections-link").hidden = !isAdmin();
+  document.getElementById("users-link").hidden = !isAdmin();
+  document.getElementById("who").textContent = userName();
   updateNav();
   await views[current](id);
 }
+
+document.getElementById("signout").addEventListener("click", async () => {
+  await signOut();
+  forget(detail);
+  location.hash = "home";
+  refresh();
+});
 
 signIn().then(() => start(showCurrent));

@@ -69,31 +69,57 @@ func TestExpiryAndBounds(t *testing.T) {
 	now := time.Now()
 	s.now = func() time.Time { return now }
 
-	code := s.NewCode(false)
+	code := s.NewCode("owner", false)
 	now = now.Add(codeLifetime)
 	if _, ok := s.Redeem(code); ok {
 		t.Fatal("redeemed an expired code")
 	}
-	session, ok := s.Redeem(s.NewCode(false))
-	if _, valid := s.Check(session); !ok || !valid {
-		t.Fatal("could not sign in")
+	session, ok := s.Redeem(s.NewCode("owner", false))
+	if who, valid := s.Check(session); !ok || !valid || who.User != "owner" || who.Admin {
+		t.Fatalf("could not sign in: %+v", who)
+	}
+	if _, again := s.Redeem(code); again {
+		t.Fatal("a code worked twice")
 	}
 	now = now.Add(sessionLifetime)
 	if _, valid := s.Check(session); valid {
 		t.Fatal("session did not expire")
 	}
-	if admin, _ := s.Check(session); admin {
-		t.Fatal("an ordinary session is not an admin")
-	}
-	privileged, _ := s.Redeem(s.NewCode(true))
-	if admin, ok := s.Check(privileged); !admin || !ok {
+	privileged, _ := s.Redeem(s.NewCode("owner", true))
+	if who, ok := s.Check(privileged); !who.Admin || !ok {
 		t.Fatal("admin session")
 	}
 	for range maxEntries * 2 {
 		now = now.Add(time.Millisecond)
-		s.NewCode(false)
+		s.NewCode("owner", false)
 	}
 	if len(s.codes) > maxEntries {
 		t.Fatalf("%d codes kept", len(s.codes))
+	}
+}
+
+func TestSessionsKnowTheirUserAndCanEnd(t *testing.T) {
+	s := NewSessions()
+	ana1, ana2, bo := s.Start("ana", false), s.Start("ana", false), s.Start("bo", true)
+	if who, ok := s.Check(bo); !ok || who != (Session{User: "bo", Admin: true}) {
+		t.Fatalf("bo = %+v", who)
+	}
+	s.End(ana1)
+	if _, ok := s.Check(ana1); ok {
+		t.Fatal("an ended session still works")
+	}
+	if _, ok := s.Check(ana2); !ok {
+		t.Fatal("ending one session ended another")
+	}
+	s.NewCode("ana", false)
+	s.EndFor("ana")
+	if _, ok := s.Check(ana2); ok {
+		t.Fatal("a user's sessions outlived EndFor")
+	}
+	if len(s.codes) != 0 {
+		t.Fatal("a user's codes outlived EndFor")
+	}
+	if _, ok := s.Check(bo); !ok {
+		t.Fatal("EndFor ended someone else's session")
 	}
 }

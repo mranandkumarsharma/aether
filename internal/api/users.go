@@ -1,0 +1,328 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"aether/internal/accounts"
+	"aether/internal/ui"
+)
+
+// accountStore is what signing in and managing accounts need.
+type accountStore interface {
+	List(ctx context.Context) ([]accounts.User, error)
+	Get(ctx context.Context, name string) (accounts.User, error)
+	Add(ctx context.Context, name, password string, role accounts.Role) (accounts.User, error)
+	SetPassword(ctx context.Context, name, password string) error
+	SetRole(ctx context.Context, name string, role accounts.Role) error
+	SetDisabled(ctx context.Context, name string, disabled bool) error
+	Remove(ctx context.Context, name string) error
+	Verify(ctx context.Context, name, password string) (accounts.User, error)
+}
+
+// Role is an account's role, admin or member.
+type Role = accounts.Role
+
+// LoginRequest signs in with a name and password.
+type LoginRequest struct {
+	Name     string `json:"name"`
+	Password string `json:"password"`
+}
+
+// Me is who a session is for.
+type Me struct {
+	Name        string        `json:"name"`
+	Role        accounts.Role `json:"role"`
+	Admin       bool          `json:"admin"`
+	HasPassword bool          `json:"has_password"`
+}
+
+// PasswordChange replaces the caller's password. Current may be empty only
+// when there is no password yet.
+type PasswordChange struct {
+	Current string `json:"current"`
+	New     string `json:"new"`
+}
+
+// UserList is every account.
+type UserList struct {
+	Users []accounts.User `json:"users"`
+}
+
+// NewUser makes an account.
+type NewUser struct {
+	Name     string        `json:"name"`
+	Password string        `json:"password"`
+	Role     accounts.Role `json:"role"`
+}
+
+// UserChange changes an account; what is absent stays.
+type UserChange struct {
+	Role     *accounts.Role `json:"role,omitempty"`
+	Disabled *bool          `json:"disabled,omitempty"`
+	Password *string        `json:"password,omitempty"`
+}
+
+type userAPI struct {
+	replier
+	accounts accountStore
+	sessions *ui.Sessions
+	limits   *loginLimits
+}
+
+func (h *userAPI) routes() []route {
+	return []route{
+		{"POST /v1/logout", h.logout, true},
+		{"GET /v1/me", h.me, true},
+		{"POST /v1/me/password", h.changePassword, true},
+		{"GET /v1/users", h.list, false},
+		{"POST /v1/users", h.add, false},
+		{"PATCH /v1/users/{name}", h.change, false},
+		{"DELETE /v1/users/{name}", h.remove, false},
+	}
+}
+
+// login needs no session: the password is the credential. Until each account
+// has data of its own, only admins may sign in.
+func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
+	if !fromDashboard(r) {
+		h.fail(w, http.StatusForbidden, "forbidden", "not a dashboard request")
+		return
+	}
+	var req LoginRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	keys := []string{"name:" + strings.ToLower(req.Name), "from:" + remoteHost(r)}
+	if wait := h.limits.wait(keys...); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again in "+wait.Round(time.Second).String())
+		return
+	}
+	u, err := h.accounts.Verify(r.Context(), req.Name, req.Password)
+	if errors.Is(err, accounts.ErrBadLogin) {
+		h.limits.failed(keys...)
+		h.fail(w, http.StatusUnauthorized, "unauthorized", err.Error())
+		return
+	}
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.limits.succeeded(keys...)
+	if !u.Admin() {
+		h.fail(w, http.StatusForbidden, "forbidden", "only admins can sign in until each account has agents and workflows of its own")
+		return
+	}
+	session := h.sessions.Start(u.Name, true)
+	h.respond(w, http.StatusCreated, UISession{Session: session, Admin: true, User: u.Name})
+}
+
+func sessionOf(r *http.Request) string {
+	session, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Aether-Session ")
+	return session
+}
+
+func (h *userAPI) logout(w http.ResponseWriter, r *http.Request) {
+	if session := sessionOf(r); session != "" {
+		h.sessions.End(session)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *userAPI) me(w http.ResponseWriter, r *http.Request) {
+	who := callerOf(r)
+	u, err := h.accounts.Get(r.Context(), who.User)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, Me{Name: u.Name, Role: u.Role, Admin: who.Admin, HasPassword: u.HasPassword})
+}
+
+func (h *userAPI) changePassword(w http.ResponseWriter, r *http.Request) {
+	var req PasswordChange
+	if !h.decode(w, r, &req) {
+		return
+	}
+	who := callerOf(r)
+	u, err := h.accounts.Get(r.Context(), who.User)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	if u.HasPassword {
+		keys := []string{"name:" + u.Name, "from:" + remoteHost(r)}
+		if wait := h.limits.wait(keys...); wait > 0 {
+			h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again later")
+			return
+		}
+		if _, err := h.accounts.Verify(r.Context(), u.Name, req.Current); err != nil {
+			h.limits.failed(keys...)
+			h.fail(w, http.StatusForbidden, "forbidden", "the current password is wrong")
+			return
+		}
+	}
+	if err := h.accounts.SetPassword(r.Context(), u.Name, req.New); err != nil {
+		h.error(w, err)
+		return
+	}
+	// Every other session of the account ends; this browser gets a new one.
+	h.sessions.EndFor(u.Name)
+	h.respond(w, http.StatusOK, UISession{Session: h.sessions.Start(u.Name, who.Admin), Admin: who.Admin, User: u.Name})
+}
+
+func (h *userAPI) list(w http.ResponseWriter, r *http.Request) {
+	all, err := h.accounts.List(r.Context())
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, UserList{Users: all})
+}
+
+func (h *userAPI) add(w http.ResponseWriter, r *http.Request) {
+	var req NewUser
+	if !h.decode(w, r, &req) {
+		return
+	}
+	if req.Role == "" {
+		req.Role = accounts.RoleMember
+	}
+	u, err := h.accounts.Add(r.Context(), req.Name, req.Password, req.Role)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusCreated, u)
+}
+
+func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
+	var req UserChange
+	if !h.decode(w, r, &req) {
+		return
+	}
+	name := r.PathValue("name")
+	ctx := r.Context()
+	if _, err := h.accounts.Get(ctx, name); err != nil {
+		h.error(w, err)
+		return
+	}
+	var err error
+	if req.Role != nil {
+		err = h.accounts.SetRole(ctx, name, *req.Role)
+	}
+	if err == nil && req.Disabled != nil {
+		err = h.accounts.SetDisabled(ctx, name, *req.Disabled)
+	}
+	if err == nil && req.Password != nil {
+		err = h.accounts.SetPassword(ctx, name, *req.Password)
+	}
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	// What a session may do was settled when it began: end them all.
+	h.sessions.EndFor(name)
+	u, err := h.accounts.Get(ctx, name)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, u)
+}
+
+func (h *userAPI) remove(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := h.accounts.Remove(r.Context(), name); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.sessions.EndFor(name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func remoteHost(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// loginLimits slows down guessing: after a few wrong passwords for a name, or
+// from one address, each further try waits longer, up to a quarter of an hour.
+type loginLimits struct {
+	mu    sync.Mutex
+	fails map[string]loginFailures
+	now   func() time.Time
+}
+
+type loginFailures struct {
+	count int
+	last  time.Time
+}
+
+const (
+	freeTries   = 5
+	firstWait   = 30 * time.Second
+	longestWait = 15 * time.Minute
+	maxTracked  = 10000
+)
+
+func newLoginLimits() *loginLimits {
+	return &loginLimits{fails: map[string]loginFailures{}, now: time.Now}
+}
+
+func (l *loginLimits) wait(keys ...string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var longest time.Duration
+	for _, k := range keys {
+		f := l.fails[k]
+		if f.count < freeTries {
+			continue
+		}
+		lock := firstWait << min(f.count-freeTries, 10)
+		lock = min(lock, longestWait)
+		if left := f.last.Add(lock).Sub(l.now()); left > longest {
+			longest = left
+		}
+	}
+	return longest
+}
+
+func (l *loginLimits) failed(keys ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if len(l.fails) >= maxTracked {
+		for k, f := range l.fails {
+			if now.Sub(f.last) > longestWait {
+				delete(l.fails, k)
+			}
+		}
+	}
+	for _, k := range keys {
+		f := l.fails[k]
+		// A quiet quarter of an hour starts the count again.
+		if now.Sub(f.last) > longestWait {
+			f.count = 0
+		}
+		l.fails[k] = loginFailures{count: f.count + 1, last: now}
+	}
+}
+
+func (l *loginLimits) succeeded(keys ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, k := range keys {
+		delete(l.fails, k)
+	}
+}

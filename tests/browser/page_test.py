@@ -68,7 +68,9 @@ def check(url, work):
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         # Which section was going, and where in the page's code, say what to fix.
         page.on("pageerror", lambda e: problems.append(f"page error after '{passed[0]}': {e}\n{e.stack}"))
-        page.on("console", lambda m: m.type == "error" and problems.append(f"console: {m.text} {m.location.get('url')}"))
+        # A refused sign-in is meant to fail, and the browser logs it as an error.
+        expected = lambda m: "Failed to load resource" in m.text and m.location.get("url", "").endswith("/v1/login")
+        page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console: {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
         page.route(re.compile(r".*/v1/(agents|executions).*"), show_test_models)
         base = url.split("#")[0]
@@ -546,6 +548,27 @@ def check(url, work):
         expect(page.get_by_role("heading", name="Agents")).to_be_visible()
         expect(page.locator(".card h2", has_text="echoer")).to_have_count(0)
         step("removed an agent")
+
+        # Accounts: an admin adds one; signing out shows the sign-in page, which
+        # refuses a wrong password and takes the right one.
+        page.goto(base + "#users")
+        expect(page.get_by_role("heading", name="Accounts")).to_be_visible()
+        page.get_by_label("New account's name").fill("ana")
+        page.get_by_label("New account's password").fill("ana has a long password")
+        page.get_by_label("Role").select_option("admin")
+        page.get_by_role("button", name="Add account").click()
+        expect(page.locator(".userrow", has_text="ana")).to_be_visible()
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+        page.get_by_label("Name").fill("ana")
+        page.get_by_label("Password").fill("not the password")
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.get_by_text("wrong name or password")).to_be_visible()
+        page.get_by_label("Password").fill("ana has a long password")
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#who")).to_have_text("ana")
+        expect(page).to_have_url(re.compile(r"#home$"))
+        step("accounts: add one, sign out, sign in with a password")
         browser.close()
     return problems
 

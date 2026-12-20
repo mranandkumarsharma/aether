@@ -69,11 +69,14 @@ type Server struct {
 	Address string
 	// Sessions enables the dashboard when set.
 	Sessions *ui.Sessions
+	// Accounts are the people who may sign in with a password.
+	Accounts accountStore
 
 	// The features are built once, so that every handler shares their state.
 	build sync.Once
 	table []route
 	hook  http.HandlerFunc
+	login http.HandlerFunc
 }
 
 func (s *Server) reply() replier { return replier{s.Log} }

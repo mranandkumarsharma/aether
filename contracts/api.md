@@ -27,6 +27,36 @@ program names without a folder are resolved by the daemon.
 `Host` and same `Origin`, and only for reading, starting and cancelling
 executions, decisions, and reconciliation. Other endpoints return `403`.
 
+### Accounts and passwords
+
+The people who may sign in are kept in `$AETHER_HOME/accounts.db`, with a role,
+`admin` or `member`, and a PBKDF2-HMAC-SHA256 hash of their password (600,000
+iterations, a random salt each). The `owner` account, the person whose Mac this
+is, always exists, is always an admin, and cannot be disabled or removed; the
+token and `aether ui` codes act as the owner.
+
+| Method and path | Who | Body | Success |
+| --------------- | --- | ---- | ------- |
+| `POST /v1/login` | anyone, from the page | `{name, password}` | `201` `{session, admin, user}` |
+| `POST /v1/logout` | any session | | `204` |
+| `GET /v1/me` | any session | | `200` `{name, role, admin, has_password}` |
+| `POST /v1/me/password` | any session | `{current, new}`; `current` may be empty when there is no password yet | `200` a new `{session, admin, user}`; every other session of the account ends |
+| `GET /v1/users` | admin | | `200` `{users}` |
+| `POST /v1/users` | admin | `{name, password, role}` | `201` the account |
+| `PATCH /v1/users/{name}` | admin | `{role?, disabled?, password?}` | `200` the account; its sessions end |
+| `DELETE /v1/users/{name}` | admin | | `204`; its sessions end |
+
+-   A name is 2 to 32 lower-case letters, digits, `-` or `_`, starting with a
+    letter; a password is at least 12 characters.
+-   A wrong name, a wrong password, a disabled account, and one with no
+    password all get the same `401` "wrong name or password", in about the
+    same time. After 5 wrong passwords for a name or from an address, each
+    further try waits 30 s, doubling up to 15 minutes (`429` with
+    `Retry-After`); a success clears the count.
+-   Signing in works only from the page (a loopback `Host`, the same
+    `Origin`). Until each account has data of its own, only admins may sign in
+    (`403` for a member).
+
 ## MCP servers
 
 All token only.

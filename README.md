@@ -183,6 +183,24 @@ It never approves anything. See [docs/evals.md](docs/evals.md).
 -   **Workflows:** build steps with branches, loops, and waits, set a timer, run them, and approve along the way.
 -   **Agents:** see what each may do. Create, edit, and remove them.
 -   **Connections:** add and remove MCP servers.
+-   **Users** (admins): add accounts, make them admins or members, reset
+    passwords, disable or remove them. **Account:** change your password.
+
+### Accounts
+
+On this Mac, `aether ui` signs you in as the owner. Others sign in on the page
+with a name and password that an admin gives them:
+
+```bash
+./bin/aether user add -admin ana        # asks for a password twice
+./bin/aether user add bo                # a member
+./bin/aether user list
+./bin/aether user passwd ana | disable bo | remove bo | role bo admin
+```
+
+Passwords are stored only as PBKDF2 hashes in `~/.aether/accounts.db`; wrong
+guesses are slowed down. Members cannot sign in yet: they will once each
+account has agents and workflows of its own.
 
 Creating, editing, removing, and connections need `aether ui -admin`, which
 `start.sh` uses. Anyone holding that session can run programs as you, so use it

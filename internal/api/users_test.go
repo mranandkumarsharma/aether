@@ -1,0 +1,292 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"aether/internal/accounts"
+)
+
+// people is an account store in memory, with plain passwords, for tests.
+type people struct {
+	mu    sync.Mutex
+	users map[string]accounts.User
+	pass  map[string]string
+}
+
+func newPeople() *people {
+	return &people{users: map[string]accounts.User{accounts.Owner: {Name: accounts.Owner, Role: accounts.RoleAdmin}}, pass: map[string]string{}}
+}
+
+func (p *people) List(context.Context) ([]accounts.User, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []accounts.User
+	for _, u := range p.users {
+		out = append(out, u)
+	}
+	return out, nil
+}
+func (p *people) Get(_ context.Context, name string) (accounts.User, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u, ok := p.users[name]
+	if !ok {
+		return u, accounts.ErrNotFound
+	}
+	u.HasPassword = p.pass[name] != ""
+	return u, nil
+}
+func (p *people) Add(_ context.Context, name, password string, role accounts.Role) (accounts.User, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := accounts.CheckPassword(password); err != nil {
+		return accounts.User{}, err
+	}
+	if _, ok := p.users[name]; ok {
+		return accounts.User{}, accounts.ErrExists
+	}
+	p.users[name], p.pass[name] = accounts.User{Name: name, Role: role}, password
+	return p.users[name], nil
+}
+func (p *people) SetPassword(_ context.Context, name, password string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := accounts.CheckPassword(password); err != nil {
+		return err
+	}
+	p.pass[name] = password
+	return nil
+}
+func (p *people) SetRole(_ context.Context, name string, role accounts.Role) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u := p.users[name]
+	u.Role = role
+	p.users[name] = u
+	return nil
+}
+func (p *people) SetDisabled(_ context.Context, name string, disabled bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u := p.users[name]
+	u.Disabled = disabled
+	p.users[name] = u
+	return nil
+}
+func (p *people) Remove(_ context.Context, name string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if name == accounts.Owner {
+		return accounts.ErrInvalid
+	}
+	delete(p.users, name)
+	return nil
+}
+func (p *people) Verify(_ context.Context, name, password string) (accounts.User, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u, ok := p.users[name]
+	if !ok || p.pass[name] == "" || p.pass[name] != password || u.Disabled {
+		return accounts.User{}, accounts.ErrBadLogin
+	}
+	return u, nil
+}
+
+// fromPage sends a request as the page would, with a session if given.
+func fromPage(h http.Handler, method, path, session, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host = "127.0.0.1:7878"
+	if session != "" {
+		req.Header.Set("Authorization", "Aether-Session "+session)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSigningInWithAPassword(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	s.Accounts = p
+	h := s.Handler()
+	ctx := context.Background()
+	if _, err := p.Add(ctx, "ana", "ana's long password", accounts.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Add(ctx, "bo", "bo's long password", accounts.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+
+	// Right password: a session that knows who it is.
+	signed := decodeAs[UISession](t, fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"ana's long password"}`), http.StatusCreated)
+	if signed.User != "ana" || !signed.Admin || signed.Session == "" {
+		t.Fatalf("session = %+v", signed)
+	}
+	me := decodeAs[Me](t, fromPage(h, "GET", "/v1/me", signed.Session, ""), http.StatusOK)
+	if me.Name != "ana" || !me.Admin || !me.HasPassword {
+		t.Fatalf("me = %+v", me)
+	}
+	// Wrong password, unknown name: the same refusal.
+	for _, body := range []string{`{"name":"ana","password":"wrong"}`, `{"name":"nobody","password":"ana's long password"}`} {
+		if rec := fromPage(h, "POST", "/v1/login", "", body); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "wrong name or password") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	// Until accounts have their own data, members cannot sign in.
+	if rec := fromPage(h, "POST", "/v1/login", "", `{"name":"bo","password":"bo's long password"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("a member signed in: %d %s", rec.Code, rec.Body)
+	}
+	// A page on another site cannot sign in.
+	req := httptest.NewRequest("POST", "/v1/login", strings.NewReader(`{"name":"ana","password":"ana's long password"}`))
+	req.Host, req.Header["Origin"] = "127.0.0.1:7878", []string{"http://evil.example"}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("signed in from another site: %d", rec.Code)
+	}
+
+	// Signing out ends the session.
+	if rec := fromPage(h, "POST", "/v1/logout", signed.Session, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout: %d", rec.Code)
+	}
+	if rec := fromPage(h, "GET", "/v1/me", signed.Session, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("an ended session still works: %d", rec.Code)
+	}
+}
+
+func TestGuessingPasswordsIsSlowedDown(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	s.Accounts = p
+	h := s.Handler()
+	p.Add(context.Background(), "ana", "ana's long password", accounts.RoleAdmin)
+	for range freeTries {
+		fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"guess"}`)
+	}
+	rec := fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"ana's long password"}`)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("after %d guesses: %d %s", freeTries, rec.Code, rec.Body)
+	}
+
+	// The wait grows with each guess, up to a limit, and success clears it.
+	l := newLoginLimits()
+	now := time.Now()
+	l.now = func() time.Time { return now }
+	for range freeTries {
+		l.failed("k")
+	}
+	first := l.wait("k")
+	l.failed("k")
+	if second := l.wait("k"); first != firstWait || second != 2*firstWait {
+		t.Errorf("waits %s then %s", first, second)
+	}
+	for range 20 {
+		l.failed("k")
+	}
+	if w := l.wait("k"); w != longestWait {
+		t.Errorf("longest wait %s", w)
+	}
+	now = now.Add(longestWait + time.Second)
+	if w := l.wait("k"); w != 0 {
+		t.Errorf("still waiting after the lock: %s", w)
+	}
+	l.succeeded("k")
+	if len(l.fails) != 0 {
+		t.Error("success did not clear the count")
+	}
+}
+
+func TestAdminsManageAccounts(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	s.Accounts = p
+	h := s.Handler()
+	// The token is the owner: it may manage accounts.
+	made := decodeAs[accounts.User](t, call(h, "POST", "/v1/users", "secret", `{"name":"cy","password":"cy's long password","role":"admin"}`), http.StatusCreated)
+	if made.Name != "cy" || !made.Admin() {
+		t.Fatalf("made = %+v", made)
+	}
+	if rec := call(h, "POST", "/v1/users", "secret", `{"name":"cy","password":"another long one","role":"admin"}`); rec.Code != http.StatusConflict {
+		t.Errorf("a second cy: %d", rec.Code)
+	}
+	if rec := call(h, "POST", "/v1/users", "secret", `{"name":"dee","password":"short"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a short password: %d", rec.Code)
+	}
+	cy := decodeAs[UISession](t, fromPage(h, "POST", "/v1/login", "", `{"name":"cy","password":"cy's long password"}`), http.StatusCreated)
+
+	// A session that is not an admin's may not manage accounts.
+	code := decodeAs[UICode](t, call(h, "POST", "/v1/ui/codes", "secret", `{}`), http.StatusCreated)
+	plain := decodeAs[UISession](t, fromPage(h, "POST", "/v1/ui/sessions", "", `{"code":"`+code.Code+`"}`), http.StatusCreated)
+	if plain.User != accounts.Owner || plain.Admin {
+		t.Fatalf("code session = %+v", plain)
+	}
+	if rec := fromPage(h, "GET", "/v1/users", plain.Session, ""); rec.Code != http.StatusForbidden {
+		t.Errorf("a plain session listed accounts: %d", rec.Code)
+	}
+	list := decodeAs[UserList](t, fromPage(h, "GET", "/v1/users", cy.Session, ""), http.StatusOK)
+	if len(list.Users) != 2 {
+		t.Fatalf("users = %+v", list.Users)
+	}
+
+	// Disabling an account ends its sessions at once.
+	call(h, "POST", "/v1/users", "secret", `{"name":"eve","password":"eve's long password","role":"admin"}`)
+	eve := decodeAs[UISession](t, fromPage(h, "POST", "/v1/login", "", `{"name":"eve","password":"eve's long password"}`), http.StatusCreated)
+	changed := decodeAs[accounts.User](t, fromPage(h, "PATCH", "/v1/users/eve", cy.Session, `{"disabled":true}`), http.StatusOK)
+	if !changed.Disabled {
+		t.Fatalf("eve = %+v", changed)
+	}
+	if rec := fromPage(h, "GET", "/v1/me", eve.Session, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("a disabled account's session still works: %d", rec.Code)
+	}
+	if rec := fromPage(h, "POST", "/v1/login", "", `{"name":"eve","password":"eve's long password"}`); rec.Code != http.StatusUnauthorized {
+		t.Errorf("a disabled account signed in: %d", rec.Code)
+	}
+	if rec := fromPage(h, "DELETE", "/v1/users/"+accounts.Owner, cy.Session, ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("removed the owner: %d", rec.Code)
+	}
+	if rec := fromPage(h, "DELETE", "/v1/users/eve", cy.Session, ""); rec.Code != http.StatusNoContent {
+		t.Errorf("remove eve: %d", rec.Code)
+	}
+	if rec := fromPage(h, "PATCH", "/v1/users/eve", cy.Session, `{"disabled":false}`); rec.Code != http.StatusNotFound {
+		t.Errorf("changed a removed account: %d", rec.Code)
+	}
+}
+
+func TestChangingYourOwnPassword(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	s.Accounts = p
+	h := s.Handler()
+	p.Add(context.Background(), "ana", "ana's long password", accounts.RoleAdmin)
+	first := decodeAs[UISession](t, fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"ana's long password"}`), http.StatusCreated)
+	second := decodeAs[UISession](t, fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"ana's long password"}`), http.StatusCreated)
+	if rec := fromPage(h, "POST", "/v1/me/password", first.Session, `{"current":"wrong","new":"a brand new password"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("changed with a wrong current password: %d", rec.Code)
+	}
+	fresh := decodeAs[UISession](t, fromPage(h, "POST", "/v1/me/password", first.Session,
+		`{"current":"ana's long password","new":"a brand new password"}`), http.StatusOK)
+	// Every older session ends; the new one works.
+	for _, old := range []string{first.Session, second.Session} {
+		if rec := fromPage(h, "GET", "/v1/me", old, ""); rec.Code != http.StatusUnauthorized {
+			t.Errorf("an old session still works: %d", rec.Code)
+		}
+	}
+	if rec := fromPage(h, "GET", "/v1/me", fresh.Session, ""); rec.Code != http.StatusOK {
+		t.Errorf("the new session does not work: %d", rec.Code)
+	}
+	// The owner, signed in from this Mac, sets a first password without one.
+	code := decodeAs[UICode](t, call(h, "POST", "/v1/ui/codes", "secret", `{"admin":true}`), http.StatusCreated)
+	owner := decodeAs[UISession](t, fromPage(h, "POST", "/v1/ui/sessions", "", `{"code":"`+code.Code+`"}`), http.StatusCreated)
+	if rec := fromPage(h, "POST", "/v1/me/password", owner.Session, `{"new":"the owner's password"}`); rec.Code != http.StatusOK {
+		t.Fatalf("the owner could not set a first password: %d %s", rec.Code, rec.Body)
+	}
+	if rec := fromPage(h, "POST", "/v1/login", "", `{"name":"owner","password":"the owner's password"}`); rec.Code != http.StatusCreated {
+		t.Errorf("the owner could not sign in with it: %d", rec.Code)
+	}
+}

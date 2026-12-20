@@ -1,26 +1,46 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
 	"strings"
 
+	"aether/internal/accounts"
 	"aether/internal/security"
+	"aether/internal/ui"
 )
+
+// callerKey finds, in a request's context, who is calling.
+type callerKey struct{}
+
+// callerOf returns who made a request: the token is the owner, an admin; a
+// browser is whoever its session is for.
+func callerOf(r *http.Request) ui.Session {
+	who, _ := r.Context().Value(callerKey{}).(ui.Session)
+	return who
+}
+
+func withCaller(r *http.Request, who ui.Session) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), callerKey{}, who))
+}
 
 func (s *Server) authenticate(token, browser, admin *http.ServeMux) http.Handler {
 	want := []byte("Bearer " + s.Token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		if s.Token != "" && subtle.ConstantTimeCompare([]byte(header), want) == 1 {
-			token.ServeHTTP(w, r)
+			token.ServeHTTP(w, withCaller(r, ui.Session{User: accounts.Owner, Admin: true}))
 			return
 		}
 		session, ok := strings.CutPrefix(header, "Aether-Session ")
-		var privileged, valid bool
+		var who ui.Session
+		var valid bool
 		if ok && s.Sessions != nil {
-			privileged, valid = s.Sessions.Check(session)
+			who, valid = s.Sessions.Check(session)
 		}
+		privileged := who.Admin
+		r = withCaller(r, who)
 		if !valid || !fromDashboard(r) {
 			s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
 			return
@@ -53,7 +73,7 @@ func (s *Server) newCode(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !s.reply().decode(w, r, &req) {
 		return
 	}
-	code := s.Sessions.NewCode(req.Admin)
+	code := s.Sessions.NewCode(accounts.Owner, req.Admin)
 	s.reply().respond(w, http.StatusCreated, UICode{Code: code, URL: "http://" + s.Address + "/ui/#code=" + code})
 }
 
@@ -72,6 +92,6 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 		s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "that code is no longer valid; run: aether ui")
 		return
 	}
-	admin, _ := s.Sessions.Check(session)
-	s.reply().respond(w, http.StatusCreated, UISession{Session: session, Admin: admin})
+	who, _ := s.Sessions.Check(session)
+	s.reply().respond(w, http.StatusCreated, UISession{Session: session, Admin: who.Admin, User: who.User})
 }

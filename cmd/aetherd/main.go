@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"aether/internal/accounts"
 	"aether/internal/api"
 	"aether/internal/attention"
 	"aether/internal/config"
@@ -103,6 +104,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer store.Close()
+	people, err := accounts.Open(ctx, cfg.Accounts())
+	if err != nil {
+		return err
+	}
+	defer people.Close()
 
 	providers := inference.Registry{
 		"groq":   groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
@@ -146,7 +152,7 @@ func run(log *slog.Logger) error {
 		Store: store, Engine: engine, Scheduler: sched,
 		Providers: providers, Tools: toolRuntime, Token: token, Log: log,
 		// Event streams end when shutdown begins.
-		Stop: ctx.Done(), Sessions: ui.NewSessions(), Workflows: flows,
+		Stop: ctx.Done(), Sessions: ui.NewSessions(), Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(),
 	}
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())

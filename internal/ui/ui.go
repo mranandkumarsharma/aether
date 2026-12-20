@@ -18,7 +18,7 @@ var static embed.FS
 const (
 	codeLifetime    = time.Minute
 	sessionLifetime = 12 * time.Hour
-	maxEntries      = 50
+	maxEntries      = 500
 )
 
 // Handler serves the dashboard under /ui/. Its pages hold no data; they call
@@ -41,22 +41,29 @@ func Handler() http.Handler {
 	})
 }
 
-// Sessions exchanges single-use codes for browser sessions. Both live only in
-// memory, so restarting the daemon signs every browser out.
+// Sessions exchanges single-use codes, and checked passwords, for browser
+// sessions. Each session knows whose it is. All live only in memory, so
+// restarting the daemon signs every browser out.
 type Sessions struct {
 	mu       sync.Mutex
-	codes    map[string]time.Time
-	sessions map[string]time.Time
-	// admin marks the codes and sessions that may also grant access.
-	admin map[string]bool
-	now   func() time.Time
+	codes    map[string]entry
+	sessions map[string]entry
+	now      func() time.Time
+}
+
+// Session is who a browser signed in as, and whether they may manage Aether.
+type Session struct {
+	User  string
+	Admin bool
+}
+
+type entry struct {
+	Session
+	expires time.Time
 }
 
 func NewSessions() *Sessions {
-	return &Sessions{
-		codes: map[string]time.Time{}, sessions: map[string]time.Time{},
-		admin: map[string]bool{}, now: time.Now,
-	}
+	return &Sessions{codes: map[string]entry{}, sessions: map[string]entry{}, now: time.Now}
 }
 
 func secret() string {
@@ -65,14 +72,15 @@ func secret() string {
 	return hex.EncodeToString(b[:])
 }
 
-// add stores a new secret, dropping expired entries and then the oldest.
-func (s *Sessions) add(entries map[string]time.Time, lifetime time.Duration) string {
+// add stores a new secret, after dropping expired ones and, when full, the
+// one that expires first.
+func (s *Sessions) add(entries map[string]entry, who Session, lifetime time.Duration) string {
 	now := s.now()
 	oldest := ""
-	for key, expires := range entries {
-		if !now.Before(expires) {
+	for key, e := range entries {
+		if !now.Before(e.expires) {
 			delete(entries, key)
-		} else if oldest == "" || expires.Before(entries[oldest]) {
+		} else if oldest == "" || e.expires.Before(entries[oldest].expires) {
 			oldest = key
 		}
 	}
@@ -80,44 +88,67 @@ func (s *Sessions) add(entries map[string]time.Time, lifetime time.Duration) str
 		delete(entries, oldest)
 	}
 	value := secret()
-	entries[value] = now.Add(lifetime)
+	entries[value] = entry{Session: who, expires: now.Add(lifetime)}
 	return value
 }
 
-// NewCode returns a code that can be redeemed once, shortly. The session it
-// yields may grant access only if admin is true.
-func (s *Sessions) NewCode(admin bool) string {
+// NewCode makes a single-use code that signs a browser in as user.
+func (s *Sessions) NewCode(user string, admin bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	code := s.add(s.codes, codeLifetime)
-	s.admin[code] = admin
-	return code
+	return s.add(s.codes, Session{User: user, Admin: admin}, codeLifetime)
 }
 
-// Redeem consumes a code and returns a session.
+// Redeem exchanges a code, once, for a session.
 func (s *Sessions) Redeem(code string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	expires, ok := s.codes[code]
-	admin := s.admin[code]
+	e, ok := s.codes[code]
 	delete(s.codes, code)
-	delete(s.admin, code)
-	if !ok || !s.now().Before(expires) {
+	if !ok || !s.now().Before(e.expires) {
 		return "", false
 	}
-	session := s.add(s.sessions, sessionLifetime)
-	s.admin[session] = admin
-	return session, true
+	return s.add(s.sessions, e.Session, sessionLifetime), true
 }
 
-// Check reports whether a session exists and has not expired, and whether it
-// may grant access.
-func (s *Sessions) Check(session string) (admin, ok bool) {
+// Start makes a session for someone whose password was checked.
+func (s *Sessions) Start(user string, admin bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	expires, found := s.sessions[session]
-	if !found || !s.now().Before(expires) {
-		return false, false
+	return s.add(s.sessions, Session{User: user, Admin: admin}, sessionLifetime)
+}
+
+// Check returns whose a session is, if it is current.
+func (s *Sessions) Check(session string) (Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, found := s.sessions[session]
+	if !found || !s.now().Before(e.expires) {
+		return Session{}, false
 	}
-	return s.admin[session], true
+	return e.Session, true
+}
+
+// End signs one session out.
+func (s *Sessions) End(session string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, session)
+}
+
+// EndFor signs out every session of a user, as when the account is disabled,
+// removed, changes role, or changes password.
+func (s *Sessions) EndFor(user string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, e := range s.sessions {
+		if e.User == user {
+			delete(s.sessions, key)
+		}
+	}
+	for key, e := range s.codes {
+		if e.User == user {
+			delete(s.codes, key)
+		}
+	}
 }

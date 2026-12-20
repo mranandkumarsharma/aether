@@ -31,8 +31,13 @@ func (s *Server) routes() []route {
 		maintenance := &maintenanceAPI{replier: reply, store: s.Store}
 		stats := &statsAPI{replier: reply, store: s.Store}
 		changes := &changeAPI{replier: reply, store: s.Store, stop: s.Stop}
+		var users []route
+		if s.Accounts != nil && s.Sessions != nil {
+			people := &userAPI{replier: reply, accounts: s.Accounts, sessions: s.Sessions, limits: newLoginLimits()}
+			users, s.login = people.routes(), people.login
+		}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
-			maintenance.routes(), stats.routes(), changes.routes(),
+			maintenance.routes(), stats.routes(), changes.routes(), users,
 			[]route{{"POST /v1/ui/codes", s.newCode, false}})
 	})
 	return s.table
@@ -72,6 +77,10 @@ func (s *Server) Handler() http.Handler {
 	if s.Sessions != nil {
 		root.Handle("GET /ui/", ui.Handler())
 		root.HandleFunc("POST /v1/ui/sessions", s.newSession)
+		if s.login != nil {
+			// A password is the credential, so signing in needs no session.
+			root.HandleFunc("POST /v1/login", s.login)
+		}
 	}
 	// A webhook's secret is its only key, so it needs no session or token.
 	root.HandleFunc("POST /v1/hooks/{workflow}/{trigger}", s.hook)

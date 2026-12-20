@@ -33,7 +33,7 @@ function loginForm() {
   };
   go.addEventListener("click", submit);
   for (const box of [name, password]) box.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
-  form = el("div", { class: "signin" },
+  const node = el("div", { class: "signin" },
     el("div", { class: "card signincard" },
       el("div", { class: "brand big" }, el("span", { class: "logo" }, "æ"), el("span", {}, "Aether")),
       el("h1", {}, "Sign in to Aether"),
@@ -41,8 +41,10 @@ function loginForm() {
       el("label", {}, "Name", name), el("label", {}, "Password", password),
       go, problem),
     el("p", { class: "muted signinfoot" }, "On this Mac, run ", el("code", {}, "aether ui"), " to sign in as the owner. Ask an admin for an account."));
-  requestAnimationFrame(() => name.focus());
-  return form;
+  // The cursor starts in Name, unless someone is already typing in the form.
+  requestAnimationFrame(() => { if (!node.contains(document.activeElement)) name.focus(); });
+  form = node;
+  return node;
 }
 
 export function showLogin() {

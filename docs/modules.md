@@ -73,7 +73,7 @@ one feature cannot reach another's data.
 | `connections.go` | `connectionAPI` | MCP servers |
 | `maintenance.go` | `maintenanceAPI` | Backups and deleting old runs |
 | `users.go` | `userAPI` | Signing in with a password (rate-limited), signing out, who am I, accounts for admins |
-| `audit.go` | `auditAPI` | Reading the audit log (admins: every account; others: their own) and checking its chain of hashes |
+| `audit.go` | `auditAPI` | Reading the audit log and checking its chain of hashes, for admins only |
 | `members.go` | | What is never a member's (Python tools, MCP), and folder triggers within their grants |
 
 A new endpoint goes in its feature's `routes()`. The `true` or `false` there

@@ -77,17 +77,10 @@ func TestTheAuditLogRecordsWhoDidWhat(t *testing.T) {
 		t.Errorf("the account change was not recorded: %+v", e)
 	}
 
-	// A member reads only the entries about their own account, whatever they ask for.
-	mine := decodeAs[AuditList](t, fromPage(h, "GET", "/v1/audit?account=ana", bo, ""), http.StatusOK)
-	if len(mine.Events) == 0 {
-		t.Fatal("bo sees nothing about his own account")
+	// The log is for admins only, as is checking its chain.
+	if rec := fromPage(h, "GET", "/v1/audit", bo, ""); rec.Code != http.StatusForbidden {
+		t.Errorf("a member read the audit log: %d", rec.Code)
 	}
-	for _, e := range mine.Events {
-		if e.Account != "bo" {
-			t.Errorf("bo sees an entry about %s: %+v", e.Account, e)
-		}
-	}
-	// The chain is checked by admins only.
 	if rec := fromPage(h, "GET", "/v1/audit/verify", bo, ""); rec.Code != http.StatusForbidden {
 		t.Errorf("a member checked the chain: %d", rec.Code)
 	}

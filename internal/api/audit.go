@@ -63,13 +63,13 @@ func (h *auditAPI) routes() []route {
 		return nil
 	}
 	return []route{
-		{"GET /v1/audit", h.list, true},
+		{"GET /v1/audit", h.list, false},
 		{"GET /v1/audit/verify", h.verify, false},
 	}
 }
 
-// list shows an admin every entry, and anyone else the entries about their
-// own account.
+// list shows entries, to admins only: the routes of members and of the
+// owner's plain browser session leave it out.
 func (h *auditAPI) list(w http.ResponseWriter, r *http.Request) {
 	q := audit.Query{Account: r.URL.Query().Get("account"), Action: r.URL.Query().Get("action")}
 	var err error
@@ -85,8 +85,9 @@ func (h *auditAPI) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if who := callerOf(r); !who.Admin {
-		q.Account = who.User
+	if !callerOf(r).Admin {
+		h.fail(w, http.StatusForbidden, "forbidden", "the audit log is for admins")
+		return
 	}
 	q.Limit = min(max(q.Limit, 0), 200)
 	if q.Limit == 0 {

@@ -108,15 +108,14 @@ about), `actor` (an account, `agent NAME`, or empty when unknown), `action`,
 `detail`, and `from` (the client's address). A tool call's arguments are not
 recorded.
 
--   `GET /v1/audit?action=&account=&before=&limit=`: entries, newest first,
-	at most 200 a page; `before` in the reply asks for the next, older page.
-	Admins see every account's entries; anyone else sees only their own, and
-	`account` is ignored for them. The reply lists every `actions` value.
+-   `GET /v1/audit?action=&account=&before=&limit=` (admins only): entries,
+    newest first, at most 200 a page; `before` in the reply asks for the
+    next, older page. The reply lists every `actions` value.
 -   `GET /v1/audit/verify` (admins): walks the chain. Each entry's hash covers
-	its contents and the hash before it, so an entry changed or removed later
-	is found: `{"intact": false, "broken": ID}`. The chain shows edits to the
-	file; it cannot stop someone who can write the file from rewriting every
-	later entry.
+    its contents and the hash before it, so an entry changed or removed later
+    is found: `{"intact": false, "broken": ID}`. The chain shows edits to the
+    file; it cannot stop someone who can write the file from rewriting every
+    later entry.
 
 ## MCP servers
 

@@ -74,7 +74,7 @@ type muxes struct {
 var memberDenied = map[string]bool{
 	"POST /v1/ui/codes": true, "POST /v1/backups": true,
 	"GET /v1/users": true, "POST /v1/users": true, "PATCH /v1/users/{name}": true, "DELETE /v1/users/{name}": true,
-	"PUT /v1/users/{name}/grants": true, "GET /v1/audit/verify": true,
+	"PUT /v1/users/{name}/grants": true, "GET /v1/audit": true, "GET /v1/audit/verify": true,
 	"PUT /v1/mcp/servers": true, "GET /v1/mcp/servers": true, "DELETE /v1/mcp/servers/{name}": true,
 	"GET /v1/mcp/servers/{name}/tools": true,
 }

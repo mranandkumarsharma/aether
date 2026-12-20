@@ -1,6 +1,5 @@
 // The audit log: sign-ins, changes to accounts and access, approvals, and
-// every tool call an agent made. Admins see every account's; anyone else,
-// their own.
+// every tool call an agent made. For admins only.
 
 import { button, el, empty, field } from "../core/dom.js";
 import { api, isAdmin } from "../core/api.js";
@@ -75,6 +74,11 @@ function verdict(c) {
 }
 
 export async function showAudit() {
+  if (!isAdmin()) {
+    draw(detail, ["audit", "admins"], () => el("div", { class: "page" },
+      empty("For admins only", "The audit log shows what every account did. Ask an admin.")));
+    return;
+  }
   const page = await api("GET", query());
   // The newest page is read afresh each time; older pages stay as loaded.
   const seen = new Set(page.events.map((e) => e.id));
@@ -91,7 +95,7 @@ export async function showAudit() {
     refresh();
   });
   draw(detail, ["audit", events, filter, check, next], () => el("div", { class: "page" },
-    pageTitle("agent", "clock", "Audit log", [isAdmin() ? "Every account" : "Your account", "Kept for 180 days"], verify),
+    pageTitle("agent", "clock", "Audit log", ["Every account", "Kept for 180 days"], verify),
     check && verdict(check),
     filters(page.actions),
     events.length

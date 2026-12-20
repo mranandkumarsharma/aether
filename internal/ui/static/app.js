@@ -43,6 +43,7 @@ async function showCurrent() {
   for (const link of document.querySelectorAll("#nav a")) link.classList.toggle("on", link.hash === "#" + current);
   document.getElementById("connections-link").hidden = !isAdmin();
   document.getElementById("users-link").hidden = !isAdmin();
+  document.getElementById("audit-link").hidden = !isAdmin();
   document.getElementById("who").textContent = userName();
   updateNav();
   await views[current](id);

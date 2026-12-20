@@ -1,7 +1,7 @@
 // The Workflows screen: the builder (a flow on a canvas, with the settings of
 // what is selected beside it), the list of workflows, and their runs.
 
-import { button, el, empty, field, heading, textBox, area } from "../core/dom.js";
+import { button, el, empty, field, textBox, area } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { api, enc, isAdmin } from "../core/api.js";
 import { act, decision, detail, draw, folding, forget, list, refresh, route } from "../core/page.js";
@@ -16,7 +16,7 @@ import { allSteps, copyStep, describeTrigger, freeStepId, fromDefinition, locate
 import { flowchart, kindOf, refreshNode, refreshStart } from "../parts/flow-canvas.js";
 import { closePicker, openPicker } from "../parts/node-picker.js";
 import { icon } from "../parts/icons.js";
-import { idWithCopy, share, sideCard, strip, tickElapsed, tookOrGoing } from "../parts/activity.js";
+import { fact, idWithCopy, pageTitle, share, sideCard, strip, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
 // redrawing never loses what you typed.
@@ -559,13 +559,15 @@ function overview(workflows, runs, stats) {
       el("div", { class: "actions" }, el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow"))));
   }
   return el("div", { class: "page broad" },
-    heading("Workflows", el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow")),
-    el("p", { class: "lede" }, "Steps that run one after another: agents, tools, choices, loops, and questions for you. Start one by hand, or let a trigger start it."),
+    pageTitle("workflow", "workflow", "Workflows", [fact(workflows.length, workflows.length === 1 ? "workflow" : "workflows"),
+      fact(workflows.reduce((n, w) => n + w.triggers.filter((t) => t.enabled).length, 0), "triggers on"),
+      fact(stats.workflows.reduce((n, s) => n + s.runs, 0), "runs in 30 days")],
+      el("a", { class: "button primary", href: "#workflows/new" }, "Build a workflow")),
     el("div", { class: "grid" }, workflows.map((w) => {
       const last = runs.find((r) => r.workflow_id === w.id);
       const on = w.triggers.filter((t) => t.enabled);
       return el("div", { class: "card wfcard link", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "workflows/" + w.id; } },
-        el("div", { class: "agenthead" }, el("span", { class: "chip-ico trigger" }, icon("workflow", 17)),
+        el("div", { class: "agenthead" }, el("span", { class: "tint workflow" }, icon("workflow", 17)),
           el("div", {}, el("h2", {}, el("a", { href: "#workflows/" + w.id }, w.name)),
             el("div", { class: "muted" }, w.steps.length + (w.steps.length === 1 ? " step" : " steps") + " · version " + w.version))),
         chain(w.steps),

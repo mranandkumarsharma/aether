@@ -1,10 +1,11 @@
 // The Connections screen: MCP servers, the programs that give agents more tools.
 
-import { area, button, el, empty, field, heading, lines, textBox } from "../core/dom.js";
+import { area, button, el, empty, field, lines, textBox } from "../core/dom.js";
 import { api, enc, isAdmin } from "../core/api.js";
 import { act, detail, draw, forget, refresh } from "../core/page.js";
 import { agents } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
+import { fact, pageTitle } from "../parts/activity.js";
 
 // Starting points: the reference MCP servers. Only tools that read are
 // marked as changing nothing; fetch reaches the web, so each use asks first.
@@ -79,7 +80,7 @@ function serverCard(s, users) {
   const readOnly = new Set(s.read_only || []);
   const tools = known.tools || [];
   return el("section", { class: "card servercard" },
-    el("div", { class: "agenthead" }, el("span", { class: "chip-ico control" }, icon("plug", 17)),
+    el("div", { class: "agenthead" }, el("span", { class: "tint connection" }, icon("plug", 17)),
       el("div", { class: "grow" }, el("h2", {}, s.name), el("code", { class: "argv", title: s.argv.join(" ") }, s.argv.join(" "))),
       act(button("Check tools", { class: "quiet" }), () => learnTools(s.name)),
       act(button("Remove", { class: "danger" }), () => api("DELETE", "/v1/mcp/servers/" + enc(s.name)))),
@@ -109,9 +110,8 @@ export async function showConnections() {
   // have drawn here late.
   if (!document.getElementById("servers")) {
     forget(detail);
-    draw(detail, "page", () => el("div", { class: "page broad" }, heading("Connections"),
-      el("p", { class: "lede" }, "MCP servers give your agents more tools. Each is a program on this Mac that Aether starts when an agent needs it. " +
-        "Aether's own tools already cover files, git, and the web."),
+    draw(detail, "page", () => el("div", { class: "page broad" },
+      pageTitle("connection", "plug", "Connections", ["MCP servers give your agents more tools", "Each is a program Aether starts when an agent needs it"]),
       el("div", { class: "connections" }, el("div", { id: "servers" }), serverForm())));
   }
   const box = document.getElementById("servers");

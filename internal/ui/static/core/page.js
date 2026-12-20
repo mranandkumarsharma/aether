@@ -139,12 +139,18 @@ async function watch() {
   }
 }
 
+// skeleton holds a screen's place while it loads, so the page is never blank;
+// it shows only if loading takes more than a moment.
+const skeleton = () => el("div", { class: "page broad skeleton", "aria-hidden": "true" },
+  el("div", { class: "sk sk-title" }), el("div", { class: "sk sk-line" }),
+  el("div", { class: "sk-grid" }, el("div", { class: "sk sk-card" }), el("div", { class: "sk sk-card" }), el("div", { class: "sk sk-card" })));
+
 export function start(show) {
   render = show;
   window.addEventListener("hashchange", () => {
     shown.clear();
     statusLine.textContent = "";
-    detail.replaceChildren();
+    detail.replaceChildren(skeleton());
     detail.scrollTop = 0;
     refresh();
   });

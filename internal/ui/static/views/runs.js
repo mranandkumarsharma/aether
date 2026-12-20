@@ -1,6 +1,6 @@
 // The Runs screen.
 
-import { area, button, el, field, heading } from "../core/dom.js";
+import { area, button, el, field } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { allEvents, api, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, refresh, route } from "../core/page.js";
@@ -10,7 +10,7 @@ import { approvalCard } from "../parts/approvals.js";
 import { applyFilter, filterTabs, hadFocus, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
 import { icon } from "../parts/icons.js";
-import { compact, duration, idWithCopy, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
+import { compact, duration, fact, idWithCopy, pageTitle, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
 let composer;
 
@@ -72,8 +72,9 @@ export async function showRuns(id) {
 
   const cursor = hadFocus("runs");
   draw(detail, ["runs", all.map((a) => a.id), executions.map((x) => [x.id, x.state, ago(x.created_at)])], () => el("div", { class: "page broad" },
-    heading("Runs"),
-    all.length > 0 && el("p", { class: "lede" }, "Give one of your agents a task, and see everything your agents have done. The newest 50 runs are listed."),
+    pageTitle("run", "runs", "Runs", [fact(executions.length, executions.length === 1 ? "run listed" : "runs listed"),
+      fact(executions.filter((x) => ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"].includes(x.state)).length, "need you"),
+      fact(executions.filter((x) => !finished(x.state)).length, "not finished")]),
     all.length
       ? newRun(all)
       : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),

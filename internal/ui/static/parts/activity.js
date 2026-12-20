@@ -3,6 +3,7 @@
 // the numbers also given as text for screen readers.
 
 import { el } from "../core/dom.js";
+import { icon } from "./icons.js";
 import { stateOf } from "./words.js";
 
 // compact writes a large number briefly, such as 12.3k.
@@ -26,9 +27,16 @@ export function duration(ms) {
 }
 
 // tile is one number with its name and a note.
-export const tile = (label, value, note, tone = "") =>
+export const tile = (label, value, note, tone = "", extra = null) =>
   el("div", { class: "tile " + tone }, el("div", { class: "label" }, label), el("div", { class: "value" }, value),
-    note && el("div", { class: "note" }, note));
+    note && el("div", { class: "note" }, note), extra);
+
+// delta says how a number moved since the day before.
+export function delta(now, before) {
+  if (now === before) return el("span", { class: "delta" }, "same as yesterday");
+  const up = now > before;
+  return el("span", { class: "delta " + (up ? "up" : "down") }, (up ? "▲ " : "▼ ") + Math.abs(now - before) + " vs yesterday");
+}
 
 // strip shows the latest outcomes, oldest first, as small squares.
 export function strip(states, total = 10) {
@@ -113,3 +121,27 @@ export function tickElapsed(root) {
 // The page redraws only when something changes, so a run's time counts here,
 // with no request.
 setInterval(() => { if (!document.hidden) tickElapsed(document); }, 1000);
+
+// pageTitle is a screen's heading: an icon in its kind's colour, the title, a
+// line of facts, and the screen's own buttons.
+export function pageTitle(kind, iconName, title, facts, ...actions) {
+  return el("div", { class: "pagehead pagetitle" },
+    el("span", { class: "tint " + kind, "aria-hidden": "true" }, icon(iconName, 22)),
+    el("div", { class: "words" }, el("h1", {}, title),
+      facts && facts.length > 0 && el("div", { class: "sub" }, facts.map((f) => el("span", {}, f)))),
+    actions.length > 0 && el("div", { class: "acts" }, actions));
+}
+
+// fact writes a number in bold before its words, for a page title.
+export const fact = (n, words) => [el("b", {}, String(n)), " " + words];
+
+// spark draws a trend as small bars, the last one the latest.
+export function spark(values) {
+  const most = Math.max(1, ...values);
+  return el("div", { class: "spark", "aria-hidden": "true" }, values.map((v) => {
+    const bar = el("span", { class: v ? "" : "zero" });
+    bar.style.height = Math.max(8, (100 * v) / most) + "%";
+    return bar;
+  }));
+}
+

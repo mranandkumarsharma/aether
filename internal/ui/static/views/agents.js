@@ -6,7 +6,7 @@ import { act, detail, draw, folding, forget } from "../core/page.js";
 import { ago, modelName, pill, toolWords } from "../parts/words.js";
 import { agents, avatar, picked } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
-import { share, strip } from "../parts/activity.js";
+import { fact, pageTitle, share, strip } from "../parts/activity.js";
 
 
 // A card that opens its page when clicked anywhere but its own buttons.
@@ -168,8 +168,9 @@ export async function showAgents(id) {
   const statsOf = (agentId) => stats.agents.find((s) => s.agent_id === agentId);
   if (!agent) {
     return draw(detail, ["grid", all.map((a) => a.id), stats.agents], () => el("div", { class: "page broad" },
-      heading("Agents", isAdmin() && el("a", { class: "button primary", href: "#agents/new" }, icon("plus", 15), "New agent")),
-      all.length > 0 && el("p", { class: "lede" }, "Each agent has a model, instructions, and the things it may do. Anything that changes something asks you first."),
+      pageTitle("agent", "agent", "Agents", [fact(all.length, all.length === 1 ? "agent" : "agents"),
+        fact(stats.agents.reduce((n, s) => n + s.runs, 0), "runs in 30 days"), "Anything that changes something asks you first"],
+        isAdmin() && el("a", { class: "button primary", href: "#agents/new" }, icon("plus", 15), "New agent")),
       all.length ? el("div", { class: "grid" }, all.map((a) => agentCard(a, statsOf(a.id))))
         : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),
             el("h2", {}, "No agents yet"), el("p", {}, "Create one and choose what it may do."),

@@ -1,13 +1,13 @@
 // The Home screen: what Aether has done lately, what waits for you, and what
 // comes next, at a glance.
 
-import { el, heading } from "../core/dom.js";
+import { el } from "../core/dom.js";
 import { api, enc } from "../core/api.js";
 import { detail, draw } from "../core/page.js";
 import { ago, pill } from "../parts/words.js";
 import { agentNames, agents, realRuns } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
-import { compact, dayChart, share, strip, tile } from "../parts/activity.js";
+import { compact, dayChart, delta, fact, pageTitle, share, spark, strip, tile } from "../parts/activity.js";
 
 const NEEDS = ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"];
 
@@ -36,7 +36,7 @@ const when = (at) => {
 
 function row(href, kind, title, who, state, at) {
   return el("a", { class: "row", href },
-    el("span", { class: "chip-ico " + (kind === "agent" ? "action" : "trigger") }, icon(kind, 14)),
+    el("span", { class: "tint " + kind }, icon(kind, 14)),
     el("span", { class: "what" }, el("span", { class: "title" }, title), el("span", { class: "who" }, who)),
     pill(state), el("span", { class: "when" }, ago(at)));
 }
@@ -50,6 +50,16 @@ export async function showHome() {
   const upcoming = await comingUp(workflows);
 
   const today = stats.days[stats.days.length - 1];
+  const yesterday = stats.days[stats.days.length - 2];
+  const runsOn = (d) => d.runs.done + d.runs.failed + d.runs.other + d.workflow_runs.done + d.workflow_runs.failed + d.workflow_runs.other;
+  // Getting started: shown until each first step is done.
+  const steps = [
+    ["Create an agent", true, "#agents/new"],
+    ["Give it a task", stats.agents.length > 0, "#runs"],
+    ["Build a workflow", workflows.length > 0, "#workflows/new"],
+    ["Let a trigger start one", workflows.some((w) => w.triggers.some((t) => t.enabled)), "#workflows"],
+  ];
+  const stepsDone = steps.filter((s) => s[1]).length;
   const week = stats.days.slice(-7);
   const sum = (list, pick) => list.reduce((n, d) => n + pick(d), 0);
   const weekDone = sum(week, (d) => d.runs.done + d.workflow_runs.done);
@@ -75,15 +85,15 @@ export async function showHome() {
         el("div", { class: "actions" }, el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))));
     }
     return el("div", { class: "page broad" },
-      heading("Home", el("a", { class: "button", href: "#workflows/new" }, "Build a workflow"),
+      pageTitle("home", "home", "Home", [dateLine, fact(stats.active, "at work now"), fact(stats.waiting, "waiting for you")],
+        el("a", { class: "button", href: "#workflows/new" }, "Build a workflow"),
         el("a", { class: "button primary", href: "#runs" }, icon("plus", 15), "New run")),
-      el("p", { class: "lede" }, dateLine + ". What Aether has done on this Mac, and what waits for you."),
       el("div", { class: "tiles" },
-        tile("Runs today", String(today.runs.done + today.runs.failed + today.runs.other),
-          (today.workflow_runs.done + today.workflow_runs.failed + today.workflow_runs.other) + " workflow runs"),
-        tile("Succeeded, 7 days", share(weekDone, weekFailed), weekDone + weekFailed ? weekDone + " of " + (weekDone + weekFailed) + " finished" : "Nothing finished yet"),
+        tile("Runs today", String(runsOn(today)), delta(runsOn(today), runsOn(yesterday)), "", spark(stats.days.map(runsOn))),
+        tile("Succeeded, 7 days", share(weekDone, weekFailed), weekDone + weekFailed ? weekDone + " of " + (weekDone + weekFailed) + " finished" : "Nothing finished yet",
+          "", spark(stats.days.map((d) => d.runs.done + d.workflow_runs.done))),
         tile("Waiting for you", String(stats.waiting), stats.waiting ? "Approvals and answers" : "Nothing to do", stats.waiting ? "wait" : ""),
-        tile("Tokens today", compact(today.tokens), compact(sum(week, (d) => d.tokens)) + " in 7 days")),
+        tile("Tokens today", compact(today.tokens), compact(sum(week, (d) => d.tokens)) + " in 7 days", "", spark(stats.days.map((d) => d.tokens)))),
       el("div", { class: "homegrid" },
         el("div", { class: "col" },
           el("section", { class: "card" }, el("div", { class: "cardhead" }, el("h2", {}, "Activity"),
@@ -93,6 +103,12 @@ export async function showHome() {
           recent.length ? el("div", { class: "rows" }, recent.map((r) => row(r.href, r.kind, r.title, r.who, r.state, r.at)))
             : el("p", { class: "muted pad" }, "No runs yet. Start one from Runs."))),
         el("div", { class: "col" },
+          stepsDone < steps.length && el("section", { class: "card flush" },
+            el("div", { class: "cardhead" }, el("h2", {}, "Get started"), el("span", { class: "muted" }, stepsDone + " of " + steps.length + " done")),
+            el("div", { class: "progress" }, (() => { const bar = el("span"); bar.style.width = (100 * stepsDone) / steps.length + "%"; return bar; })()),
+            el("ul", { class: "checklist" }, steps.map(([what, done, href]) => el("li", { class: done ? "done" : "" },
+              el("span", { class: "mark" }, icon("check", 13)), el("span", { class: "what" }, what),
+              !done && el("a", { href }, "Start"))))),
           el("section", { class: "card flush" + (waiting.length ? " attention" : "") },
             el("div", { class: "cardhead" }, el("h2", {}, "Needs you"), waiting.length > 0 && el("span", { class: "count" }, String(waiting.length))),
             waiting.length ? el("div", { class: "rows" }, waiting.slice(0, 6).map((r) => row(r.href, r.kind, r.title, r.who, r.state, r.at)))
@@ -100,7 +116,7 @@ export async function showHome() {
           el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Coming up")),
             upcoming.length ? el("div", { class: "rows" }, upcoming.map(({ w, t, at }) =>
               el("a", { class: "row", href: "#workflows/" + w.id },
-                el("span", { class: "chip-ico trigger" }, icon(t.type === "timer" ? "clock" : t.type, 14)),
+                el("span", { class: "tint workflow" }, icon(t.type === "timer" ? "clock" : t.type, 14)),
                 el("span", { class: "what" }, el("span", { class: "title" }, w.name),
                   el("span", { class: "who" }, t.type === "timer" ? "Timer " + t.id : t.type === "webhook" ? "Takes webhook calls" : "Watches " + ((t.folder || "").split("/").filter(Boolean).pop() || "a folder"))),
                 el("span", { class: "when" }, at ? when(at) : "listening"))))
@@ -108,7 +124,7 @@ export async function showHome() {
           el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Busiest agents"), el("a", { href: "#agents" }, "All agents")),
             busiest.length ? el("div", { class: "rows" }, busiest.map((a) =>
               el("a", { class: "row", href: "#agents/" + a.agent_id },
-                el("span", { class: "chip-ico action" }, icon("agent", 14)),
+                el("span", { class: "tint agent" }, icon("agent", 14)),
                 el("span", { class: "what" }, el("span", { class: "title" }, agentNames.get(a.agent_id) || "removed"),
                   el("span", { class: "who" }, a.runs + (a.runs === 1 ? " run" : " runs") + " · " + share(a.done, a.failed) + " done")),
                 strip(a.recent))))

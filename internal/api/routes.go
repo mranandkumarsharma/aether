@@ -28,7 +28,7 @@ func (s *Server) routes() []route {
 		agents := &agentAPI{replier: reply, store: s.Store, registry: registry.New(s.Store, s.Tools, s.Providers)}
 		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop}
 		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows, engine: s.Engine,
-			address: s.Address, account: s.Account}
+			address: s.Address, account: s.Account, grantsOf: s.grantsOf}
 		s.hook = workflows.hook
 		connections := &connectionAPI{replier: reply, store: s.Store, tools: s.Tools}
 		maintenance := &maintenanceAPI{replier: reply, store: s.Store}
@@ -71,7 +71,8 @@ type muxes struct {
 var memberDenied = map[string]bool{
 	"POST /v1/ui/codes": true, "POST /v1/backups": true,
 	"GET /v1/users": true, "POST /v1/users": true, "PATCH /v1/users/{name}": true, "DELETE /v1/users/{name}": true,
-	"PUT /v1/mcp/servers": true, "GET /v1/mcp/servers": true, "DELETE /v1/mcp/servers/{name}": true,
+	"PUT /v1/users/{name}/grants": true,
+	"PUT /v1/mcp/servers":         true, "GET /v1/mcp/servers": true, "DELETE /v1/mcp/servers/{name}": true,
 	"GET /v1/mcp/servers/{name}/tools": true,
 }
 

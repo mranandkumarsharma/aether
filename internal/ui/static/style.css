@@ -100,6 +100,10 @@ code { font:12px ui-monospace, "SF Mono", Menlo, monospace; background:var(--sof
 .userrow .role.admin { background:var(--brand-soft); color:var(--brand); }
 .userrow .acts { display:flex; gap:2px; flex-wrap:wrap; justify-content:flex-end; }
 .userrow button { min-height:0; padding:4px 8px; font-size:12.5px; }
+.userrow .accessrow { grid-column:1 / -1; padding-left:34px; }
+.userrow details.access > summary { margin:2px 0 4px; font-size:12.5px; }
+.userrow details.access textarea { font-size:12.5px; }
+.userrow details.access .actions button { padding:6px 12px; font-size:13px; }
 .foot .live { width:7px; height:7px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 3px var(--ok-soft); }
 
 #list { overflow:auto; background:var(--panel); border-right:1px solid var(--line); padding:14px 12px 24px; }

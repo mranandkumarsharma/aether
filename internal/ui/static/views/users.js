@@ -2,7 +2,7 @@
 
 import { button, el, empty, field } from "../core/dom.js";
 import { api, enc, isAdmin, renewSession, userName } from "../core/api.js";
-import { act, detail, draw, forget } from "../core/page.js";
+import { act, detail, draw, folding, forget } from "../core/page.js";
 import { ago } from "../parts/words.js";
 import { fact, pageTitle } from "../parts/activity.js";
 import { avatar } from "../parts/agents.js";
@@ -65,6 +65,52 @@ function addForm() {
   return addCard;
 }
 
+// What a member's agents may reach, in a few words.
+function reach(g) {
+  const parts = [];
+  const n = (count, one, many) => count + " " + (count === 1 ? one : many);
+  if ((g.read || []).length) parts.push("reads " + n(g.read.length, "folder", "folders"));
+  if ((g.write || []).length) parts.push("changes " + n(g.write.length, "folder", "folders"));
+  if ((g.hosts || []).length) parts.push(n(g.hosts.length, "web site", "web sites"));
+  if ((g.commands || []).length) parts.push(n(g.commands.length, "command", "commands"));
+  if (g.notify) parts.push("notifications");
+  return parts.length ? parts.join(" · ") : "Reaches nothing outside Aether";
+}
+
+const lines_ = (text) => text.split("\n").map((l) => l.trim()).filter(Boolean);
+
+// accessForm sets what a member's agents may reach.
+function accessForm(u) {
+  const g = u.grants || {};
+  const box = (label, value, placeholder) => {
+    const node = el("textarea", { rows: 2, "aria-label": label + " for " + u.name, placeholder });
+    node.value = value;
+    return field(label, node);
+  };
+  const read = box("Folders they may read", (g.read || []).join("\n"), "~/Documents/shared");
+  const write = box("Folders they may change, with approval", (g.write || []).join("\n"), "~/Documents/shared/out");
+  const hosts = box("Web sites", (g.hosts || []).join("\n"), "example.com");
+  const commands = box("Commands, as name = program arguments", (g.commands || []).map((c) => c.name + " = " + c.argv.join(" ")).join("\n"),
+    "count-words = /usr/bin/wc -w");
+  const notify = el("input", { type: "checkbox", checked: !!g.notify, "aria-label": "Notifications for " + u.name });
+  const save = act(button("Save access", { class: "primary" }), () => api("PUT", "/v1/users/" + enc(u.name) + "/grants", {
+    read: lines_(read.querySelector("textarea").value),
+    write: lines_(write.querySelector("textarea").value),
+    hosts: lines_(hosts.querySelector("textarea").value),
+    commands: lines_(commands.querySelector("textarea").value).map((line) => {
+      const at = line.indexOf("=");
+      return { name: line.slice(0, at).trim(), argv: line.slice(at + 1).trim().split(/\s+/) };
+    }),
+    notify: notify.checked,
+  }));
+  return folding("access-" + u.name, { class: "more access" }, "Access: " + reach(g),
+    el("p", { class: "muted" }, "Every agent acts with this Mac account's permissions. " + u.name +
+      "'s agents reach only what is listed here; taking something away stops agents already made, at their next step."),
+    el("div", { class: "two" }, read, write), el("div", { class: "two" }, hosts, commands),
+    el("label", { class: "inline" }, notify, "May show notifications on this Mac"),
+    el("div", { class: "actions" }, save));
+}
+
 function userRow(u) {
   const path = "/v1/users/" + enc(u.name);
   const me = u.name === userName();
@@ -72,6 +118,7 @@ function userRow(u) {
     const password = window.prompt("A new password for " + u.name + ", at least 12 characters:");
     if (password) await api("PATCH", path, { password });
   });
+  const member = u.role !== "admin";
   return el("div", { class: "userrow" + (u.disabled ? " off" : "") },
     avatar(u.name, true),
     el("span", { class: "who" }, el("span", {}, el("strong", {}, u.name), me && el("span", { class: "muted" }, " (you)")),
@@ -85,7 +132,8 @@ function userRow(u) {
     u.name !== "owner" && act(button("Remove", { class: "danger" }), async () => {
       if (!window.confirm("Remove the account " + u.name + "? They can no longer sign in.")) return;
       await api("DELETE", path);
-    })));
+    })),
+    member && el("div", { class: "accessrow" }, accessForm(u)));
 }
 
 export async function showUsers() {

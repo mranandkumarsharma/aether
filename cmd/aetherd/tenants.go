@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"aether/internal/accounts"
+	"aether/internal/agent"
 	"aether/internal/api"
 	"aether/internal/execution"
 	"aether/internal/inference"
@@ -82,6 +83,15 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		return nil, err
 	}
 	runtime.Servers, runtime.Secret = store, security.Keychain
+	// What the account's agents may reach is read afresh at each check, so an
+	// admin's change applies at once, to agents made before too.
+	runtime.Ceiling = func(a agent.Agent) error {
+		g, err := t.grants(name)
+		if err != nil || g == nil {
+			return err
+		}
+		return g.Allow(a)
+	}
 	engine := execution.NewEngine(store, t.providers, runtime, t.limits)
 	if err := engine.Recover(ctx); err != nil {
 		runtime.Close()
@@ -91,6 +101,13 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	log := t.log.With("account", name)
 	sched := scheduler.New(engine, store, t.most, log)
 	flows := workflow.NewRunner(store, engine, sched.Wake, log)
+	flows.FolderCheck = func(folder string) error {
+		g, err := t.grants(name)
+		if err != nil || g == nil {
+			return err
+		}
+		return g.AllowFolder(folder)
+	}
 	one := &tenant{store: store, runtime: runtime}
 	one.server = &api.Server{
 		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Tools: runtime, Log: log,
@@ -111,6 +128,22 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	t.byName[name] = one
 	log.Info("account started")
 	return one.server, nil
+}
+
+// grants returns what an account's agents may reach: nil for an admin, whose
+// agents grants do not limit; an error for an account that is disabled or gone.
+func (t *tenants) grants(name string) (*accounts.Grants, error) {
+	u, err := t.people.Get(context.Background(), name)
+	if err != nil {
+		return nil, err
+	}
+	if u.Disabled {
+		return nil, errors.New("this account is disabled")
+	}
+	if u.Admin() {
+		return nil, nil
+	}
+	return &u.Grants, nil
 }
 
 // changed follows an account that was added, changed, or removed: a disabled

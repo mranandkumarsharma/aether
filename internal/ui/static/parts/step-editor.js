@@ -324,7 +324,8 @@ function triggerCard(ctx, t, remove) {
     pattern.setAttribute("aria-label", "Only names like");
     return el("div", { class: "tcard folder" }, head,
       el("p", { class: "muted" }, "Each new file in the folder starts a run, with its full path as the input. Files already there when it is switched on are left alone; " +
-        "files that arrive while Aether is off are picked up when it starts. macOS may ask to let Aether see folders such as Downloads."),
+        "files that arrive while Aether is off are picked up when it starts. macOS may ask to let Aether see folders such as Downloads." +
+        (isMember() ? " It must be a folder an admin allowed you." : "")),
       field("Folder to watch, a full path", folder),
       field("Only names like, such as *.pdf (every file if empty; capitals ignored)", pattern),
       removal);
@@ -367,5 +368,5 @@ export function triggerEditor(ctx) {
     triggers.length < MAX_TRIGGERS && el("div", { class: "actions addtriggers" },
       button("+ Add a timer", { onclick: add("timer", "timer") }),
       button("+ Add a webhook", { onclick: add("webhook", "hook") }),
-      !isMember() && button("+ Add a folder watch", { onclick: add("folder", "folder") })));
+      button("+ Add a folder watch", { onclick: add("folder", "folder") })));
 }

@@ -2,10 +2,15 @@ package accounts
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"aether/internal/agent"
 )
 
 // fast is an account store with cheap hashing, for tests.
@@ -121,5 +126,111 @@ func TestPasswordsAreStoredHashedAndSalted(t *testing.T) {
 	// Real accounts use the advised work factor.
 	if iterations < 600_000 {
 		t.Errorf("iterations = %d", iterations)
+	}
+}
+
+func TestGrantsDecideWhatAMembersAgentsReach(t *testing.T) {
+	base := t.TempDir()
+	if real, err := filepath.EvalSymlinks(base); err == nil {
+		base = real
+	}
+	docs, out, other := filepath.Join(base, "docs"), filepath.Join(base, "out"), filepath.Join(base, "other")
+	for _, d := range []string{docs, filepath.Join(docs, "sub"), out, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A link inside a granted folder that points outside it grants nothing.
+	if err := os.Symlink(other, filepath.Join(docs, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	g := Grants{Read: []string{docs}, Write: []string{out}, Hosts: []string{"example.com"},
+		Commands: []agent.Command{{Name: "ls", Argv: []string{"/bin/ls", "-l"}}}}
+	if err := g.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for why, a := range map[string]agent.Agent{
+		"a granted folder":      {AllowedPaths: []string{filepath.Join(docs, "sub")}},
+		"reading a write grant": {AllowedPaths: []string{out}},
+		"writing a write grant": {WritePaths: []string{out}},
+		"a granted site":        {Options: agent.Options{Hosts: []string{"EXAMPLE.com"}}},
+		"a granted command":     {Options: agent.Options{Commands: []agent.Command{{Name: "ls", Argv: []string{"/bin/ls", "-l"}}}, CommandDir: docs}},
+		"remembering":           {Tools: []string{"remember", "current_time"}},
+	} {
+		if err := g.Allow(a); err != nil {
+			t.Errorf("%s: %v", why, err)
+		}
+	}
+	for why, a := range map[string]agent.Agent{
+		"another folder":          {AllowedPaths: []string{other}},
+		"through a link":          {AllowedPaths: []string{filepath.Join(docs, "escape")}},
+		"writing a read grant":    {WritePaths: []string{docs}},
+		"another site":            {Options: agent.Options{Hosts: []string{"evil.example"}}},
+		"a changed command":       {Options: agent.Options{Commands: []agent.Command{{Name: "ls", Argv: []string{"/bin/ls", "-R", "/"}}}}},
+		"notifications":           {Tools: []string{"notify"}},
+		"Python tools":            {Custom: []agent.CustomTool{{Name: "x"}}},
+		"MCP tools":               {Options: agent.Options{MCP: []agent.MCPTool{{Server: "s", Tool: "t"}}}},
+		"a skills folder outside": {Options: agent.Options{SkillsDir: other}},
+	} {
+		if err := g.Allow(a); err == nil {
+			t.Errorf("%s: allowed", why)
+		}
+	}
+	if err := g.AllowFolder(filepath.Join(docs, "sub")); err != nil {
+		t.Errorf("watching a granted folder: %v", err)
+	}
+	if err := g.AllowFolder(other); err == nil {
+		t.Error("watched a folder not granted")
+	}
+	g.Notify = true
+	if err := g.Allow(agent.Agent{Tools: []string{"notify"}}); err != nil {
+		t.Errorf("notify, granted: %v", err)
+	}
+	for why, bad := range map[string]Grants{
+		"relative":     {Read: []string{"docs"}},
+		"the disk":     {Read: []string{"/"}},
+		"a url":        {Hosts: []string{"https://example.com"}},
+		"no program":   {Commands: []agent.Command{{Name: "ls"}}},
+		"bare program": {Commands: []agent.Command{{Name: "ls", Argv: []string{"ls"}}}},
+	} {
+		if err := bad.Check(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", why, err)
+		}
+	}
+}
+
+func TestGrantsAreKeptAndOldDatabasesGainThem(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "accounts.db")
+	// A database from before grants existed.
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`CREATE TABLE users (name TEXT PRIMARY KEY, role TEXT NOT NULL, password TEXT NOT NULL DEFAULT '',
+		disabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+		INSERT INTO users (name, role, created_at) VALUES ('owner', 'admin', 1), ('bo', 'member', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := open(ctx, path, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	bo, err := s.Get(ctx, "bo")
+	if err != nil || len(bo.Grants.Read) != 0 {
+		t.Fatalf("bo = %+v, %v", bo, err)
+	}
+	want := Grants{Read: []string{"/Users/bo/Documents"}, Hosts: []string{"example.com"}, Notify: true}
+	if err := s.SetGrants(ctx, "bo", want); err != nil {
+		t.Fatal(err)
+	}
+	bo, _ = s.Get(ctx, "bo")
+	if !reflect.DeepEqual(bo.Grants, want) {
+		t.Errorf("grants = %+v", bo.Grants)
+	}
+	if err := s.SetGrants(ctx, "nobody", want); !errors.Is(err, ErrNotFound) {
+		t.Errorf("grants for nobody: %v", err)
 	}
 }

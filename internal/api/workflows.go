@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"aether/internal/accounts"
 	"aether/internal/execution"
 	"aether/internal/workflow"
 )
@@ -184,6 +185,8 @@ type workflowAPI struct {
 	// whose data this is, empty for the owner, and part of those URLs.
 	address string
 	account string
+	// grantsOf gives what an account's agents may reach.
+	grantsOf func(ctx context.Context, user string) (accounts.Grants, error)
 }
 
 func (h *workflowAPI) routes() []route {
@@ -231,7 +234,7 @@ func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
-	if err := memberMayTrigger(callerOf(r), req.Triggers); err != nil {
+	if err := h.memberMayTrigger(r.Context(), callerOf(r), req.Triggers); err != nil {
 		h.fail(w, http.StatusForbidden, "forbidden", err.Error())
 		return
 	}

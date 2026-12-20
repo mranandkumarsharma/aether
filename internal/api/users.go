@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ type accountStore interface {
 	SetDisabled(ctx context.Context, name string, disabled bool) error
 	Remove(ctx context.Context, name string) error
 	Verify(ctx context.Context, name, password string) (accounts.User, error)
+	SetGrants(ctx context.Context, name string, g accounts.Grants) error
 }
 
 // Role is an account's role, admin or member.
@@ -41,7 +43,12 @@ type Me struct {
 	Role        accounts.Role `json:"role"`
 	Admin       bool          `json:"admin"`
 	HasPassword bool          `json:"has_password"`
+	// Grants are what the account's agents may reach, when it is a member.
+	Grants accounts.Grants `json:"grants"`
 }
+
+// Grants are what an admin lets an account's agents reach.
+type Grants = accounts.Grants
 
 // PasswordChange replaces the caller's password. Current may be empty only
 // when there is no password yet.
@@ -93,6 +100,7 @@ func (h *userAPI) routes() []route {
 		{"POST /v1/users", h.add, false},
 		{"PATCH /v1/users/{name}", h.change, false},
 		{"DELETE /v1/users/{name}", h.remove, false},
+		{"PUT /v1/users/{name}/grants", h.setGrants, false},
 	}
 }
 
@@ -146,7 +154,7 @@ func (h *userAPI) me(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
-	h.respond(w, http.StatusOK, Me{Name: u.Name, Role: u.Role, Admin: who.Admin, HasPassword: u.HasPassword})
+	h.respond(w, http.StatusOK, Me{Name: u.Name, Role: u.Role, Admin: who.Admin, HasPassword: u.HasPassword, Grants: u.Grants})
 }
 
 func (h *userAPI) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +244,38 @@ func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
 	h.sessions.EndFor(name)
 	h.announce(name)
 	u, err := h.accounts.Get(ctx, name)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, u)
+}
+
+// setGrants replaces what an account's agents may reach. It takes effect at
+// once, for agents made before too: each tool call is checked against it.
+func (h *userAPI) setGrants(w http.ResponseWriter, r *http.Request) {
+	var g accounts.Grants
+	if !h.decode(w, r, &g) {
+		return
+	}
+	for _, list := range [][]string{g.Read, g.Write} {
+		for i := range list {
+			list[i] = filepath.Clean(expandHome(list[i]))
+		}
+	}
+	for i := range g.Hosts {
+		g.Hosts[i] = strings.ToLower(strings.TrimSpace(g.Hosts[i]))
+	}
+	for i := range g.Commands {
+		expandProgram(g.Commands[i].Argv)
+	}
+	name := r.PathValue("name")
+	if err := h.accounts.SetGrants(r.Context(), name, g); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.announce(name)
+	u, err := h.accounts.Get(r.Context(), name)
 	if err != nil {
 		h.error(w, err)
 		return

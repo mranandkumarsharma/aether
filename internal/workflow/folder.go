@@ -48,6 +48,12 @@ func (r *Runner) watch(ctx context.Context, d Definition, t Trigger, now time.Ti
 		}
 		return nil
 	}
+	if r.FolderCheck != nil {
+		if err := r.FolderCheck(t.Folder); err != nil {
+			r.troubled(ctx, key, now, "not watching: "+err.Error())
+			return nil
+		}
+	}
 	files, err := listFolder(t.Folder, t.Pattern)
 	if err != nil {
 		r.troubled(ctx, key, now, "could not look in the folder: "+err.Error())

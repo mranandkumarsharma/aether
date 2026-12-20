@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 
+	"aether/internal/accounts"
 	"aether/internal/execution"
 	"aether/internal/registry"
 	"aether/internal/ui"
@@ -91,3 +92,12 @@ type Server struct {
 }
 
 func (s *Server) reply() replier { return replier{s.Log} }
+
+// grantsOf returns what an account's agents may reach.
+func (s *Server) grantsOf(ctx context.Context, user string) (accounts.Grants, error) {
+	if s.Accounts == nil {
+		return accounts.Grants{}, nil
+	}
+	u, err := s.Accounts.Get(ctx, user)
+	return u.Grants, err
+}

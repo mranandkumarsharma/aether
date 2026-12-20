@@ -88,6 +88,20 @@ func (p *people) Remove(_ context.Context, name string) error {
 	delete(p.users, name)
 	return nil
 }
+func (p *people) SetGrants(_ context.Context, name string, g accounts.Grants) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := g.Check(); err != nil {
+		return err
+	}
+	u, ok := p.users[name]
+	if !ok {
+		return accounts.ErrNotFound
+	}
+	u.Grants = g
+	p.users[name] = u
+	return nil
+}
 func (p *people) Verify(_ context.Context, name, password string) (accounts.User, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

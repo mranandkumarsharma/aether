@@ -49,6 +49,11 @@ type Runtime struct {
 	Trash   *organize.Trash
 	Servers mcptool.Servers
 	Secret  func(ctx context.Context, item string) (string, error)
+	// Ceiling, when set, limits every agent beyond its own definition, such
+	// as to what an admin granted its account. It is asked when an agent is
+	// registered and before every tool call, so that what is taken away stops
+	// agents made before. May be set only before use.
+	Ceiling func(a agent.Agent) error
 }
 
 var _ execution.Tools = (*Runtime)(nil)
@@ -139,6 +144,11 @@ func (r *Runtime) Prepare(a *agent.Agent) error {
 		}
 	}
 	a.AllowedPaths, a.WritePaths = readable, writable
+	if r.Ceiling != nil {
+		if err := r.Ceiling(*a); err != nil {
+			return fmt.Errorf("%w: %w", agent.ErrInvalid, err)
+		}
+	}
 	return nil
 }
 
@@ -199,6 +209,12 @@ func (r *Runtime) Validate(a agent.Agent, name, raw string) error {
 	t, ok := r.lookup(a, name)
 	if !ok {
 		return fmt.Errorf("unknown tool %q", name)
+	}
+	// A call the ceiling refuses is refused before anyone is asked to approve it.
+	if r.Ceiling != nil {
+		if err := r.Ceiling(a); err != nil {
+			return fmt.Errorf("not allowed now: %w", err)
+		}
 	}
 	_, err := parse(t, raw)
 	return err
@@ -264,6 +280,11 @@ func parse(t toolkit.Tool, raw string) (toolkit.Args, error) {
 func (r *Runtime) check(a agent.Agent, name, raw string) (toolkit.Tool, toolkit.Args, error) {
 	if !r.Permitted(a, name) {
 		return toolkit.Tool{}, nil, errors.New("this agent is not allowed to use that tool")
+	}
+	if r.Ceiling != nil {
+		if err := r.Ceiling(a); err != nil {
+			return toolkit.Tool{}, nil, fmt.Errorf("not allowed now: %w", err)
+		}
 	}
 	t, _ := r.lookup(a, name)
 	args, err := parse(t, raw)

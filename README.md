@@ -201,8 +201,9 @@ with a name and password that an admin gives them:
 Passwords are stored only as PBKDF2 hashes in `~/.aether/accounts.db`; wrong
 guesses are slowed down. Each account has its own agents, runs, workflows,
 and triggers, in `~/.aether/users/NAME/`, which no other account can see. A
-member's agents can remember things and tell the time, and nothing that
-reaches outside Aether, until an admin allows more.
+member's agents reach only what an admin grants on the Users page (folders to
+read or change, web sites, commands, notifications); taking a grant away stops
+their agents at the next step.
 
 Creating, editing, removing, and connections need `aether ui -admin`, which
 `start.sh` uses. Anyone holding that session can run programs as you, so use it

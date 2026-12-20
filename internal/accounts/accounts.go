@@ -14,6 +14,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -62,6 +63,7 @@ type User struct {
 	Disabled    bool      `json:"disabled"`
 	HasPassword bool      `json:"has_password"`
 	CreatedAt   time.Time `json:"created_at"`
+	Grants      Grants    `json:"grants"`
 }
 
 // Admin says whether the account manages others.
@@ -94,10 +96,16 @@ func open(ctx context.Context, path string, iter int) (*Store, error) {
 		role       TEXT NOT NULL,
 		password   TEXT NOT NULL DEFAULT '',
 		disabled   INTEGER NOT NULL DEFAULT 0,
-		created_at INTEGER NOT NULL
+		created_at INTEGER NOT NULL,
+		grants     TEXT NOT NULL DEFAULT '{}'
 	)`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("create accounts: %w", err)
+	}
+	// Accounts made before grants existed gain an empty set.
+	if err := addColumn(ctx, db, "grants", `TEXT NOT NULL DEFAULT '{}'`); err != nil {
+		db.Close()
+		return nil, err
 	}
 	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO users (name, role, created_at) VALUES (?, ?, ?)`,
 		Owner, RoleAdmin, s.now().UnixNano()); err != nil {
@@ -109,6 +117,32 @@ func open(ctx context.Context, path string, iter int) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// addColumn adds a column to users, unless it is there.
+func addColumn(ctx context.Context, db *sql.DB, name, kind string) error {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info('users')`)
+	if err != nil {
+		return fmt.Errorf("read accounts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var have string
+		if err := rows.Scan(&have); err != nil {
+			return err
+		}
+		if have == name {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	if _, err := db.ExecContext(ctx, `ALTER TABLE users ADD COLUMN `+name+` `+kind); err != nil {
+		return fmt.Errorf("add %s to accounts: %w", name, err)
+	}
+	return nil
 }
 
 // Close closes the database.
@@ -139,7 +173,7 @@ func checkRole(r Role) error {
 
 // List returns every account, the owner first, then by name.
 func (s *Store) List(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name, role, password != '', disabled, created_at FROM users
+	rows, err := s.db.QueryContext(ctx, `SELECT name, role, password != '', disabled, created_at, grants FROM users
 		ORDER BY name != ?, name`, Owner)
 	if err != nil {
 		return nil, fmt.Errorf("list accounts: %w", err)
@@ -161,16 +195,20 @@ type row interface{ Scan(...any) error }
 func scan(r row) (User, error) {
 	var u User
 	var created int64
-	if err := r.Scan(&u.Name, &u.Role, &u.HasPassword, &u.Disabled, &created); err != nil {
+	var grants string
+	if err := r.Scan(&u.Name, &u.Role, &u.HasPassword, &u.Disabled, &created, &grants); err != nil {
 		return u, err
 	}
 	u.CreatedAt = time.Unix(0, created).UTC()
+	if err := json.Unmarshal([]byte(grants), &u.Grants); err != nil {
+		return u, fmt.Errorf("read grants: %w", err)
+	}
 	return u, nil
 }
 
 // Get returns one account.
 func (s *Store) Get(ctx context.Context, name string) (User, error) {
-	u, err := scan(s.db.QueryRowContext(ctx, `SELECT name, role, password != '', disabled, created_at FROM users WHERE name = ?`, name))
+	u, err := scan(s.db.QueryRowContext(ctx, `SELECT name, role, password != '', disabled, created_at, grants FROM users WHERE name = ?`, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -256,8 +294,9 @@ func (s *Store) Verify(ctx context.Context, name, password string) (User, error)
 	var u User
 	var stored string
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT name, role, password, disabled, created_at FROM users WHERE name = ?`, name).
-		Scan(&u.Name, &u.Role, &stored, &u.Disabled, &created)
+	var grants string
+	err := s.db.QueryRowContext(ctx, `SELECT name, role, password, disabled, created_at, grants FROM users WHERE name = ?`, name).
+		Scan(&u.Name, &u.Role, &stored, &u.Disabled, &created, &grants)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && stored == "") {
 		matches(s.dummy, password)
 		return User{}, ErrBadLogin
@@ -269,6 +308,9 @@ func (s *Store) Verify(ctx context.Context, name, password string) (User, error)
 		return User{}, ErrBadLogin
 	}
 	u.HasPassword, u.CreatedAt = true, time.Unix(0, created).UTC()
+	if err := json.Unmarshal([]byte(grants), &u.Grants); err != nil {
+		return User{}, fmt.Errorf("read grants: %w", err)
+	}
 	return u, nil
 }
 

@@ -16,8 +16,18 @@ const FOLDER = "~/Documents/new_folder";
 const SKILLS = "~/Documents/new_folder_skills";
 const COMMANDS = "~/Documents/new_folder_commands";
 const READING = ["list_files", "find_files", "read_file", "search_files"];
-// What a member's agent may do before an admin allows more.
-const MEMBER_ABILITIES = ["memory", "time"];
+// What a member's agents may do: remembering and the time always, and what an
+// admin granted.
+function memberAbilities(g) {
+  const keys = ["memory", "time"];
+  const folders = (g.read || []).length + (g.write || []).length;
+  if (folders) keys.push("read", "git", "skills");
+  if ((g.write || []).length) keys.push("write", "organize");
+  if ((g.hosts || []).length) keys.push("web", "post");
+  if ((g.commands || []).length) keys.push("command");
+  if (g.notify) keys.push("notify");
+  return keys;
+}
 const ORGANIZING = ["make_folder", "move_file", "trash_file"];
 
 // What an agent can be allowed to do, in plain words.
@@ -41,8 +51,9 @@ const abilitiesOf = (agent) => ABILITIES.filter((a) => has(agent, a));
 const withWww = (hosts) => [...new Set(hosts.flatMap((h) => (h.startsWith("www.") ? [h] : [h, "www." + h])))];
 
 // agentForm creates an agent, or a new version of an existing one.
-function agentForm(existing) {
+function agentForm(existing, grants) {
   const old = existing || {};
+  const g = grants || {};
   const name = filled(textBox("name"), old.name || "assistant");
   if (existing) name.readOnly = true;
   const model = el("select", {},
@@ -52,18 +63,22 @@ function agentForm(existing) {
     if (![...model.options].some((o) => o.value === old.model)) model.append(el("option", { value: old.model }, modelName(old.model)));
     model.value = old.model;
   }
-  // A member's agents may only remember and tell the time, until an admin allows more.
+  // A member's agents may do only what an admin granted.
   const member = isMember();
-  const offered = ABILITIES.filter((a) => !member || MEMBER_ABILITIES.includes(a.key));
+  const mine = memberAbilities(g);
+  const offered = ABILITIES.filter((a) => !member || mine.includes(a.key));
   const boxes = {};
   for (const ability of ABILITIES) {
-    const allowed = !member || MEMBER_ABILITIES.includes(ability.key);
+    const allowed = !member || mine.includes(ability.key);
     boxes[ability.key] = el("input", { type: "checkbox", checked: allowed && (existing ? has(old, ability) : !!ability.on) });
   }
+  // A member's fields start from what was granted.
+  const grantedFolder = (g.write || [])[0] || (g.read || [])[0];
   const reads = old.allowed_paths || [], writes = old.write_paths || [];
-  const folder = filled(area(2), existing ? (reads.length ? reads : writes).join("\n") || FOLDER : FOLDER);
-  const hosts = filled(area(2), (old.allowed_hosts || ["example.com"]).join("\n"));
-  const commands = filled(area(2), old.commands ? old.commands.map((c) => c.name + " = " + c.argv.join(" ")).join("\n") : "count-words = /bin/sh count.sh");
+  const folder = filled(area(2), existing ? (reads.length ? reads : writes).join("\n") || FOLDER : member && grantedFolder ? grantedFolder : FOLDER);
+  const hosts = filled(area(2), (old.allowed_hosts || (member ? g.hosts || [] : ["example.com"])).join("\n"));
+  const commands = filled(area(2), old.commands ? old.commands.map((c) => c.name + " = " + c.argv.join(" ")).join("\n")
+    : member ? (g.commands || []).map((c) => c.name + " = " + c.argv.join(" ")).join("\n") : "count-words = /bin/sh count.sh");
   const commandDir = filled(textBox(""), old.command_dir || COMMANDS);
   const skills = filled(textBox(""), old.skills_dir || SKILLS);
   const instructions = filled(area(3), existing ? old.instructions : "Use your tools to answer. Search the files before saying you do not know.");
@@ -130,11 +145,13 @@ function agentForm(existing) {
     el("label", {}, "What it can do"),
     el("div", { class: "abilities" }, offered.map((a) =>
       el("label", { class: "ability" }, boxes[a.key], el("span", {}, a.label, el("span", {}, a.hint))))),
-    member && el("p", { class: "muted" }, "Your agents can remember things and tell the time. An admin can allow folders, web sites, and commands."),
+    member && el("p", { class: "muted" }, offered.length > 2
+      ? "An admin allowed you: " + [...(g.read || []), ...(g.write || [])].concat(g.hosts || []).concat((g.commands || []).map((c) => c.name)).join(", ") + "."
+      : "Your agents can remember things and tell the time. An admin can allow folders, web sites, and commands."),
     settings.map(([node]) => node),
     folding("agent-more", { class: "more" }, "More options",
       field("Instructions", instructions),
-      !member && field("Folders it may change, if different", writeFolder),
+      (!member || (g.write || []).length > 0) && field("Folders it may change, if different", writeFolder),
       !member && field("MCP tools", mcp)),
     el("div", { class: "actions" }, save, el("a", { class: "button", href: "#agents" }, "Cancel"), notice));
 }
@@ -164,10 +181,11 @@ export async function showAgents(id) {
   const all = await agents();
   if (id === "new" || id.startsWith("edit-")) {
     const target = all.find((a) => "edit-" + a.id === id);
+    const grants = isMember() ? (await api("GET", "/v1/me")).grants : null;
     // Built once, so that typing is never lost.
     return draw(detail, "form", () => el("div", { class: "page" },
       heading(target ? "Edit " + target.name : "New agent"),
-      canBuild() ? agentForm(target) : empty("Not allowed here", "Open the page with ./scripts/start.sh to create agents.")));
+      canBuild() ? agentForm(target, grants) : empty("Not allowed here", "Open the page with ./scripts/start.sh to create agents.")));
   }
 
   const agent = all.find((a) => a.id === id);

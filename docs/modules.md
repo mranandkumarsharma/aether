@@ -53,7 +53,7 @@ request in and hands it to the caller's stack (`api.Server.Tenants`).
 | `memory` | Remembered facts, as a type |
 | `api` | HTTP handlers and wire types, one type per feature |
 | `ui` | Web page assets and browser sessions, each knowing whose it is |
-| `accounts` | The people who may sign in: names, roles (admin or member), PBKDF2 password hashes, in `accounts.db` |
+| `accounts` | The people who may sign in: names, roles (admin or member), PBKDF2 password hashes, and what an admin grants a member's agents (`Grants.Allow`), in `accounts.db` |
 | `security` | Token, socket, and credential rules |
 | `config`, `id`, `text` | Settings, identifiers, safe display of text |
 
@@ -72,7 +72,7 @@ one feature cannot reach another's data.
 | `connections.go` | `connectionAPI` | MCP servers |
 | `maintenance.go` | `maintenanceAPI` | Backups and deleting old runs |
 | `users.go` | `userAPI` | Signing in with a password (rate-limited), signing out, who am I, accounts for admins |
-| `members.go` | | What a member's agents and workflows may not do |
+| `members.go` | | What is never a member's (Python tools, MCP), and folder triggers within their grants |
 
 A new endpoint goes in its feature's `routes()`. The `true` or `false` there
 says whether an ordinary dashboard session may call it.

@@ -69,11 +69,30 @@ are `POST /v1/hooks/{account}/{workflow}/{trigger}`; the owner's keep the
 short form.
 
 A member (not an admin) may not use the routes that act on the whole Mac:
-accounts, MCP servers, backups, and sign-in codes (`403`). A member's agents
-may use only `current_time`, `recall`, `recall_runs`, and `remember`: no
-folders, web sites, commands, skills folder, MCP tools, or Python tools
-(`403` naming them); and a member's workflows may not have folder triggers.
-An admin grants more (next).
+accounts, MCP servers, backups, and sign-in codes (`403`).
+
+### What a member's agents may reach
+
+Every agent acts with this Mac account's permissions, so a member's agents
+reach only what an admin granted. `PUT /v1/users/{name}/grants` (admin) takes
+`{read, write, hosts, commands, notify}`:
+
+| Grant | Lets the member's agents |
+| ----- | ------------------------ |
+| `read` | read these folders and anything inside them, and watch them with folder triggers |
+| `write` | also change these folders, with approval |
+| `hosts` | read and send to these web sites (exact names, such as `example.com`) |
+| `commands` | run exactly these `{name, argv}`, with approval, in a granted folder |
+| `notify` | show notifications on this Mac |
+
+Folders are full paths (`~/` is expanded), compared after following links, so
+a link inside a granted folder grants nothing outside it. Python tools and
+MCP servers are never a member's. The grants are checked when an agent is
+saved (`400` naming what was not allowed) and before every tool call, so
+taking a grant away stops agents made before at their next step; a folder
+trigger outside the grants is refused when saved (`403`) and stops watching.
+Admins' agents are not limited by grants. `GET /v1/me` includes the caller's
+`grants`.
 
 ## MCP servers
 

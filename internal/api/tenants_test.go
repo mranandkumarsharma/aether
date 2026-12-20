@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"aether/internal/accounts"
+	"aether/internal/agent"
+	"aether/internal/tools"
 )
 
 // twoAccounts is the owner's server with a member, ana, whose data is on a
@@ -18,6 +22,14 @@ func twoAccounts(t *testing.T) (owner, ana *Server, h http.Handler, session stri
 	p := newPeople()
 	p.Add(context.Background(), "ana", "ana's long password", accounts.RoleMember)
 	owner.Accounts, ana.Accounts, ana.Sessions, ana.Account = p, p, owner.Sessions, "ana"
+	// As the daemon does: ana's agents reach only what she was granted.
+	ana.Tools.(*tools.Runtime).Ceiling = func(a agent.Agent) error {
+		u, err := p.Get(context.Background(), "ana")
+		if err != nil || u.Admin() {
+			return err
+		}
+		return u.Grants.Allow(a)
+	}
 	owner.Tenants = func(_ context.Context, name string) (*Server, error) {
 		if name == "ana" {
 			return ana, nil
@@ -79,7 +91,7 @@ func TestAMemberReachesNothingOutsideAether(t *testing.T) {
 		"notify":       `{"name":"a","model":"fake:echo","instructions":"x","tools":["notify"]}`,
 		"a skills dir": `{"name":"a","model":"fake:echo","instructions":"x","skills_dir":"/tmp"}`,
 	} {
-		if rec := fromPage(h, "PUT", "/v1/agents", ana, body); rec.Code != http.StatusForbidden {
+		if rec := fromPage(h, "PUT", "/v1/agents", ana, body); rec.Code != http.StatusForbidden && rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", why, rec.Code, rec.Body)
 		}
 	}
@@ -123,5 +135,70 @@ func TestWebhooksAreFoundByAccount(t *testing.T) {
 	}
 	if rec := callHook(h, "/v1/hooks/nobody/inbox/hook1", made.Secret, "hello", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("an unknown account: %d", rec.Code)
+	}
+}
+
+func TestGrantsLetAMemberReachWhatAnAdminAllows(t *testing.T) {
+	_, ana, h, session := twoAccounts(t)
+	base := t.TempDir()
+	if real, err := filepath.EvalSymlinks(base); err == nil {
+		base = real
+	}
+	docs, other := filepath.Join(base, "docs"), filepath.Join(base, "other")
+	for _, d := range []string{docs, other} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agentWith := func(paths string) string {
+		return `{"name":"reader","model":"fake:echo","instructions":"x","tools":["read_file"],"allowed_paths":["` + paths + `"]}`
+	}
+	if rec := fromPage(h, "PUT", "/v1/agents", session, agentWith(docs)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a folder before any grant: %d %s", rec.Code, rec.Body)
+	}
+	// Only an admin grants, and the grant names what it allows.
+	if rec := fromPage(h, "PUT", "/v1/users/ana/grants", session, `{"read":["`+docs+`"]}`); rec.Code != http.StatusForbidden {
+		t.Errorf("ana granted herself: %d", rec.Code)
+	}
+	granted := decodeAs[accounts.User](t, call(h, "PUT", "/v1/users/ana/grants", "secret",
+		`{"read":["`+docs+`"],"hosts":["Example.com"],"commands":[{"name":"ls","argv":["/bin/ls"]}]}`), http.StatusOK)
+	if len(granted.Grants.Read) != 1 || granted.Grants.Hosts[0] != "example.com" {
+		t.Fatalf("grants = %+v", granted.Grants)
+	}
+	if me := decodeAs[Me](t, fromPage(h, "GET", "/v1/me", session, ""), http.StatusOK); len(me.Grants.Read) != 1 {
+		t.Errorf("ana does not see her grants: %+v", me.Grants)
+	}
+	if rec := fromPage(h, "PUT", "/v1/agents", session, agentWith(docs)); rec.Code != http.StatusCreated {
+		t.Fatalf("a granted folder: %d %s", rec.Code, rec.Body)
+	}
+	if rec := fromPage(h, "PUT", "/v1/agents", session, agentWith(other)); rec.Code != http.StatusBadRequest {
+		t.Errorf("a folder not granted: %d", rec.Code)
+	}
+	if rec := fromPage(h, "PUT", "/v1/agents", session, `{"name":"web","model":"fake:echo","instructions":"x","tools":["web_fetch"],"allowed_hosts":["example.com"]}`); rec.Code != http.StatusCreated {
+		t.Errorf("a granted site: %d %s", rec.Code, rec.Body)
+	}
+	steps := `"steps":[{"id":"a","type":"agent","agent":"reader","input":"{{input}}"}]`
+	if rec := fromPage(h, "PUT", "/v1/workflows", session, `{"name":"w",`+steps+`,"triggers":[{"id":"f","type":"folder","folder":"`+docs+`"}]}`); rec.Code != http.StatusOK {
+		t.Errorf("watching a granted folder: %d %s", rec.Code, rec.Body)
+	}
+	if rec := fromPage(h, "PUT", "/v1/workflows", session, `{"name":"w2",`+steps+`,"triggers":[{"id":"f","type":"folder","folder":"`+other+`"}]}`); rec.Code != http.StatusForbidden {
+		t.Errorf("watching a folder not granted: %d", rec.Code)
+	}
+
+	// Taking the grant away stops the agent made before, at its next tool call.
+	call(h, "PUT", "/v1/users/ana/grants", "secret", `{}`)
+	list := decodeAs[AgentList](t, fromPage(h, "GET", "/v1/agents", session, ""), http.StatusOK)
+	var reader agent.Agent
+	for _, a := range list.Agents {
+		if a.Name == "reader" {
+			stored, err := ana.Store.GetAgent(context.Background(), a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader = stored
+		}
+	}
+	if err := ana.Tools.(*tools.Runtime).Validate(reader, "read_file", `{"path":"docs/x"}`); err == nil || !strings.Contains(err.Error(), "not allowed now") {
+		t.Fatalf("the agent still reads after the grant was taken away: %v", err)
 	}
 }

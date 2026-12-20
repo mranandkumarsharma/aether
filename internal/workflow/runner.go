@@ -102,6 +102,10 @@ type Runner struct {
 	// trouble is the last problem each folder trigger had looking, so that one
 	// is recorded once rather than at every look.
 	trouble map[string]string
+	// FolderCheck, when set, says whether a folder may be watched, asked at
+	// every look, such as against what an admin granted. May be set only
+	// before Run.
+	FolderCheck func(folder string) error
 }
 
 // timerCheck is how often timers are looked at, which is often enough for

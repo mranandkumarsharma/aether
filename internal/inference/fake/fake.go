@@ -9,6 +9,9 @@
 //	fail         returns an error
 //	call-<tool>  calls the tool with the input as its arguments, then replies
 //	             with the result
+//	recall       replies "heard: " and every user message, in order, joined
+//	             by " | ", to show what a conversation carried
+//	instructions replies with the instructions it was given
 package fake
 
 import (
@@ -28,6 +31,20 @@ func (Provider) Generate(ctx context.Context, req inference.GenerateRequest) (in
 
 	if name, ok := strings.CutPrefix(req.Model, "call-"); ok {
 		return callTool(name, req), nil
+	}
+	switch req.Model {
+	case "recall":
+		var heard []string
+		for _, m := range req.Messages {
+			if m.Role == inference.RoleUser {
+				heard = append(heard, m.Text)
+			}
+		}
+		return inference.GenerateResponse{Text: "heard: " + strings.Join(heard, " | "), FinishReason: inference.FinishStop,
+			Usage: inference.Usage{InputTokens: 100, OutputTokens: 50}}, nil
+	case "instructions":
+		return inference.GenerateResponse{Text: req.Instructions, FinishReason: inference.FinishStop,
+			Usage: inference.Usage{InputTokens: 100, OutputTokens: 50}}, nil
 	}
 	switch {
 	case req.Model == "echo":

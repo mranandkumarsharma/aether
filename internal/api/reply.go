@@ -41,7 +41,7 @@ func (h replier) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (h replier) error(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, agent.ErrInvalid), errors.Is(err, inference.ErrUnknownProvider),
+	case errors.Is(err, agent.ErrInvalid), errors.Is(err, inference.ErrUnknownProvider), errors.Is(err, execution.ErrInvalidChat),
 		errors.Is(err, workflow.ErrInvalid), errors.Is(err, accounts.ErrInvalid):
 		h.fail(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, agent.ErrNotFound), errors.Is(err, execution.ErrNotFound),

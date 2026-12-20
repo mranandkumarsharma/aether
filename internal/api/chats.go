@@ -1,0 +1,237 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"aether/internal/execution"
+)
+
+// chatStore is what chats need.
+type chatStore interface {
+	IsCurrentAgent(ctx context.Context, id string) (bool, error)
+	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
+	GetSession(ctx context.Context, id string) (execution.Session, error)
+	ListChats(ctx context.Context, limit int) ([]execution.Session, error)
+	UpdateChat(ctx context.Context, s execution.Session) error
+	ListSessionExecutions(ctx context.Context, sessionID string) ([]execution.Execution, error)
+}
+
+// Chat is a conversation with an agent, with settings of its own.
+type Chat struct {
+	ID      string `json:"id"`
+	AgentID string `json:"agent_id"`
+	Title   string `json:"title"`
+	// Model, when set, is used in place of the agent's.
+	Model string `json:"model,omitempty"`
+	// Notes are added to the agent's instructions.
+	Notes     string    `json:"notes,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ChatList is the chats, the most recently used first.
+type ChatList struct {
+	Chats []Chat `json:"chats"`
+}
+
+// NewChat starts a chat with its first message.
+type NewChat struct {
+	AgentID string `json:"agent_id"`
+	Message string `json:"message"`
+	Model   string `json:"model"`
+	Notes   string `json:"notes"`
+}
+
+// ChatTurn is a chat with one of its turns, as made.
+type ChatTurn struct {
+	Chat Chat      `json:"chat"`
+	Turn Execution `json:"turn"`
+}
+
+// ChatDetail is a chat with every turn, oldest first.
+type ChatDetail struct {
+	Chat  Chat        `json:"chat"`
+	Turns []Execution `json:"turns"`
+}
+
+// ChatMessage is the next message of a chat.
+type ChatMessage struct {
+	Message string `json:"message"`
+}
+
+// ChatChange changes a chat; what is absent stays.
+type ChatChange struct {
+	Title *string `json:"title,omitempty"`
+	Model *string `json:"model,omitempty"`
+	Notes *string `json:"notes,omitempty"`
+}
+
+const maxChats = 200
+
+func toChat(s execution.Session) Chat {
+	return Chat{ID: s.ID, AgentID: s.AgentID, Title: s.Title, Model: s.Model, Notes: s.Notes, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
+}
+
+type chatAPI struct {
+	replier
+	store     chatStore
+	engine    Engine
+	scheduler Scheduler
+}
+
+func (h *chatAPI) routes() []route {
+	return []route{
+		{"GET /v1/chats", h.list, true},
+		{"POST /v1/chats", h.start, true},
+		{"GET /v1/chats/{id}", h.get, true},
+		{"PATCH /v1/chats/{id}", h.change, true},
+		{"POST /v1/chats/{id}/messages", h.reply, true},
+	}
+}
+
+func (h *chatAPI) list(w http.ResponseWriter, r *http.Request) {
+	all, err := h.store.ListChats(r.Context(), maxChats)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	out := ChatList{Chats: make([]Chat, 0, len(all))}
+	for _, s := range all {
+		out.Chats = append(out.Chats, toChat(s))
+	}
+	h.respond(w, http.StatusOK, out)
+}
+
+// roomInQueue refuses new work while too much waits to run.
+func (h *chatAPI) roomInQueue(w http.ResponseWriter, r *http.Request) bool {
+	queued, err := h.store.ListExecutions(r.Context(), execution.StateQueued)
+	if err != nil {
+		h.error(w, err)
+		return false
+	}
+	if len(queued) >= maxQueued {
+		h.fail(w, http.StatusTooManyRequests, "queue_full", "too many executions are waiting to run")
+		return false
+	}
+	return true
+}
+
+func (h *chatAPI) start(w http.ResponseWriter, r *http.Request) {
+	var req NewChat
+	if !h.decode(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Message) == "" {
+		h.fail(w, http.StatusBadRequest, "invalid_request", "message is required")
+		return
+	}
+	if current, err := h.store.IsCurrentAgent(r.Context(), req.AgentID); err != nil {
+		h.error(w, err)
+		return
+	} else if !current {
+		h.fail(w, http.StatusConflict, "conflict", "that version of the agent has been replaced")
+		return
+	}
+	if !h.roomInQueue(w, r) {
+		return
+	}
+	s, x, err := h.engine.StartChat(r.Context(), req.AgentID, req.Message, execution.ChatSettings{Model: req.Model, Notes: req.Notes})
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.scheduler.Wake()
+	h.respond(w, http.StatusAccepted, ChatTurn{Chat: toChat(s), Turn: toExecution(x)})
+}
+
+// chat returns a chat, or answers 404 for anything else.
+func (h *chatAPI) chat(w http.ResponseWriter, r *http.Request) (execution.Session, bool) {
+	s, err := h.store.GetSession(r.Context(), r.PathValue("id"))
+	if err == nil && !s.Chat {
+		err = execution.ErrNotFound
+	}
+	if err != nil {
+		if errors.Is(err, execution.ErrNotFound) {
+			h.fail(w, http.StatusNotFound, "not_found", "no such chat")
+		} else {
+			h.error(w, err)
+		}
+		return execution.Session{}, false
+	}
+	return s, true
+}
+
+func (h *chatAPI) get(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.chat(w, r)
+	if !ok {
+		return
+	}
+	turns, err := h.store.ListSessionExecutions(r.Context(), s.ID)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	out := ChatDetail{Chat: toChat(s), Turns: make([]Execution, 0, len(turns))}
+	for _, x := range turns {
+		out.Turns = append(out.Turns, toExecution(x))
+	}
+	h.respond(w, http.StatusOK, out)
+}
+
+func (h *chatAPI) change(w http.ResponseWriter, r *http.Request) {
+	var req ChatChange
+	if !h.decode(w, r, &req) {
+		return
+	}
+	s, ok := h.chat(w, r)
+	if !ok {
+		return
+	}
+	if req.Title != nil {
+		if s.Title = strings.TrimSpace(*req.Title); s.Title == "" || len([]rune(s.Title)) > 80 {
+			h.fail(w, http.StatusBadRequest, "invalid_request", "a title is 1 to 80 characters")
+			return
+		}
+	}
+	if req.Model != nil {
+		s.Model = *req.Model
+	}
+	if req.Notes != nil {
+		s.Notes = *req.Notes
+	}
+	if err := h.engine.CheckChatSettings(execution.ChatSettings{Model: s.Model, Notes: s.Notes}); err != nil {
+		h.error(w, err)
+		return
+	}
+	if err := h.store.UpdateChat(r.Context(), s); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, toChat(s))
+}
+
+func (h *chatAPI) reply(w http.ResponseWriter, r *http.Request) {
+	var req ChatMessage
+	if !h.decode(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Message) == "" {
+		h.fail(w, http.StatusBadRequest, "invalid_request", "message is required")
+		return
+	}
+	s, ok := h.chat(w, r)
+	if !ok || !h.roomInQueue(w, r) {
+		return
+	}
+	x, err := h.engine.Reply(r.Context(), s.ID, req.Message)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.scheduler.Wake()
+	h.respond(w, http.StatusAccepted, ChatTurn{Chat: toChat(s), Turn: toExecution(x)})
+}

@@ -32,7 +32,7 @@ request in and hands it to the caller's stack (`api.Server.Tenants`).
 |---|---|
 | `agent` | Agent definition and its grants |
 | `registry` | Every rule an agent passes before it is stored |
-| `execution` | Agent loop, state transitions, approvals, recovery |
+| `execution` | Agent loop, state transitions, approvals, recovery; chats (`chat.go`: a session's earlier turns and its own model and notes go into each request) |
 | `scheduler` | Running queued executions with bounded concurrency |
 | `attention` | Shows a notification when an approval, a workflow question, or an unknown outcome is waiting for a person (`aetherd -notify`) |
 | `workflow` | The workflow engine: definitions, the interpreter, the runner, timers |
@@ -69,6 +69,7 @@ one feature cannot reach another's data.
 |---|---|---|
 | `agents.go` | `agentAPI` | Reading and removing agents; the registry |
 | `executions.go`, `approvals.go`, `stream.go` | `runAPI` | Executions, the engine, the scheduler |
+| `chats.go` | `chatAPI` | Chats: turns of one session, with a chat's own model and notes |
 | `workflows.go` | `workflowAPI` | Workflows and their runs |
 | `connections.go` | `connectionAPI` | MCP servers |
 | `maintenance.go` | `maintenanceAPI` | Backups and deleting old runs |

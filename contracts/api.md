@@ -309,6 +309,27 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
     one returns `409`.
 
+## Chats
+
+A chat is a conversation with one agent. Each message is a turn: an
+ordinary execution in the chat's session, with the agent's permissions and
+approvals. The model sees the answered turns before it (the newest 20, up to
+48 KB). A chat has settings of its own, which leave the agent unchanged:
+`model` (`provider:model`, used in place of the agent's) and `notes` (added
+to the agent's instructions, at most 4,000 characters).
+
+-   `GET /v1/chats`: chats, the most recently used first.
+-   `POST /v1/chats` `{agent_id, message, model?, notes?}`: starts a chat;
+    `202` with `{chat, turn}`. Its title is the message's first line.
+-   `GET /v1/chats/{id}`: `{chat, turns}`, turns oldest first.
+-   `POST /v1/chats/{id}/messages` `{message}`: the next turn, `202`; `409`
+    while the last answer is unfinished.
+-   `PATCH /v1/chats/{id}` `{title?, model?, notes?}`: changes the settings
+    for later turns; `400` for a model Aether cannot use.
+
+Follow a turn with `GET /v1/executions/{id}`, `/partial`, `/tool-invocations`
+and `/approvals`, as for any run.
+
 ## Changes
 
 `GET /v1/changes?since=VERSION` (any session) answers `{version}`, a name for

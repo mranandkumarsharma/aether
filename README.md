@@ -209,6 +209,10 @@ member's agents reach only what an admin grants on the Users page (folders to
 read or change, web sites, commands, notifications); taking a grant away stops
 their agents at the next step.
 
+The Chat page talks with an agent turn by turn; it remembers the
+conversation. The sliders button changes the chat's own model, instructions
+and title without changing the agent.
+
 The Audit log page shows who did what: sign-ins and wrong passwords, changes
 to accounts and access, approvals, and every tool call an agent made. Only
 admins can open it; they see every account's entries and can check that none

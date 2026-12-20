@@ -162,6 +162,11 @@ func (e *Engine) complete(ctx context.Context, executionID string, resp inferenc
 // generate calls the model and persists the response with any tool calls it
 // proposes. done reports that the execution reached a terminal state.
 func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Agent, h history) (done bool, err error) {
+	// A chat may use another model, adds notes, and shows the turns before.
+	earlier, err := e.chatContext(ctx, x, &a)
+	if err != nil {
+		return false, err
+	}
 	providerName, model, err := a.ModelRef()
 	if err != nil {
 		return true, e.fail(ctx, x.ID, StateRunning, err.Error())
@@ -190,7 +195,7 @@ func (e *Engine) generate(ctx, callCtx context.Context, x Execution, a agent.Age
 		},
 		Model:        model,
 		Instructions: a.Instructions,
-		Messages:     h.messages(x.Input, e.limits.toolContext(providerName)),
+		Messages:     append(earlier, h.messages(x.Input, e.limits.toolContext(providerName))...),
 		Tools:        e.tools.Definitions(a),
 	})
 	// Shutdown or cancellation: leave the persisted state untouched.

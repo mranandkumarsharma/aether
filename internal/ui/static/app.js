@@ -10,11 +10,12 @@ import { showConnections } from "./views/connections.js";
 import { showLogin } from "./views/login.js";
 import { showAccount, showUsers } from "./views/users.js";
 import { showAudit } from "./views/audit.js";
+import { showChat } from "./views/chat.js";
 import { updateNav } from "./views/nav.js";
 
 const views = {
   home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections,
-  account: showAccount, users: showUsers, audit: showAudit,
+  account: showAccount, users: showUsers, audit: showAudit, chat: showChat,
 };
 const WIDE = ["home", "runs", "agents", "connections", "account", "users", "audit"];
 
@@ -40,6 +41,8 @@ async function showCurrent() {
     forget(list);
   }
   detail.classList.toggle("building", building);
+  // A chat fills the pane: the conversation scrolls, the message box stays.
+  detail.classList.toggle("chatting", current === "chat");
   for (const link of document.querySelectorAll("#nav a")) link.classList.toggle("on", link.hash === "#" + current);
   document.getElementById("connections-link").hidden = !isAdmin();
   document.getElementById("users-link").hidden = !isAdmin();

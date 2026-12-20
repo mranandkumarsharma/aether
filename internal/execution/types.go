@@ -22,6 +22,15 @@ type Session struct {
 	ID        string
 	AgentID   string
 	CreatedAt time.Time
+	// Chat says the session is a conversation: each turn is an execution,
+	// and the model sees the turns before it. The rest applies to chats.
+	Chat  bool
+	Title string
+	// Model, when set, is used in place of the agent's, as provider:model.
+	Model string
+	// Notes are added to the agent's instructions.
+	Notes     string
+	UpdatedAt time.Time
 }
 
 // Script is a single tool call made with no model, which a workflow step uses
@@ -133,4 +142,10 @@ type Store interface {
 	// ListEventsByType returns every event of one type, in order.
 	ListEventsByType(ctx context.Context, executionID string, t EventType) ([]Event, error)
 	GetAgent(ctx context.Context, id string) (agent.Agent, error)
+	GetSession(ctx context.Context, id string) (Session, error)
+	// ListSessionExecutions returns a session's executions, oldest first.
+	ListSessionExecutions(ctx context.Context, sessionID string) ([]Execution, error)
+	// AddTurn stores a QUEUED execution in an existing chat, and returns
+	// ErrConflict while an earlier turn of the chat is unfinished.
+	AddTurn(ctx context.Context, x Execution) error
 }

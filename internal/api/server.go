@@ -32,6 +32,7 @@ type Store interface {
 	maintenanceStore
 	statsStore
 	changeStore
+	chatStore
 }
 
 // ToolRuntime is likewise the sum of what the features ask of tools.
@@ -47,6 +48,9 @@ type Engine interface {
 	Decide(ctx context.Context, approvalID string, approve bool) (execution.Approval, error)
 	Reconcile(ctx context.Context, invocationID string, succeeded bool) (execution.ToolInvocation, error)
 	Partial(executionID string) string
+	StartChat(ctx context.Context, agentID, message string, settings execution.ChatSettings) (execution.Session, execution.Execution, error)
+	Reply(ctx context.Context, sessionID, message string) (execution.Execution, error)
+	CheckChatSettings(s execution.ChatSettings) error
 }
 
 type Scheduler interface {

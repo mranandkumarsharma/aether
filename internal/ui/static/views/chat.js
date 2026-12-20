@@ -1,0 +1,249 @@
+// The Chat screen: talk with an agent, turn by turn. Each chat has settings
+// of its own, behind the sliders button: a model in place of the agent's,
+// notes added to its instructions, and a title. The agent does not change.
+
+import { area, button, el, empty, field, filled, textBox } from "../core/dom.js";
+import { markdown } from "../core/markdown.js";
+import { api, enc } from "../core/api.js";
+import { act, decision, detail, draw, folding, list, refresh, route } from "../core/page.js";
+import { ago, finished, modelName, stateOf, subject, toolWords, MODELS } from "../parts/words.js";
+import { agentNames, agents, avatar } from "../parts/agents.js";
+import { approvalCard } from "../parts/approvals.js";
+import { icon } from "../parts/icons.js";
+
+const BUSY = ["QUEUED", "RUNNING", "WAITING_FOR_MODEL", "WAITING_FOR_TOOL"];
+
+// What a finished turn did cannot change, so it is read once.
+const turnDetail = new Map();
+async function readTurn(x) {
+  const known = turnDetail.get(x.id);
+  if (known && known.state === x.state && finished(x.state)) return known;
+  const path = "/v1/executions/" + enc(x.id);
+  const [calls, approvals] = await Promise.all([
+    api("GET", path + "/tool-invocations").then((r) => r.tool_invocations),
+    x.state === "WAITING_FOR_APPROVAL" ? api("GET", path + "/approvals").then((r) => r.approvals) : [],
+  ]);
+  const got = { state: x.state, calls, approvals };
+  if (turnDetail.size > 400) turnDetail.clear();
+  turnDetail.set(x.id, got);
+  return got;
+}
+
+// The message box, kept per chat so that typing survives redraws.
+const boxes = new Map();
+function composer(key, send, busy) {
+  let box = boxes.get(key);
+  if (!box) {
+    const input = area(1, "Message");
+    input.setAttribute("aria-label", "Message");
+    const go = button("", { class: "primary send", "aria-label": "Send", title: "Send (Enter)" });
+    go.append(icon("up", 16));
+    act(go, async () => {
+      const text = input.value.trim();
+      if (!text) return;
+      await send(text);
+      input.value = "";
+      input.style.height = "";
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        go.click();
+      }
+    });
+    // The box grows with what is written, up to a limit.
+    input.addEventListener("input", () => {
+      input.style.height = "";
+      input.style.height = Math.min(input.scrollHeight, 220) + "px";
+    });
+    box = { input, go, node: el("div", { class: "chatbox" }, el("div", { class: "chatfield" }, input, go),
+      el("div", { class: "muted hint" }, "Enter sends · Shift + Enter for a new line · it asks before changing anything")) };
+    boxes.set(key, box);
+  }
+  box.send = send;
+  box.go.disabled = busy;
+  box.go.title = busy ? "Wait for the answer" : "Send (Enter)";
+  return box.node;
+}
+
+function toolLine(call) {
+  const body = call.error || call.output || "";
+  return folding(call.id, { class: "tool" },
+    [el("span", { class: "dot " + stateOf(call.state)[1] }), el("span", { class: "what" }, toolWords(call.name)),
+      el("span", { class: "on-what" }, subject(call.arguments))],
+    el("pre", {}, "Request: " + call.arguments + (body ? "\n\n" + body.slice(0, 4000) : "")));
+}
+
+// The answer being written, for the turn at work.
+let partial = { id: "", text: "" };
+let following = "";
+
+async function follow(chatId, turnId) {
+  if (following === turnId) return;
+  following = turnId;
+  let state = "";
+  try {
+    while (route().view === "chat" && route().id === chatId && !document.hidden) {
+      const latest = await api("GET", "/v1/executions/" + enc(turnId) + "/partial");
+      if (latest.text && following === turnId) {
+        partial = { id: turnId, text: latest.text };
+        const box = document.getElementById("chatpartial");
+        if (box) {
+          box.replaceChildren(markdown(latest.text));
+          stickToEnd();
+        }
+      }
+      if (state && latest.state !== state) refresh();
+      state = latest.state;
+      if (!BUSY.includes(state)) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  } catch {
+    // The next refresh reports a daemon that cannot be reached.
+  }
+  if (following === turnId) following = "";
+}
+
+// The conversation stays scrolled to its end, unless you scrolled up to read,
+// in which case it stays where you are.
+let pinned = true;
+let readingAt = 0;
+function stickToEnd() {
+  const scroller = detail.querySelector(".chatscroll");
+  if (!scroller) return;
+  if (!scroller.dataset.watched) {
+    scroller.dataset.watched = "1";
+    scroller.addEventListener("scroll", () => {
+      pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+      readingAt = scroller.scrollTop;
+    }, { passive: true });
+  }
+  scroller.scrollTop = pinned ? scroller.scrollHeight : readingAt;
+}
+
+function turnView(x, more, agentName) {
+  const thinking = BUSY.includes(x.state);
+  const words = thinking && partial.id === x.id && partial.text;
+  return el("div", { class: "turn" },
+    el("div", { class: "msg mine" }, el("div", { class: "bubble" }, x.input)),
+    el("div", { class: "msg theirs" }, avatar(agentName, true),
+      el("div", { class: "said" },
+        more.calls.length > 0 && el("div", { class: "activity" }, more.calls.map(toolLine)),
+        more.approvals.filter((a) => a.state === "PENDING").map(approvalCard),
+        x.output && el("div", { class: "bubble" }, markdown(x.output)),
+        thinking && el("div", { class: "bubble", id: "chatpartial" }, words ? markdown(words) : el("span", { class: "typing", "aria-label": "Thinking" }, el("i"), el("i"), el("i"))),
+        x.state === "WAITING_FOR_APPROVAL" && !more.approvals.some((a) => a.state === "PENDING") && el("p", { class: "muted" }, "Waiting for your approval."),
+        x.state === "RECOVERY_REQUIRED" && el("p", { class: "muted" }, "A tool's outcome is unknown. ", el("a", { href: "#runs/" + x.id }, "Check it")),
+        x.error && el("div", { class: "bubble failed" }, el("b", {}, "No answer. "), x.error),
+        x.state === "CANCELLED" && el("p", { class: "muted" }, "Stopped."))));
+}
+
+// The settings of one chat, built again only when they change on the
+// server, so that what you type survives an answer arriving meanwhile.
+const opened = new Set();
+const panels = new Map();
+function settingsPanel(chat, agent) {
+  const key = chat.id + "\n" + chat.model + "\n" + chat.notes + "\n" + chat.title;
+  const known = panels.get(chat.id);
+  if (known && known.key === key) return known.node;
+  const node = buildPanel(chat, agent);
+  panels.set(chat.id, { key, node });
+  return node;
+}
+
+function buildPanel(chat, agent) {
+  const model = el("select", { "aria-label": "Model for this chat" },
+    el("option", { value: "" }, "The agent's own" + (agent ? " — " + modelName(agent.model) : "")),
+    MODELS.map(([value, label]) => el("option", { value }, label)));
+  if (chat.model && ![...model.options].some((o) => o.value === chat.model)) model.append(el("option", { value: chat.model }, modelName(chat.model)));
+  model.value = chat.model || "";
+  const notes = filled(area(4, "Answer in short bullet points. Reply in Hindi. You are reviewing my resume…"), chat.notes || "");
+  notes.setAttribute("aria-label", "Instructions for this chat");
+  const title = filled(textBox("Title"), chat.title);
+  title.setAttribute("aria-label", "Chat title");
+  const save = act(button("Save", { class: "primary" }), async () => {
+    await api("PATCH", "/v1/chats/" + enc(chat.id), { model: model.value, notes: notes.value, title: title.value });
+    refresh();
+  });
+  return el("section", { class: "card chatsettings" },
+    el("div", { class: "cardhead" }, el("h2", {}, "This chat"), el("span", { class: "muted" }, "The agent itself stays as it is")),
+    field("Model", model), field("Instructions for this chat", notes), field("Title", title),
+    el("div", { class: "actions" }, save, el("span", { class: "muted" }, "Used from the next answer on.")));
+}
+
+function chatList(chats, id) {
+  draw(list, ["chats", id, chats.map((c) => [c.id, c.title, ago(c.updated_at)])], () => [
+    el("a", { class: "button primary wideb", href: "#chat" }, icon("plus", 15), "New chat"),
+    chats.length ? el("div", { class: "listhead" }, "Chats") : null,
+    ...chats.map((c) =>
+      el("a", { class: "item" + (c.id === id ? " on" : ""), href: "#chat/" + c.id },
+        el("div", { class: "title" }, c.title || "Untitled"),
+        el("div", { class: "meta" }, (agentNames.get(c.agent_id) || "removed agent") + " · " + ago(c.updated_at)))),
+  ]);
+}
+
+let chosenAgent = "";
+function newChat(all) {
+  if (!all.length) {
+    return draw(detail, ["chat-none"], () => el("div", { class: "page" },
+      empty("No agents yet", "Chat with an agent once you have made one.",
+        el("a", { class: "button primary", href: "#agents/new" }, "Create an agent"))));
+  }
+  if (!all.some((a) => a.id === chosenAgent)) chosenAgent = all[0].id;
+  const pick = el("select", { "aria-label": "Agent to chat with" }, all.map((a) => el("option", { value: a.id }, a.name + " — " + modelName(a.model))));
+  pick.value = chosenAgent;
+  pick.addEventListener("change", () => { chosenAgent = pick.value; });
+  const box = composer("new", async (text) => {
+    const made = await api("POST", "/v1/chats", { agent_id: pick.value, message: text });
+    pinned = true;
+    location.hash = "chat/" + made.chat.id;
+  }, false);
+  draw(detail, ["chat-new", all.map((a) => a.id)], () => el("div", { class: "chat" },
+    el("div", { class: "chatscroll" }, el("div", { class: "chatstart" },
+      el("span", { class: "tint agent", "aria-hidden": "true" }, icon("ask", 26)),
+      el("h1", {}, "What can I help with?"),
+      el("p", { class: "muted" }, "Pick an agent and write. It remembers the conversation, and asks before it changes anything."),
+      field("Agent", pick))),
+    box));
+}
+
+export async function showChat(id) {
+  const all = await agents();
+  const { chats } = await api("GET", "/v1/chats");
+  chatList(chats, id);
+  if (!id) return newChat(all);
+
+  const { chat, turns } = await api("GET", "/v1/chats/" + enc(id));
+  const more = await Promise.all(turns.map(readTurn));
+  const agent = (await api("GET", "/v1/agents")).agents.find((a) => a.id === chat.agent_id);
+  const name = agent ? agent.name : agentNames.get(chat.agent_id) || "Agent";
+  const last = turns[turns.length - 1];
+  const busy = !!last && !finished(last.state);
+  // What was streamed so far is kept only while that turn is still at work.
+  if (!last || partial.id !== last.id || !BUSY.includes(last.state)) partial = { id: "", text: "" };
+  const box = composer(chat.id, async (text) => {
+    await api("POST", "/v1/chats/" + enc(chat.id) + "/messages", { message: text });
+    pinned = true;
+    refresh();
+  }, busy);
+  const showing = opened.has(chat.id);
+  const sliders = button("", { class: "iconbtn" + (showing ? " on" : ""), "aria-label": "Customise this chat", title: "Customise this chat", "aria-expanded": String(showing) });
+  sliders.append(icon("sliders", 17));
+  sliders.addEventListener("click", () => {
+    if (opened.has(chat.id)) opened.delete(chat.id); else opened.add(chat.id);
+    refresh();
+  });
+  const signature = [chat, turns.map((x) => [x.id, x.state, x.output.length]), more.map((m) => [m.calls.length, m.approvals.length]), showing];
+  draw(detail, ["chat", signature], () => el("div", { class: "chat" },
+    el("div", { class: "chathead" },
+      avatar(name, true),
+      el("div", { class: "words" }, el("h1", {}, chat.title || "Chat"),
+        el("div", { class: "sub" }, name, " · ", modelName(chat.model || (agent ? agent.model : "")),
+          chat.notes ? el("span", { class: "chip" }, "custom instructions") : null)),
+      sliders),
+    showing && settingsPanel(chat, agent),
+    el("div", { class: "chatscroll" }, el("div", { class: "turns" }, turns.map((x, i) => turnView(x, more[i], name)))),
+    box));
+  stickToEnd();
+  if (busy && BUSY.includes(last.state)) follow(chat.id, last.id);
+}

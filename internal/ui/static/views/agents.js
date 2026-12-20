@@ -3,7 +3,7 @@
 import { area, button, el, empty, field, filled, heading, lines, textBox } from "../core/dom.js";
 import { api, canBuild, enc, isMember } from "../core/api.js";
 import { act, detail, draw, folding, forget } from "../core/page.js";
-import { ago, modelName, pill, toolWords } from "../parts/words.js";
+import { ago, modelName, pill, toolWords, MODELS } from "../parts/words.js";
 import { agents, avatar, picked } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
 import { fact, pageTitle, share, strip } from "../parts/activity.js";
@@ -56,9 +56,7 @@ function agentForm(existing, grants) {
   const g = grants || {};
   const name = filled(textBox("name"), old.name || "assistant");
   if (existing) name.readOnly = true;
-  const model = el("select", {},
-    el("option", { value: "groq:openai/gpt-oss-120b" }, "Groq · gpt-oss-120b"),
-    el("option", { value: "gemini:gemini-3.5-flash-lite" }, "Gemini · 3.5 flash-lite"));
+  const model = el("select", {}, MODELS.map(([value, label]) => el("option", { value }, label)));
   if (existing) {
     if (![...model.options].some((o) => o.value === old.model)) model.append(el("option", { value: old.model }, modelName(old.model)));
     model.value = old.model;

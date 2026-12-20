@@ -39,6 +39,7 @@ const PATHS = {
   trash: "M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   up: "M12 19V5M5 12l7-7 7 7",
+  sliders: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
   down: "M12 5v14M19 12l-7 7-7-7",
   back: "M15 18l-6-6 6-6",
   search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3",

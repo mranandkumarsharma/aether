@@ -106,12 +106,17 @@ func (s *Executions) CreateExecution(ctx context.Context, sess execution.Session
 }
 
 func createExecution(ctx context.Context, tx *sql.Tx, sess execution.Session, x execution.Execution) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, agent_id, created_at) VALUES (?, ?, ?)`,
-		sess.ID, sess.AgentID, sess.CreatedAt.UnixNano())
+	_, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, agent_id, created_at, chat, title, model, notes, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.AgentID, sess.CreatedAt.UnixNano(), sess.Chat, sess.Title, sess.Model, sess.Notes, sess.CreatedAt.UnixNano())
 	if err != nil {
 		return fmt.Errorf("insert session: %w", err)
 	}
-	_, err = tx.ExecContext(ctx,
+	return insertExecution(ctx, tx, x)
+}
+
+func insertExecution(ctx context.Context, tx *sql.Tx, x execution.Execution) error {
+	_, err := tx.ExecContext(ctx,
 		`INSERT INTO executions (id, agent_id, agent_version, session_id, state, input, created_at, updated_at,
 			                     script_tool, script_arguments)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

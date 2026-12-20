@@ -109,6 +109,7 @@ def check(url, work):
             await put({ name: "writer", model: "fake:call-write_file", instructions: "x", tools: ["write_file"], write_paths: [work] });
             await put({ name: "echoer", model: "fake:echo", instructions: "x", tools: [] });
             await put({ name: "typist", model: "fake:stream-4s", instructions: "x", tools: [] });
+            await put({ name: "rememberer", model: "fake:recall", instructions: "x", tools: [] });
         }""", work)
 
         def run(agent, text):
@@ -126,6 +127,37 @@ def check(url, work):
         page.get_by_text("Technical details").click()
         expect(page.locator("table.events tr").first).to_be_visible()
         step("a run, formatted answer, events; HTML stays text")
+
+        # Chat: talk with an agent turn by turn. It hears what was said
+        # before, and the sliders change this chat only.
+        page.goto(base + "#chat")
+        expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+        pick = page.get_by_label("Agent to chat with")
+        pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
+        page.get_by_label("Message").fill("my name is Ana")
+        page.keyboard.press("Enter")
+        expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: my name is Ana")
+        page.get_by_label("Message").fill("what is my name?")
+        page.keyboard.press("Enter")
+        expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: my name is Ana | what is my name?")
+        expect(page.locator("#list .item.on")).to_contain_text("my name is Ana")
+        page.get_by_role("button", name="Customise this chat").click()
+        page.get_by_label("Instructions for this chat").fill("Answer in French.")
+        page.get_by_role("button", name="Save").click()
+        expect(page.locator(".chathead .chip")).to_have_text("custom instructions")
+        # The chat's own model and notes are used, and the agent stays as it
+        # is. A test model that repeats its instructions shows both; no real
+        # model is ever asked.
+        page.evaluate("""async () => {
+            const id = location.hash.split("/")[1];
+            const r = await fetch("/v1/chats/" + id, { method: "PATCH", body: JSON.stringify({ model: "fake:instructions" }),
+                headers: { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } });
+            if (!r.ok) throw new Error(await r.text());
+        }""")
+        page.get_by_label("Message").fill("bonjour")
+        page.keyboard.press("Enter")
+        expect(page.locator(".msg.theirs .bubble").last).to_contain_text("Answer in French.")
+        step("a chat remembers earlier turns and has settings of its own")
 
         # An answer appears while it is still being written.
         run("typist", "one two three four five six seven eight")

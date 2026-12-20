@@ -98,6 +98,27 @@ func (p *people) Verify(_ context.Context, name, password string) (accounts.User
 	return u, nil
 }
 
+// ownData gives every account other than the owner a server of its own, made
+// the first time it is needed, as the daemon does.
+func ownData(t *testing.T, owner *Server) {
+	var mu sync.Mutex
+	others := map[string]*Server{}
+	owner.Tenants = func(ctx context.Context, name string) (*Server, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if s, ok := others[name]; ok {
+			return s, nil
+		}
+		if _, err := owner.Accounts.Get(ctx, name); err != nil {
+			return nil, err
+		}
+		s := newServer(t)
+		s.Accounts, s.Sessions, s.Account = owner.Accounts, owner.Sessions, name
+		others[name] = s
+		return s, nil
+	}
+}
+
 // fromPage sends a request as the page would, with a session if given.
 func fromPage(h http.Handler, method, path, session, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -114,6 +135,7 @@ func TestSigningInWithAPassword(t *testing.T) {
 	s := newServer(t)
 	p := newPeople()
 	s.Accounts = p
+	ownData(t, s)
 	h := s.Handler()
 	ctx := context.Background()
 	if _, err := p.Add(ctx, "ana", "ana's long password", accounts.RoleAdmin); err != nil {
@@ -138,9 +160,10 @@ func TestSigningInWithAPassword(t *testing.T) {
 			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
 		}
 	}
-	// Until accounts have their own data, members cannot sign in.
-	if rec := fromPage(h, "POST", "/v1/login", "", `{"name":"bo","password":"bo's long password"}`); rec.Code != http.StatusForbidden {
-		t.Errorf("a member signed in: %d %s", rec.Code, rec.Body)
+	// A member signs in too, as a member.
+	bo := decodeAs[UISession](t, fromPage(h, "POST", "/v1/login", "", `{"name":"bo","password":"bo's long password"}`), http.StatusCreated)
+	if bo.Admin || bo.User != "bo" {
+		t.Errorf("bo = %+v", bo)
 	}
 	// A page on another site cannot sign in.
 	req := httptest.NewRequest("POST", "/v1/login", strings.NewReader(`{"name":"ana","password":"ana's long password"}`))
@@ -164,6 +187,7 @@ func TestGuessingPasswordsIsSlowedDown(t *testing.T) {
 	s := newServer(t)
 	p := newPeople()
 	s.Accounts = p
+	ownData(t, s)
 	h := s.Handler()
 	p.Add(context.Background(), "ana", "ana's long password", accounts.RoleAdmin)
 	for range freeTries {
@@ -206,6 +230,7 @@ func TestAdminsManageAccounts(t *testing.T) {
 	s := newServer(t)
 	p := newPeople()
 	s.Accounts = p
+	ownData(t, s)
 	h := s.Handler()
 	// The token is the owner: it may manage accounts.
 	made := decodeAs[accounts.User](t, call(h, "POST", "/v1/users", "secret", `{"name":"cy","password":"cy's long password","role":"admin"}`), http.StatusCreated)
@@ -262,6 +287,7 @@ func TestChangingYourOwnPassword(t *testing.T) {
 	s := newServer(t)
 	p := newPeople()
 	s.Accounts = p
+	ownData(t, s)
 	h := s.Handler()
 	p.Add(context.Background(), "ana", "ana's long password", accounts.RoleAdmin)
 	first := decodeAs[UISession](t, fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"ana's long password"}`), http.StatusCreated)

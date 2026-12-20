@@ -52,8 +52,10 @@ function addForm() {
   const add = act(button("Add account", { class: "primary" }), async () => {
     notice.className = "notice";
     const made = await api("POST", "/v1/users", { name: name.value.trim(), password: password.value, role: role.value });
-    notice.textContent = "Added " + made.name + ". Give them their name and password.";
+    notice.textContent = "Added " + made.name + " as " + (made.role === "admin" ? "an admin" : "a member") + ". Give them their name and password.";
     name.value = password.value = "";
+    // The next account starts as a member again, the safer choice.
+    role.value = "member";
   });
   addCard = el("section", { class: "card addserver" },
     el("h2", {}, "Add an account"),

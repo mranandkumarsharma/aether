@@ -74,6 +74,14 @@ type userAPI struct {
 	accounts accountStore
 	sessions *ui.Sessions
 	limits   *loginLimits
+	// changed, when set, hears of each account added, changed, or removed.
+	changed func(name string)
+}
+
+func (h *userAPI) announce(name string) {
+	if h.changed != nil {
+		h.changed(name)
+	}
 }
 
 func (h *userAPI) routes() []route {
@@ -88,8 +96,7 @@ func (h *userAPI) routes() []route {
 	}
 }
 
-// login needs no session: the password is the credential. Until each account
-// has data of its own, only admins may sign in.
+// login needs no session: the password is the credential.
 func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 	if !fromDashboard(r) {
 		h.fail(w, http.StatusForbidden, "forbidden", "not a dashboard request")
@@ -116,12 +123,8 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.limits.succeeded(keys...)
-	if !u.Admin() {
-		h.fail(w, http.StatusForbidden, "forbidden", "only admins can sign in until each account has agents and workflows of its own")
-		return
-	}
-	session := h.sessions.Start(u.Name, true)
-	h.respond(w, http.StatusCreated, UISession{Session: session, Admin: true, User: u.Name})
+	session := h.sessions.Start(u.Name, u.Admin())
+	h.respond(w, http.StatusCreated, UISession{Session: session, Admin: u.Admin(), User: u.Name})
 }
 
 func sessionOf(r *http.Request) string {
@@ -200,6 +203,7 @@ func (h *userAPI) add(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
+	h.announce(u.Name)
 	h.respond(w, http.StatusCreated, u)
 }
 
@@ -230,6 +234,7 @@ func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
 	}
 	// What a session may do was settled when it began: end them all.
 	h.sessions.EndFor(name)
+	h.announce(name)
 	u, err := h.accounts.Get(ctx, name)
 	if err != nil {
 		h.error(w, err)
@@ -245,6 +250,7 @@ func (h *userAPI) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.sessions.EndFor(name)
+	h.announce(name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

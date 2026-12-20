@@ -81,6 +81,10 @@ func (c *client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		return errors.New(apiErr.Error.Message)
 	}
+	// Nothing to read: no place to put it, or an answer with no body.
+	if out == nil || res.StatusCode == http.StatusNoContent {
+		return nil
+	}
 	if err := json.NewDecoder(data).Decode(out); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}

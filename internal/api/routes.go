@@ -1,10 +1,13 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 
+	"aether/internal/accounts"
 	"aether/internal/registry"
 	"aether/internal/ui"
 )
@@ -25,7 +28,7 @@ func (s *Server) routes() []route {
 		agents := &agentAPI{replier: reply, store: s.Store, registry: registry.New(s.Store, s.Tools, s.Providers)}
 		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop}
 		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows, engine: s.Engine,
-			address: s.Address}
+			address: s.Address, account: s.Account}
 		s.hook = workflows.hook
 		connections := &connectionAPI{replier: reply, store: s.Store, tools: s.Tools}
 		maintenance := &maintenanceAPI{replier: reply, store: s.Store}
@@ -33,7 +36,7 @@ func (s *Server) routes() []route {
 		changes := &changeAPI{replier: reply, store: s.Store, stop: s.Stop}
 		var users []route
 		if s.Accounts != nil && s.Sessions != nil {
-			people := &userAPI{replier: reply, accounts: s.Accounts, sessions: s.Sessions, limits: newLoginLimits()}
+			people := &userAPI{replier: reply, accounts: s.Accounts, sessions: s.Sessions, limits: newLoginLimits(), changed: s.AccountChanged}
 			users, s.login = people.routes(), people.login
 		}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
@@ -57,19 +60,44 @@ func (s *Server) NetworkHandler() http.Handler {
 }
 
 // Handler serves every endpoint.
-func (s *Server) Handler() http.Handler {
-	token, browser, admin := http.NewServeMux(), http.NewServeMux(), http.NewServeMux()
-	for _, r := range s.routes() {
-		token.HandleFunc(r.pattern, r.handler)
-		// An admin session cannot create more sessions.
-		if r.pattern != "POST /v1/ui/codes" {
-			admin.HandleFunc(r.pattern, r.handler)
-		}
-		if r.browser {
-			browser.HandleFunc(r.pattern, r.handler)
-		}
-	}
+// muxes are a server's routes for each kind of caller, built once.
+type muxes struct {
+	token, admin, member, browser *http.ServeMux
+}
 
+// memberDenied are routes for the whole Mac rather than one account's data:
+// accounts, MCP servers (programs that run here), and backups (files written
+// here), with making sign-in codes.
+var memberDenied = map[string]bool{
+	"POST /v1/ui/codes": true, "POST /v1/backups": true,
+	"GET /v1/users": true, "POST /v1/users": true, "PATCH /v1/users/{name}": true, "DELETE /v1/users/{name}": true,
+	"PUT /v1/mcp/servers": true, "GET /v1/mcp/servers": true, "DELETE /v1/mcp/servers/{name}": true,
+	"GET /v1/mcp/servers/{name}/tools": true,
+}
+
+func (s *Server) muxes() *muxes {
+	s.muxOnce.Do(func() {
+		m := &muxes{http.NewServeMux(), http.NewServeMux(), http.NewServeMux(), http.NewServeMux()}
+		for _, r := range s.routes() {
+			m.token.HandleFunc(r.pattern, r.handler)
+			// An admin session cannot create more sessions.
+			if r.pattern != "POST /v1/ui/codes" {
+				m.admin.HandleFunc(r.pattern, r.handler)
+			}
+			if !memberDenied[r.pattern] {
+				m.member.HandleFunc(r.pattern, r.handler)
+			}
+			if r.browser {
+				m.browser.HandleFunc(r.pattern, r.handler)
+			}
+		}
+		s.mux = m
+	})
+	return s.mux
+}
+
+func (s *Server) Handler() http.Handler {
+	s.muxes()
 	root := http.NewServeMux()
 	root.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		s.reply().respond(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -83,7 +111,34 @@ func (s *Server) Handler() http.Handler {
 		}
 	}
 	// A webhook's secret is its only key, so it needs no session or token.
+	// The owner's webhooks have the short address; another account's carry
+	// its name.
 	root.HandleFunc("POST /v1/hooks/{workflow}/{trigger}", s.hook)
-	root.Handle("/", s.authenticate(token, browser, admin))
+	root.HandleFunc("POST /v1/hooks/{account}/{workflow}/{trigger}", func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.tenantOf(r.Context(), r.PathValue("account"))
+		if err != nil {
+			s.reply().fail(w, http.StatusNotFound, "not_found", "no saved workflow has a webhook of that name")
+			return
+		}
+		t.hook(w, r)
+	})
+	root.Handle("/", s.authenticate())
 	return root
+}
+
+// tenantOf returns the server that holds an account's data: this one for the
+// owner, else the account's own.
+func (s *Server) tenantOf(ctx context.Context, account string) (*Server, error) {
+	if account == accounts.Owner || s.Tenants == nil {
+		if account != accounts.Owner {
+			return nil, errors.New("no other accounts here")
+		}
+		return s, nil
+	}
+	t, err := s.Tenants(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	t.muxes()
+	return t, nil
 }

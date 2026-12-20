@@ -145,7 +145,11 @@ func webhook(d workflow.Definition, id string) (workflow.Trigger, bool) {
 }
 
 func (h *workflowAPI) hookURL(name, trigger string) string {
-	return "http://" + h.address + "/v1/hooks/" + url.PathEscape(name) + "/" + url.PathEscape(trigger)
+	prefix := "http://" + h.address + "/v1/hooks/"
+	if h.account != "" {
+		prefix += url.PathEscape(h.account) + "/"
+	}
+	return prefix + url.PathEscape(name) + "/" + url.PathEscape(trigger)
 }
 
 func hashSecret(secret string) string {

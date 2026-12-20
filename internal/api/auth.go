@@ -25,12 +25,14 @@ func withCaller(r *http.Request, who ui.Session) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), callerKey{}, who))
 }
 
-func (s *Server) authenticate(token, browser, admin *http.ServeMux) http.Handler {
+// authenticate finds who is calling, and sends the request to the routes that
+// caller may use, on the server that holds their data.
+func (s *Server) authenticate() http.Handler {
 	want := []byte("Bearer " + s.Token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		if s.Token != "" && subtle.ConstantTimeCompare([]byte(header), want) == 1 {
-			token.ServeHTTP(w, withCaller(r, ui.Session{User: accounts.Owner, Admin: true}))
+			s.muxes().token.ServeHTTP(w, withCaller(r, ui.Session{User: accounts.Owner, Admin: true}))
 			return
 		}
 		session, ok := strings.CutPrefix(header, "Aether-Session ")
@@ -39,18 +41,26 @@ func (s *Server) authenticate(token, browser, admin *http.ServeMux) http.Handler
 		if ok && s.Sessions != nil {
 			who, valid = s.Sessions.Check(session)
 		}
-		privileged := who.Admin
-		r = withCaller(r, who)
 		if !valid || !fromDashboard(r) {
 			s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
 			return
 		}
-		allowed := browser
-		if privileged {
-			allowed = admin
+		r = withCaller(r, who)
+		home, err := s.tenantOf(r.Context(), who.User)
+		if err != nil {
+			s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "this account cannot be reached; sign in again")
+			return
+		}
+		m := home.muxes()
+		allowed := m.browser
+		switch {
+		case who.Admin:
+			allowed = m.admin
+		case who.User != accounts.Owner:
+			allowed = m.member
 		}
 		if _, pattern := allowed.Handler(r); pattern == "" {
-			s.reply().fail(w, http.StatusForbidden, "forbidden", "this dashboard session may not do that; run: aether ui -admin")
+			s.reply().fail(w, http.StatusForbidden, "forbidden", "this account may not do that")
 			return
 		}
 		allowed.ServeHTTP(w, r)

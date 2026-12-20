@@ -21,6 +21,11 @@ cmd/aetherd  (the only place that picks concrete implementations)
 Dependencies point towards `agent`, `execution`, and `inference`. Those three
 import nothing about HTTP, SQLite, providers, or particular tools.
 
+`cmd/aetherd/tenants.go` gives every account other than the owner a stack of
+its own (database, tool runtime, engine, scheduler, workflow runner, API
+server), started at boot or on first use; the owner's API server signs each
+request in and hands it to the caller's stack (`api.Server.Tenants`).
+
 ## Packages
 
 | Package (`internal/`) | Responsibility |
@@ -67,6 +72,7 @@ one feature cannot reach another's data.
 | `connections.go` | `connectionAPI` | MCP servers |
 | `maintenance.go` | `maintenanceAPI` | Backups and deleting old runs |
 | `users.go` | `userAPI` | Signing in with a password (rate-limited), signing out, who am I, accounts for admins |
+| `members.go` | | What a member's agents and workflows may not do |
 
 A new endpoint goes in its feature's `routes()`. The `true` or `false` there
 says whether an ordinary dashboard session may call it.

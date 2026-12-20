@@ -71,12 +71,23 @@ type Server struct {
 	Sessions *ui.Sessions
 	// Accounts are the people who may sign in with a password.
 	Accounts accountStore
+	// Tenants, when set, gives the server that holds an account's own data.
+	// This server holds the owner's.
+	Tenants func(ctx context.Context, account string) (*Server, error)
+	// AccountChanged, when set, hears of each account added, changed, or
+	// removed, after its sessions end.
+	AccountChanged func(name string)
+	// Account names whose data this server holds, empty for the owner. It is
+	// part of the address of its webhooks.
+	Account string
 
 	// The features are built once, so that every handler shares their state.
-	build sync.Once
-	table []route
-	hook  http.HandlerFunc
-	login http.HandlerFunc
+	build   sync.Once
+	table   []route
+	hook    http.HandlerFunc
+	login   http.HandlerFunc
+	muxOnce sync.Once
+	mux     *muxes
 }
 
 func (s *Server) reply() replier { return replier{s.Log} }

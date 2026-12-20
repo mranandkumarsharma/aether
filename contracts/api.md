@@ -54,8 +54,26 @@ token and `aether ui` codes act as the owner.
     further try waits 30 s, doubling up to 15 minutes (`429` with
     `Retry-After`); a success clears the count.
 -   Signing in works only from the page (a loopback `Host`, the same
-    `Origin`). Until each account has data of its own, only admins may sign in
-    (`403` for a member).
+    `Origin`).
+
+### Each account's own data
+
+The owner's data is `$AETHER_HOME/aether.db`. Every other account has its own
+database, `$AETHER_HOME/users/NAME/aether.db`, with its own runs, workflows,
+timers, folder watches, and MCP servers, and its own workers, which run whether
+or not anyone is signed in. A session reaches only its own account's data: the
+same routes, answered from that account's database. A disabled account's
+workers stop; a removed account's data is moved to `users/.removed/NAME-TIME`,
+so that a new account of the same name starts empty. An account's webhooks
+are `POST /v1/hooks/{account}/{workflow}/{trigger}`; the owner's keep the
+short form.
+
+A member (not an admin) may not use the routes that act on the whole Mac:
+accounts, MCP servers, backups, and sign-in codes (`403`). A member's agents
+may use only `current_time`, `recall`, `recall_runs`, and `remember`: no
+folders, web sites, commands, skills folder, MCP tools, or Python tools
+(`403` naming them); and a member's workflows may not have folder triggers.
+An admin grants more (next).
 
 ## MCP servers
 

@@ -569,6 +569,28 @@ def check(url, work):
         expect(page.locator("#who")).to_have_text("ana")
         expect(page).to_have_url(re.compile(r"#home$"))
         step("accounts: add one, sign out, sign in with a password")
+
+        # A member's Aether is their own, and starts empty; their agents reach
+        # nothing outside it until an admin allows more.
+        page.goto(base + "#users")
+        page.get_by_label("New account's name").fill("bo")
+        page.get_by_label("New account's password").fill("bo has a long password")
+        page.get_by_label("Role").select_option("member")
+        page.get_by_role("button", name="Add account").click()
+        expect(page.locator(".userrow", has_text="bo")).to_be_visible()
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+        page.get_by_label("Name").fill("bo")
+        page.get_by_label("Password").fill("bo has a long password")
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#who")).to_have_text("bo")
+        expect(page.get_by_role("heading", name="No agents yet")).to_be_visible()
+        expect(page.locator("#users-link")).to_be_hidden()
+        expect(page.locator("#connections-link")).to_be_hidden()
+        page.get_by_role("link", name="Create an agent").click()
+        expect(page.locator("label.ability")).to_have_count(2)
+        expect(page.get_by_text("An admin can allow folders")).to_be_visible()
+        step("a member has an Aether of their own")
         browser.close()
     return problems
 

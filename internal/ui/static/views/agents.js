@@ -1,7 +1,7 @@
 // The Agents screen.
 
 import { area, button, el, empty, field, filled, heading, lines, textBox } from "../core/dom.js";
-import { api, enc, isAdmin } from "../core/api.js";
+import { api, canBuild, enc, isMember } from "../core/api.js";
 import { act, detail, draw, folding, forget } from "../core/page.js";
 import { ago, modelName, pill, toolWords } from "../parts/words.js";
 import { agents, avatar, picked } from "../parts/agents.js";
@@ -16,6 +16,8 @@ const FOLDER = "~/Documents/new_folder";
 const SKILLS = "~/Documents/new_folder_skills";
 const COMMANDS = "~/Documents/new_folder_commands";
 const READING = ["list_files", "find_files", "read_file", "search_files"];
+// What a member's agent may do before an admin allows more.
+const MEMBER_ABILITIES = ["memory", "time"];
 const ORGANIZING = ["make_folder", "move_file", "trash_file"];
 
 // What an agent can be allowed to do, in plain words.
@@ -50,9 +52,13 @@ function agentForm(existing) {
     if (![...model.options].some((o) => o.value === old.model)) model.append(el("option", { value: old.model }, modelName(old.model)));
     model.value = old.model;
   }
+  // A member's agents may only remember and tell the time, until an admin allows more.
+  const member = isMember();
+  const offered = ABILITIES.filter((a) => !member || MEMBER_ABILITIES.includes(a.key));
   const boxes = {};
   for (const ability of ABILITIES) {
-    boxes[ability.key] = el("input", { type: "checkbox", checked: existing ? has(old, ability) : !!ability.on });
+    const allowed = !member || MEMBER_ABILITIES.includes(ability.key);
+    boxes[ability.key] = el("input", { type: "checkbox", checked: allowed && (existing ? has(old, ability) : !!ability.on) });
   }
   const reads = old.allowed_paths || [], writes = old.write_paths || [];
   const folder = filled(area(2), existing ? (reads.length ? reads : writes).join("\n") || FOLDER : FOLDER);
@@ -122,13 +128,14 @@ function agentForm(existing) {
   return el("div", { class: "card" },
     el("div", { class: "two" }, field("Name", name), field("Model", model)),
     el("label", {}, "What it can do"),
-    el("div", { class: "abilities" }, ABILITIES.map((a) =>
+    el("div", { class: "abilities" }, offered.map((a) =>
       el("label", { class: "ability" }, boxes[a.key], el("span", {}, a.label, el("span", {}, a.hint))))),
+    member && el("p", { class: "muted" }, "Your agents can remember things and tell the time. An admin can allow folders, web sites, and commands."),
     settings.map(([node]) => node),
     folding("agent-more", { class: "more" }, "More options",
       field("Instructions", instructions),
-      field("Folders it may change, if different", writeFolder),
-      field("MCP tools", mcp)),
+      !member && field("Folders it may change, if different", writeFolder),
+      !member && field("MCP tools", mcp)),
     el("div", { class: "actions" }, save, el("a", { class: "button", href: "#agents" }, "Cancel"), notice));
 }
 
@@ -160,7 +167,7 @@ export async function showAgents(id) {
     // Built once, so that typing is never lost.
     return draw(detail, "form", () => el("div", { class: "page" },
       heading(target ? "Edit " + target.name : "New agent"),
-      isAdmin() ? agentForm(target) : empty("Not allowed here", "Open the page with ./scripts/start.sh to create agents.")));
+      canBuild() ? agentForm(target) : empty("Not allowed here", "Open the page with ./scripts/start.sh to create agents.")));
   }
 
   const agent = all.find((a) => a.id === id);
@@ -170,7 +177,7 @@ export async function showAgents(id) {
     return draw(detail, ["grid", all.map((a) => a.id), stats.agents], () => el("div", { class: "page broad" },
       pageTitle("agent", "agent", "Agents", [fact(all.length, all.length === 1 ? "agent" : "agents"),
         fact(stats.agents.reduce((n, s) => n + s.runs, 0), "runs in 30 days"), "Anything that changes something asks you first"],
-        isAdmin() && el("a", { class: "button primary", href: "#agents/new" }, icon("plus", 15), "New agent")),
+        canBuild() && el("a", { class: "button primary", href: "#agents/new" }, icon("plus", 15), "New agent")),
       all.length ? el("div", { class: "grid" }, all.map((a) => agentCard(a, statsOf(a.id))))
         : el("div", { class: "empty" }, el("div", { class: "art" }, icon("agent", 26)),
             el("h2", {}, "No agents yet"), el("p", {}, "Create one and choose what it may do."),
@@ -187,8 +194,8 @@ export async function showAgents(id) {
       el("a", { class: "backlink", href: "#agents" }, icon("back", 14), "All agents"),
       el("div", { class: "pagehead" }, avatar(agent.name), el("h1", {}, agent.name), el("span", { class: "grow" }),
         act(button("Run", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "runs"; }),
-        isAdmin() && !custom ? el("a", { class: "button", href: "#agents/edit-" + agent.id }, "Edit") : null,
-        isAdmin() && act(button("Remove", { class: "danger" }), async () => {
+        canBuild() && !custom ? el("a", { class: "button", href: "#agents/edit-" + agent.id }, "Edit") : null,
+        canBuild() && act(button("Remove", { class: "danger" }), async () => {
           if (!window.confirm("Remove the agent " + agent.name + "? Its memory is deleted; past runs are kept.")) return;
           await api("DELETE", "/v1/agents/" + enc(agent.id));
           location.hash = "agents";

@@ -199,8 +199,10 @@ with a name and password that an admin gives them:
 ```
 
 Passwords are stored only as PBKDF2 hashes in `~/.aether/accounts.db`; wrong
-guesses are slowed down. Members cannot sign in yet: they will once each
-account has agents and workflows of its own.
+guesses are slowed down. Each account has its own agents, runs, workflows,
+and triggers, in `~/.aether/users/NAME/`, which no other account can see. A
+member's agents can remember things and tell the time, and nothing that
+reaches outside Aether, until an admin allows more.
 
 Creating, editing, removing, and connections need `aether ui -admin`, which
 `start.sh` uses. Anyone holding that session can run programs as you, so use it

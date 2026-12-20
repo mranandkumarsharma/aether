@@ -3,7 +3,7 @@
 
 import { button, el } from "../core/dom.js";
 import { icon } from "./icons.js";
-import { api, isAdmin } from "../core/api.js";
+import { api, canBuild } from "../core/api.js";
 import { act } from "../core/page.js";
 
 let card;
@@ -13,7 +13,7 @@ export function cleanupCard() {
   if (card) return card;
   const days = el("input", { type: "number", min: 0, max: 3650, value: "30", "aria-label": "Days" });
   const result = el("p", { class: "muted", role: "status" });
-  const remove = button("Delete them…", { class: "danger", disabled: !isAdmin() });
+  const remove = button("Delete them…", { class: "danger", disabled: !canBuild() });
   const ask = (dryRun) => api("POST", "/v1/history/delete", { older_than_days: Number(days.value), dry_run: dryRun });
 
   act(remove, async () => {
@@ -40,7 +40,7 @@ export function cleanupCard() {
       el("span", { class: "chip-ico control" }, icon("trash", 14)),
       el("span", { class: "words" }, el("strong", {}, "Clean up"), " Delete runs and workflow runs that finished more than"),
       days, el("span", { class: "words" }, "days ago."), el("span", { class: "grow" }), remove),
-    !isAdmin() && el("p", { class: "muted" }, "To delete, open the page with ./scripts/start.sh"),
+    !canBuild() && el("p", { class: "muted" }, "To delete, open the page with ./scripts/start.sh"),
     result);
   return card;
 }

@@ -44,6 +44,10 @@ func (h *agentAPI) create(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
+	if err := memberMayHave(callerOf(r), req); err != nil {
+		h.fail(w, http.StatusForbidden, "forbidden", err.Error())
+		return
+	}
 	// Python tools are code files; registering them stays with the SDK.
 	if len(req.PythonTools) > 0 && strings.HasPrefix(r.Header.Get("Authorization"), "Aether-Session ") {
 		h.fail(w, http.StatusForbidden, "forbidden", "register Python tools with the SDK")

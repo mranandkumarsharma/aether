@@ -3,7 +3,7 @@
 
 import { button, el, empty, field, textBox, area } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
-import { api, enc, isAdmin } from "../core/api.js";
+import { api, canBuild, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, forget, list, refresh, route } from "../core/page.js";
 import { ago, dot, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
@@ -318,7 +318,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
   const name = bound(el("input", { type: "text", class: "wfname", placeholder: "my-workflow", "aria-label": "Workflow name" }), draft, "name");
 
   const notice = el("span", { class: "notice" }, draft.saved);
-  const save = button("Save workflow", { class: "primary save", disabled: !isAdmin(), title: "Save (⌘S)" });
+  const save = button("Save workflow", { class: "primary save", disabled: !canBuild(), title: "Save (⌘S)" });
   act(save, async () => {
     commit();
     const triggers = draft.triggers.map((t) => {
@@ -353,7 +353,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     openAsNew(c, "A copy of " + definition.name + ". Rename it if you like, then save. Its triggers are switched off.");
   } });
   const exportFile = draft.id && button("Export", { class: "quiet", onclick: () => saveFile(definition) });
-  const removeWorkflow = draft.id && isAdmin() && act(button("Delete", { class: "quiet danger" }), async () => {
+  const removeWorkflow = draft.id && canBuild() && act(button("Delete", { class: "quiet danger" }), async () => {
     if (!window.confirm("Delete the workflow " + draft.name + "? Past runs are kept.")) return;
     const removed = draft.id;
     await api("DELETE", "/v1/workflows/" + enc(removed));
@@ -373,7 +373,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     button(icon("undo", 16), { class: "quiet icon", "aria-label": "Undo", title: "Undo (⌘Z)", disabled: !draft.history.length, onclick: undo }),
     button(icon("redo", 16), { class: "quiet icon", "aria-label": "Redo", title: "Redo (⇧⌘Z)", disabled: !draft.future.length, onclick: redo }),
     runButton, copy, exportFile, removeWorkflow, save,
-    !isAdmin() && el("span", { class: "muted" }, "To save, open the page with ./scripts/start.sh"));
+    !canBuild() && el("span", { class: "muted" }, "To save, open the page with ./scripts/start.sh"));
 
   const canvas = el("div", { class: "canvas" },
     flowchart({

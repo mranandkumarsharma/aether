@@ -2,7 +2,7 @@
 // steps themselves, and the blocks inside them, are drawn by flow-canvas.js.
 
 import { area, button, el, field, textBox } from "../core/dom.js";
-import { api, isAdmin } from "../core/api.js";
+import { api, canBuild, isMember } from "../core/api.js";
 import { act } from "../core/page.js";
 import { modelName, toolWords } from "./words.js";
 import { COMPARISONS, isUnary, names_, references, scopes, toDefinition } from "./workflow-model.js";
@@ -271,8 +271,8 @@ function hookBox(workflowId, t) {
   const key = workflowId + "/" + t.id;
   const shown = shownSecrets.get(key);
   const make = act(button(t.secret_at ? "Make a new secret" : "Make a secret", {
-    class: t.secret_at ? "quiet" : "primary", disabled: !isAdmin(),
-    title: isAdmin() ? "The old secret stops working" : "Needs an admin session: run aether ui -admin",
+    class: t.secret_at ? "quiet" : "primary", disabled: !canBuild(),
+    title: canBuild() ? "The old secret stops working" : "Needs an admin session: run aether ui -admin",
   }), async () => {
     shownSecrets.set(key, await api("POST", "/v1/workflows/" + encodeURIComponent(workflowId) + "/hooks/" + encodeURIComponent(t.id) + "/secret"));
   });
@@ -367,5 +367,5 @@ export function triggerEditor(ctx) {
     triggers.length < MAX_TRIGGERS && el("div", { class: "actions addtriggers" },
       button("+ Add a timer", { onclick: add("timer", "timer") }),
       button("+ Add a webhook", { onclick: add("webhook", "hook") }),
-      button("+ Add a folder watch", { onclick: add("folder", "folder") })));
+      !isMember() && button("+ Add a folder watch", { onclick: add("folder", "folder") })));
 }

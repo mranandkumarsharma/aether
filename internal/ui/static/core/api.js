@@ -81,6 +81,10 @@ export const renewSession = (data) => keepSession(data);
 export const isSignedIn = () => !!sessionStorage.getItem(KEY);
 export const isAdmin = () => !!sessionStorage.getItem(KEY + "-admin");
 export const userName = () => sessionStorage.getItem(KEY + "-user") || "owner";
+// A member works with their own agents and workflows, within what an admin allows.
+export const isMember = () => isSignedIn() && !isAdmin() && userName() !== "owner";
+// canBuild says whether this browser may make and change agents and workflows.
+export const canBuild = () => isAdmin() || isMember();
 export const enc = encodeURIComponent;
 
 // allEvents returns the events after the given sequence number.

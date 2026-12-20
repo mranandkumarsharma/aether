@@ -180,8 +180,10 @@ type workflowAPI struct {
 	// runner is woken when a run can advance.
 	runner interface{ Wake() }
 	engine Engine
-	// address is where the daemon takes calls, for webhook URLs.
+	// address is where the daemon takes calls, for webhook URLs; account is
+	// whose data this is, empty for the owner, and part of those URLs.
 	address string
+	account string
 }
 
 func (h *workflowAPI) routes() []route {
@@ -227,6 +229,10 @@ func (h *workflowAPI) nodes(w http.ResponseWriter, _ *http.Request) {
 func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
 	var req PutWorkflowRequest
 	if !h.decode(w, r, &req) {
+		return
+	}
+	if err := memberMayTrigger(callerOf(r), req.Triggers); err != nil {
+		h.fail(w, http.StatusForbidden, "forbidden", err.Error())
 		return
 	}
 	d, err := workflow.NewWithParams(req.Name, req.Params, req.Steps, req.Triggers...)

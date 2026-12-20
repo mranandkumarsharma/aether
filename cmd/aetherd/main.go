@@ -148,13 +148,21 @@ func run(log *slog.Logger) error {
 	if err := os.Chmod(cfg.Socket(), 0o600); err != nil {
 		return fmt.Errorf("protect socket: %w", err)
 	}
+	sessions := ui.NewSessions()
+	// Every other account has its own data and workers.
+	others := &tenants{
+		ctx: ctx, home: cfg.Home, people: people, providers: providers, limits: limits, most: *maxConcurrent, log: log,
+		sessions: sessions, address: listener.Addr().String(), byName: map[string]*tenant{},
+	}
+	defer others.close()
 	handlers := &api.Server{
 		Store: store, Engine: engine, Scheduler: sched,
 		Providers: providers, Tools: toolRuntime, Token: token, Log: log,
 		// Event streams end when shutdown begins.
-		Stop: ctx.Done(), Sessions: ui.NewSessions(), Accounts: people, Workflows: flows,
-		Address: listener.Addr().String(),
+		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
+		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,
 	}
+	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())
 
 	schedulerDone := make(chan struct{})

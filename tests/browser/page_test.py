@@ -602,10 +602,14 @@ def check(url, work):
         expect(page.locator(".runtable a.item", has_text="on its own flaky")).to_contain_text("Failed")
         total = page.locator(".runtable a.item[data-state]").count()
         assert total >= 3, total
-        page.get_by_label("Search the list").fill("zzz-nothing-has-this-text")
-        expect(page.locator(".runtable a.item[data-state]:visible")).to_have_count(0)
-        expect(page.get_by_text("Nothing matches.")).to_be_visible()
-        page.get_by_label("Search the list").fill("")
+        # The daemon searches answers too: only the echo answers say "echo:".
+        page.get_by_label("Search direct runs").fill("echo: on its own")
+        expect(page.locator(".runtable a.item[data-state]")).not_to_have_count(total)
+        expect(page.locator(".runtable a.item", has_text="on its own flaky")).to_have_count(0)
+        expect(page.locator(".runtable a.item", has_text="on its own solo")).to_have_count(1)
+        page.get_by_label("Search direct runs").fill("zzz-nothing-has-this-text")
+        expect(page.get_by_text("No direct run has that.")).to_be_visible()
+        page.get_by_label("Search direct runs").fill("")
         expect(page.locator(".runtable a.item[data-state]:visible")).to_have_count(total)
         expect(page.locator(".filtertabs .tab", has_text="All").locator(".n")).to_have_text(str(total))
         page.locator(".filtertabs .tab", has_text="Failed").click()

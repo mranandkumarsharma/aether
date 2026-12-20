@@ -53,9 +53,10 @@ function refilter(key) {
 }
 
 // filterTabs is the same as filterBar, with the kinds as tabs that show how
-// many of each there are. root gives the element that holds the items.
+// many of each there are. root gives the element that holds the items. With
+// box false there is no box for words: the daemon has searched already.
 const TABS = [["all", "All"], ["needs", "Needs you"], ["going", "Going"], ["done", "Done"], ["failed", "Failed"]];
-export function filterTabs(key, root) {
+export function filterTabs(key, root, { box: withBox = true } = {}) {
   if (!chosen.has(key)) chosen.set(key, { text: "", kind: "all" });
   roots.set(key, root);
   const now = chosen.get(key);
@@ -76,7 +77,7 @@ export function filterTabs(key, root) {
     });
     tabs.append(tab);
   }
-  return el("div", { class: "filtertabs", "data-key": key }, tabs, box);
+  return el("div", { class: "filtertabs", "data-key": key }, tabs, withBox && box);
 }
 
 // filterBar is the box and the choice for a list. Give each item of the list

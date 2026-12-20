@@ -192,12 +192,13 @@ func (s *Executions) SearchChats(ctx context.Context, q string, limit int) ([]ex
 
 // SearchDirectExecutions returns the runs started on their own, neither a
 // chat's turn nor a workflow's step, newest first; with words, those whose
-// task or answer has them.
+// task, answer, or agent's name has them.
 func (s *Executions) SearchDirectExecutions(ctx context.Context, q string, limit int) ([]execution.Execution, error) {
 	cols := strings.ReplaceAll("e."+executionColumns, ", ", ", e.")
 	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM executions e JOIN sessions s ON s.id = e.session_id
 		WHERE s.chat = 0 AND NOT EXISTS (SELECT 1 FROM workflow_steps st WHERE st.execution_id = e.id)
-		AND (?2 = '' OR e.input LIKE ?1 ESCAPE '\' OR e.output LIKE ?1 ESCAPE '\')
+		AND (?2 = '' OR e.input LIKE ?1 ESCAPE '\' OR e.output LIKE ?1 ESCAPE '\'
+			OR EXISTS (SELECT 1 FROM agents a WHERE a.id = e.agent_id AND a.name LIKE ?1 ESCAPE '\'))
 		ORDER BY e.created_at DESC, e.id LIMIT ?3`, like(q), q, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search runs: %w", err)

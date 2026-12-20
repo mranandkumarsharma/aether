@@ -8,7 +8,7 @@ import { act, decision, detail, draw, folding, refresh, route } from "../core/pa
 import { ago, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
 import { agentNames, agents, avatar, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
-import { applyFilter, filterTabs, hadFocus, nothingMatches } from "../parts/filter.js";
+import { applyFilter, filterTabs, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
 import { icon } from "../parts/icons.js";
 import { compact, duration, fact, idWithCopy, pageTitle, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
@@ -25,11 +25,12 @@ const hrefOf = (x) => (fromOf(x) ? fromOf(x).href(x.source) : "#runs/" + x.id);
 // History has a tab for each kind of record: chats, workflow runs, and runs
 // started on their own. Each tab searches only its own kind.
 const TABS = [["chats", "Chats"], ["workflows", "Workflow runs"], ["direct", "Direct runs"]];
-const searches = { chats: "", workflows: "" };
+const searches = { chats: "", workflows: "", direct: "" };
 let typing;
 
 // The search box of a tab. What it finds comes from the daemon, which looks
-// in every message of a chat, or every step of a workflow run.
+// in every message of a chat, every step of a workflow run, or a run's task,
+// answer, and agent.
 function searchBox(tab, placeholder) {
   const box = el("input", { type: "search", class: "search", placeholder, "aria-label": placeholder, autocomplete: "off" });
   box.value = searches[tab];
@@ -102,12 +103,11 @@ export async function showRuns(id) {
   const [chats, flowRuns, direct] = await Promise.all([
     api("GET", "/v1/chats?" + q(searches.chats)).then((r) => r.chats),
     api("GET", "/v1/workflow-runs?summary=true&limit=200&" + q(searches.workflows)).then((r) => r.runs),
-    api("GET", "/v1/executions?summary=true&scope=direct").then((r) => realRuns(r.executions)),
+    api("GET", "/v1/executions?summary=true&scope=direct&" + q(searches.direct)).then((r) => realRuns(r.executions)),
   ]);
   if (route().view !== "runs" || route().id !== id) return;
   const counts = { chats: chats.length, workflows: flowRuns.length, direct: direct.length };
-  const cursor = hadFocus("runs");
-  const searching = tab !== "direct" && searches[tab];
+  const searching = searches[tab];
   draw(detail, ["history", tab, searches[tab] || "", chats.map((c) => [c.id, c.updated_at, c.match]),
     flowRuns.map((r) => [r.id, r.state]), direct.map((x) => [x.id, x.state, ago(x.created_at)])], () => el("div", { class: "page broad" },
     pageTitle("run", "clock", "History", [fact(chats.length, chats.length === 1 ? "chat" : "chats"),
@@ -124,17 +124,18 @@ export async function showRuns(id) {
           el("span", { class: "muted" }, "Searches inputs, workflow names, and what each step said")),
         flowRuns.length ? workflowRunsTable(flowRuns) : el("p", { class: "muted pad" }, searches.workflows ? "No workflow run has that." : "No workflow runs yet."))
         : el("section", { class: "card flush history" },
-          el("div", { class: "cardhead" }, el("span", { class: "muted" }, "Runs started on their own, from the API or the command line"),
-            el("span", { class: "grow" }), direct.length > 0 && filterTabs("runs", () => detail.querySelector(".runtable"))),
+          el("div", { class: "cardhead" }, searchBox("direct", "Search direct runs"),
+            el("span", { class: "muted" }, "Runs started on their own; searches tasks, answers, and agents"),
+            el("span", { class: "grow" }), direct.length > 0 && filterTabs("runs", () => detail.querySelector(".runtable"), { box: false })),
           direct.length
             ? el("div", { class: "runtable" },
               el("div", { class: "runhead", "aria-hidden": "true" },
                 el("span", {}, "Status"), el("span", {}, "Task"), el("span", {}, "Run ID"), el("span", {}, "Agent"),
                 el("span", {}, "Version"), el("span", {}, "Started"), el("span", {}, "Took")),
               direct.map(runRow), nothingMatches())
-            : el("p", { class: "muted pad" }, "No runs on their own yet.")),
+            : el("p", { class: "muted pad" }, searches.direct ? "No direct run has that." : "No runs on their own yet.")),
     tab === "direct" && direct.length > 0 && cleanupCard()));
-  if (tab === "direct") applyFilter("runs", cursor);
+  if (tab === "direct") applyFilter("runs");
 }
 
 function toolRow(call) {

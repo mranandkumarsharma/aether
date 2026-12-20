@@ -98,7 +98,7 @@ func TestHistorySearchesEachKindOnItsOwn(t *testing.T) {
 	s := newServer(t)
 	h := s.Handler()
 	engine := s.Engine.(*execution.Engine)
-	ag := decodeAs[Agent](t, call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`), http.StatusCreated)
+	ag := decodeAs[Agent](t, call(h, "POST", "/v1/agents", "secret", `{"name":"pilot","model":"fake:echo","instructions":"x"}`), http.StatusCreated)
 	goa := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"plan a trip"}`), http.StatusAccepted)
 	engine.Run(context.Background(), goa.Turn.ID)
 	next := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats/"+goa.Chat.ID+"/messages", "secret", `{"message":"which beaches in Goa are quiet?"}`), http.StatusAccepted)
@@ -107,7 +107,7 @@ func TestHistorySearchesEachKindOnItsOwn(t *testing.T) {
 	engine.Run(context.Background(), other.Turn.ID)
 	direct := decodeAs[Execution](t, call(h, "POST", "/v1/agents/"+ag.ID+"/executions", "secret", `{"input":"Goa weather report"}`), http.StatusAccepted)
 	engine.Run(context.Background(), direct.ID)
-	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret", `{"name":"travel","steps":[{"id":"a","type":"agent","agent":"e","input":"{{input}}"}]}`), http.StatusOK)
+	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret", `{"name":"travel","steps":[{"id":"a","type":"agent","agent":"pilot","input":"{{input}}"}]}`), http.StatusOK)
 	call(h, "POST", "/v1/workflows/"+flow.ID+"/runs", "secret", `{"input":"book Goa"}`)
 	call(h, "POST", "/v1/workflows/"+flow.ID+"/runs", "secret", `{"input":"book Delhi"}`)
 
@@ -123,6 +123,15 @@ func TestHistorySearchesEachKindOnItsOwn(t *testing.T) {
 	runs := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct&q=goa", "secret", ""), http.StatusOK).Executions
 	if len(runs) != 1 || runs[0].ID != direct.ID {
 		t.Errorf("direct runs with goa = %+v", runs)
+	}
+	// Found by its answer, and by its agent's name, too.
+	for _, q := range []string{"echo%3A", "PILO"} {
+		if hits := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct&q="+q, "secret", ""), http.StatusOK).Executions; len(hits) != 1 {
+			t.Errorf("direct runs with %q = %d", q, len(hits))
+		}
+	}
+	if none := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct&q=zzz", "secret", ""), http.StatusOK).Executions; len(none) != 0 {
+		t.Errorf("direct runs with zzz = %d", len(none))
 	}
 	if all := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct", "secret", ""), http.StatusOK).Executions; len(all) != 1 {
 		t.Errorf("every direct run = %d", len(all))

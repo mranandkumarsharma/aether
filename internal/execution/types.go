@@ -53,6 +53,8 @@ type Session struct {
 	// Notes are added to the agent's instructions.
 	Notes     string
 	UpdatedAt time.Time
+	// Archived chats are left out of the chat list until asked for.
+	Archived bool
 }
 
 // Script is a single tool call made with no model, which a workflow step uses

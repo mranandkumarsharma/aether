@@ -16,8 +16,9 @@ type chatStore interface {
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 	GetSession(ctx context.Context, id string) (execution.Session, error)
 	ListChats(ctx context.Context, limit int) ([]execution.Session, error)
-	SearchChats(ctx context.Context, q string, limit int) ([]execution.ChatHit, error)
+	SearchChats(ctx context.Context, q string, archived bool, limit int) ([]execution.ChatHit, error)
 	UpdateChat(ctx context.Context, s execution.Session) error
+	DeleteChat(ctx context.Context, id string) error
 	ListSessionExecutions(ctx context.Context, sessionID string) ([]execution.Execution, error)
 }
 
@@ -32,6 +33,9 @@ type Chat struct {
 	Notes     string    `json:"notes,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Archived chats are listed only when asked for; a new message brings
+	// one back.
+	Archived bool `json:"archived,omitempty"`
 	// Turns and Match are given when chats are listed: how many messages it
 	// has, and a piece of the latest one that matched the search (or the
 	// latest, with no search).
@@ -74,12 +78,14 @@ type ChatChange struct {
 	Title *string `json:"title,omitempty"`
 	Model *string `json:"model,omitempty"`
 	Notes *string `json:"notes,omitempty"`
+	// Archived puts the chat away, or brings it back.
+	Archived *bool `json:"archived,omitempty"`
 }
 
 const maxChats = 200
 
 func toChat(s execution.Session) Chat {
-	return Chat{ID: s.ID, AgentID: s.AgentID, Title: s.Title, Model: s.Model, Notes: s.Notes, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
+	return Chat{ID: s.ID, AgentID: s.AgentID, Title: s.Title, Model: s.Model, Notes: s.Notes, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Archived: s.Archived}
 }
 
 type chatAPI struct {
@@ -95,15 +101,17 @@ func (h *chatAPI) routes() []route {
 		{"POST /v1/chats", h.start, true},
 		{"GET /v1/chats/{id}", h.get, true},
 		{"PATCH /v1/chats/{id}", h.change, true},
+		{"DELETE /v1/chats/{id}", h.remove, true},
 		{"POST /v1/chats/{id}/messages", h.reply, true},
 	}
 }
 
 // list returns chats, the most recently used first. With q, only those whose
-// title or any message has the words.
+// title or any message has the words. Archived chats are left out, unless
+// archived=true, which lists only them.
 func (h *chatAPI) list(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	all, err := h.store.SearchChats(r.Context(), q, maxChats)
+	all, err := h.store.SearchChats(r.Context(), q, r.URL.Query().Get("archived") == "true", maxChats)
 	if err != nil {
 		h.error(w, err)
 		return
@@ -243,6 +251,9 @@ func (h *chatAPI) change(w http.ResponseWriter, r *http.Request) {
 	if req.Notes != nil {
 		s.Notes = *req.Notes
 	}
+	if req.Archived != nil {
+		s.Archived = *req.Archived
+	}
 	if err := h.engine.CheckChatSettings(execution.ChatSettings{Model: s.Model, Notes: s.Notes}); err != nil {
 		h.error(w, err)
 		return
@@ -252,6 +263,16 @@ func (h *chatAPI) change(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.respond(w, http.StatusOK, toChat(s))
+}
+
+// remove deletes a chat and its turns, once none is still at work or
+// waiting for a person.
+func (h *chatAPI) remove(w http.ResponseWriter, r *http.Request) {
+	if err := h.store.DeleteChat(r.Context(), r.PathValue("id")); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func (h *chatAPI) reply(w http.ResponseWriter, r *http.Request) {

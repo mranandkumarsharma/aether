@@ -26,6 +26,15 @@ const hrefOf = (x) => (fromOf(x) ? fromOf(x).href(x.source) : "#runs/" + x.id);
 // started on their own. Each tab searches only its own kind.
 const TABS = [["chats", "Chats"], ["workflows", "Workflow runs"], ["direct", "Direct runs"]];
 const searches = { chats: "", workflows: "", direct: "" };
+// Whether the Chats tab shows the archived chats in place of the others.
+let archived = false;
+
+function archivedToggle() {
+  const toggle = button("", { class: "tab" + (archived ? " on" : ""), "aria-pressed": String(archived), title: "Show the chats put away" });
+  toggle.append(icon("archive", 14), " Archived");
+  toggle.addEventListener("click", () => { archived = !archived; refresh(); });
+  return el("div", { class: "tabs", role: "group", "aria-label": "Show" }, toggle);
+}
 let typing;
 
 // The search box of a tab. What it finds comes from the daemon, which looks
@@ -101,14 +110,14 @@ export async function showRuns(id) {
   if (!tab) return showRun(id, all);
   const q = (words) => (words ? "q=" + enc(words) + "&" : "");
   const [chats, flowRuns, direct] = await Promise.all([
-    api("GET", "/v1/chats?" + q(searches.chats)).then((r) => r.chats),
+    api("GET", "/v1/chats?" + q(searches.chats) + (archived ? "archived=true" : "")).then((r) => r.chats),
     api("GET", "/v1/workflow-runs?summary=true&limit=200&" + q(searches.workflows)).then((r) => r.runs),
     api("GET", "/v1/executions?summary=true&scope=direct&" + q(searches.direct)).then((r) => realRuns(r.executions)),
   ]);
   if (route().view !== "runs" || route().id !== id) return;
   const counts = { chats: chats.length, workflows: flowRuns.length, direct: direct.length };
   const searching = searches[tab];
-  draw(detail, ["history", tab, searches[tab] || "", chats.map((c) => [c.id, c.updated_at, c.match]),
+  draw(detail, ["history", tab, searches[tab] || "", archived, chats.map((c) => [c.id, c.updated_at, c.match]),
     flowRuns.map((r) => [r.id, r.state]), direct.map((x) => [x.id, x.state, ago(x.created_at)])], () => el("div", { class: "page broad" },
     pageTitle("run", "clock", "History", [fact(chats.length, chats.length === 1 ? "chat" : "chats"),
       fact(flowRuns.length, flowRuns.length === 1 ? "workflow run" : "workflow runs"),
@@ -117,8 +126,10 @@ export async function showRuns(id) {
     historyTabs(tab, searching ? { [tab]: counts[tab] } : counts),
     tab === "chats" ? el("section", { class: "card flush history" },
       el("div", { class: "cardhead" }, searchBox("chats", "Search chats"),
-        el("span", { class: "muted" }, searches.chats ? chats.length + (chats.length === 1 ? " chat has" : " chats have") + " it" : "Searches every message")),
-      chats.length ? chatsTable(chats) : el("p", { class: "muted pad" }, searches.chats ? "No chat has that." : ["No chats yet. ", el("a", { href: "#chat" }, "Start one"), "."]))
+        el("span", { class: "muted" }, searches.chats ? chats.length + (chats.length === 1 ? " chat has" : " chats have") + " it" : "Searches every message"),
+        el("span", { class: "grow" }), archivedToggle()),
+      chats.length ? chatsTable(chats) : el("p", { class: "muted pad" }, searches.chats ? "No chat has that."
+        : archived ? "No archived chats." : ["No chats yet. ", el("a", { href: "#chat" }, "Start one"), "."]))
       : tab === "workflows" ? el("section", { class: "card flush history" },
         el("div", { class: "cardhead" }, searchBox("workflows", "Search workflow runs"),
           el("span", { class: "muted" }, "Searches inputs, workflow names, and what each step said")),

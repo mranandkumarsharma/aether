@@ -10,12 +10,12 @@ import (
 	"aether/internal/execution"
 )
 
-const sessionColumns = `id, agent_id, created_at, chat, title, model, notes, updated_at`
+const sessionColumns = `id, agent_id, created_at, chat, title, model, notes, updated_at, archived`
 
 func scanSession(r row) (execution.Session, error) {
 	var s execution.Session
 	var created, updated int64
-	err := r.Scan(&s.ID, &s.AgentID, &created, &s.Chat, &s.Title, &s.Model, &s.Notes, &updated)
+	err := r.Scan(&s.ID, &s.AgentID, &created, &s.Chat, &s.Title, &s.Model, &s.Notes, &updated, &s.Archived)
 	s.CreatedAt, s.UpdatedAt = fromNanos(created), fromNanos(updated)
 	if updated == 0 {
 		s.UpdatedAt = s.CreatedAt
@@ -53,10 +53,10 @@ func (s *Executions) ListChats(ctx context.Context, limit int) ([]execution.Sess
 	return out, rows.Err()
 }
 
-// UpdateChat changes a chat's title and settings.
+// UpdateChat changes a chat's title, settings, and whether it is archived.
 func (s *Executions) UpdateChat(ctx context.Context, sess execution.Session) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, model = ?, notes = ? WHERE id = ? AND chat = 1`,
-		sess.Title, sess.Model, sess.Notes, sess.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, model = ?, notes = ?, archived = ? WHERE id = ? AND chat = 1`,
+		sess.Title, sess.Model, sess.Notes, sess.Archived, sess.ID)
 	if err != nil {
 		return fmt.Errorf("update chat: %w", err)
 	}
@@ -102,10 +102,47 @@ func (s *Executions) AddTurn(ctx context.Context, x execution.Execution) error {
 		if open > 0 {
 			return fmt.Errorf("%w: the last answer has not finished", execution.ErrConflict)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, x.CreatedAt.UnixNano(), x.SessionID); err != nil {
+		// A new message brings an archived chat back.
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = ?, archived = 0 WHERE id = ?`, x.CreatedAt.UnixNano(), x.SessionID); err != nil {
 			return fmt.Errorf("update chat: %w", err)
 		}
 		return insertExecution(ctx, tx, x)
+	})
+}
+
+// DeleteChat removes a chat and every turn of it, with their events, tool
+// calls, and approvals. It refuses while a turn has not finished, since the
+// engine may still be at work on it or a person may still have to decide.
+func (s *Executions) DeleteChat(ctx context.Context, id string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var chat bool
+		if err := tx.QueryRowContext(ctx, `SELECT chat FROM sessions WHERE id = ?`, id).Scan(&chat); errors.Is(err, sql.ErrNoRows) || (err == nil && !chat) {
+			return execution.ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("read chat: %w", err)
+		}
+		var open int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM executions WHERE session_id = ? AND state NOT IN (?, ?, ?)`,
+			id, execution.StateCompleted, execution.StateFailed, execution.StateCancelled).Scan(&open); err != nil {
+			return fmt.Errorf("read chat: %w", err)
+		}
+		if open > 0 {
+			return fmt.Errorf("%w: a turn has not finished; stop it or answer it first", execution.ErrConflict)
+		}
+		const turns = `SELECT id FROM executions WHERE session_id = ?`
+		// Rows that refer to others go first.
+		for _, query := range []string{
+			`DELETE FROM approvals WHERE execution_id IN (` + turns + `)`,
+			`DELETE FROM tool_invocations WHERE execution_id IN (` + turns + `)`,
+			`DELETE FROM execution_events WHERE execution_id IN (` + turns + `)`,
+			`DELETE FROM executions WHERE session_id = ?`,
+			`DELETE FROM sessions WHERE id = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, query, id); err != nil {
+				return fmt.Errorf("delete chat: %w", err)
+			}
+		}
+		return nil
 	})
 }
 
@@ -157,19 +194,19 @@ func like(q string) string {
 	return "%" + r.Replace(q) + "%"
 }
 
-// SearchChats returns chats, the most recently used first: with words, those
-// whose title or any message has them; each with its number of turns and the
-// latest message that matched (or its latest, with no words).
-func (s *Executions) SearchChats(ctx context.Context, q string, limit int) ([]execution.ChatHit, error) {
+// SearchChats returns chats, archived or not, the most recently used first:
+// with words, those whose title or any message has them; each with its number
+// of turns and the latest message that matched (or its latest, with no words).
+func (s *Executions) SearchChats(ctx context.Context, q string, archived bool, limit int) ([]execution.ChatHit, error) {
 	pattern := like(q)
 	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionColumns+`, turns, hit FROM (
 		SELECT s.*, (SELECT COUNT(*) FROM executions e WHERE e.session_id = s.id) AS turns,
 			COALESCE((SELECT CASE WHEN e.input LIKE ?1 ESCAPE '\' THEN e.input ELSE e.output END FROM executions e
 				WHERE e.session_id = s.id AND (e.input LIKE ?1 ESCAPE '\' OR e.output LIKE ?1 ESCAPE '\')
 				ORDER BY e.created_at DESC LIMIT 1), '') AS hit
-		FROM sessions s WHERE s.chat = 1)
+		FROM sessions s WHERE s.chat = 1 AND s.archived = ?4)
 		WHERE ?2 = '' OR title LIKE ?1 ESCAPE '\' OR hit != ''
-		ORDER BY updated_at DESC, id LIMIT ?3`, pattern, q, limit)
+		ORDER BY updated_at DESC, id LIMIT ?3`, pattern, q, limit, archived)
 	if err != nil {
 		return nil, fmt.Errorf("search chats: %w", err)
 	}
@@ -178,7 +215,7 @@ func (s *Executions) SearchChats(ctx context.Context, q string, limit int) ([]ex
 	for rows.Next() {
 		var h execution.ChatHit
 		var created, updated int64
-		if err := rows.Scan(&h.ID, &h.AgentID, &created, &h.Chat, &h.Title, &h.Model, &h.Notes, &updated, &h.Turns, &h.Match); err != nil {
+		if err := rows.Scan(&h.ID, &h.AgentID, &created, &h.Chat, &h.Title, &h.Model, &h.Notes, &updated, &h.Archived, &h.Turns, &h.Match); err != nil {
 			return nil, fmt.Errorf("read chat: %w", err)
 		}
 		h.CreatedAt, h.UpdatedAt = fromNanos(created), fromNanos(updated)

@@ -327,14 +327,20 @@ to the agent's instructions, at most 4,000 characters).
 -   `GET /v1/chats?q=`: chats, the most recently used first, each with
     `turns` (how many messages) and `match` (a piece of the latest message
     that has the words, or of the latest message with no `q`). With `q`,
-    only chats whose title or any message has the words.
+    only chats whose title or any message has the words. Archived chats are
+    left out; `archived=true` lists only them. Each chat has `archived: true`
+    when it is.
 -   `POST /v1/chats` `{agent_id, message, model?, notes?}`: starts a chat;
     `202` with `{chat, turn}`. Its title is the message's first line.
 -   `GET /v1/chats/{id}`: `{chat, turns}`, turns oldest first.
 -   `POST /v1/chats/{id}/messages` `{message}`: the next turn, `202`; `409`
-    while the last answer is unfinished.
--   `PATCH /v1/chats/{id}` `{title?, model?, notes?}`: changes the settings
-    for later turns; `400` for a model Aether cannot use.
+    while the last answer is unfinished. It brings an archived chat back.
+-   `PATCH /v1/chats/{id}` `{title?, model?, notes?, archived?}`: changes the
+    settings for later turns, or archives the chat (`false` brings it back);
+    `400` for a model Aether cannot use.
+-   `DELETE /v1/chats/{id}`: deletes the chat and every turn, with their
+    events, tool calls, and approvals; `200` `{status: "deleted"}`. `409` while
+    a turn is unfinished or waiting for a person (stop it or answer it first).
 
 Follow a turn with `GET /v1/executions/{id}`, `/partial`, `/tool-invocations`
 and `/approvals`, as for any run.

@@ -150,6 +150,73 @@ func TestHistorySearchesEachKindOnItsOwn(t *testing.T) {
 	}
 }
 
+func TestChatsCanBeArchivedAndDeleted(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	engine := s.Engine.(*execution.Engine)
+	ag := decodeAs[Agent](t, call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`), http.StatusCreated)
+	keep := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"keep me"}`), http.StatusAccepted)
+	engine.Run(context.Background(), keep.Turn.ID)
+	gone := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"old trip notes"}`), http.StatusAccepted)
+	engine.Run(context.Background(), gone.Turn.ID)
+	path := "/v1/chats/" + gone.Chat.ID
+	expectStatus := func(t *testing.T, rec interface{ Result() *http.Response }, want int) {
+		t.Helper()
+		if got := rec.Result().StatusCode; got != want {
+			t.Errorf("status = %d, want %d", got, want)
+		}
+	}
+	ids := func(query string) []string {
+		var out []string
+		for _, c := range decodeAs[ChatList](t, call(h, "GET", "/v1/chats"+query, "secret", ""), http.StatusOK).Chats {
+			out = append(out, c.ID)
+		}
+		return out
+	}
+
+	// Archived: out of the list, and found only when asked for, by search too.
+	if c := decodeAs[Chat](t, call(h, "PATCH", path, "secret", `{"archived":true}`), http.StatusOK); !c.Archived || c.Title != "old trip notes" {
+		t.Fatalf("archived chat = %+v", c)
+	}
+	if got := ids(""); len(got) != 1 || got[0] != keep.Chat.ID {
+		t.Errorf("chats = %v", got)
+	}
+	if got := ids("?archived=true&q=trip"); len(got) != 1 || got[0] != gone.Chat.ID {
+		t.Errorf("archived chats with trip = %v", got)
+	}
+	// A new message brings it back.
+	next := decodeAs[ChatTurn](t, call(h, "POST", path+"/messages", "secret", `{"message":"more"}`), http.StatusAccepted)
+	if got := ids(""); len(got) != 2 {
+		t.Errorf("chats after a new message = %v", got)
+	}
+
+	// Not deleted while a turn is unfinished.
+	call(h, "DELETE", path, "secret", "")
+	if c := decodeAs[ChatDetail](t, call(h, "GET", path, "secret", ""), http.StatusOK); len(c.Turns) != 2 {
+		t.Fatalf("turns after a refused delete = %d", len(c.Turns))
+	}
+	expectStatus(t, call(h, "DELETE", path, "secret", ""), http.StatusConflict)
+	engine.Run(context.Background(), next.Turn.ID)
+
+	// Deleted with every turn; the other chat stays.
+	expectStatus(t, call(h, "DELETE", path, "secret", ""), http.StatusOK)
+	expectStatus(t, call(h, "GET", path, "secret", ""), http.StatusNotFound)
+	expectStatus(t, call(h, "GET", "/v1/executions/"+gone.Turn.ID, "secret", ""), http.StatusNotFound)
+	expectStatus(t, call(h, "GET", "/v1/executions/"+keep.Turn.ID, "secret", ""), http.StatusOK)
+	expectStatus(t, call(h, "DELETE", path, "secret", ""), http.StatusNotFound)
+	if got := ids(""); len(got) != 1 || got[0] != keep.Chat.ID {
+		t.Errorf("chats after delete = %v", got)
+	}
+	// A run on its own is not a chat.
+	direct := decodeAs[Execution](t, call(h, "POST", "/v1/agents/"+ag.ID+"/executions", "secret", `{"input":"x"}`), http.StatusAccepted)
+	engine.Run(context.Background(), direct.ID)
+	x, err := s.Store.GetExecution(context.Background(), direct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, call(h, "DELETE", "/v1/chats/"+x.SessionID, "secret", ""), http.StatusNotFound)
+}
+
 func TestSnippetsCutAroundTheWords(t *testing.T) {
 	long := strings.Repeat("मौसम ", 30) + "Goa beaches " + strings.Repeat("word ", 40)
 	got := snippet(long, "goa")

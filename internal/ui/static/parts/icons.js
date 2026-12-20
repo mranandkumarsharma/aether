@@ -37,6 +37,7 @@ const PATHS = {
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
   trash: "M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3",
+  archive: "M3 4h18v4H3zM5 8v12h14V8M10 12h4",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   up: "M12 19V5M5 12l7-7 7 7",
   sliders: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",

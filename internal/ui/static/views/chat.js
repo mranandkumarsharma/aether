@@ -242,15 +242,34 @@ export async function showChat(id) {
     if (opened.has(chat.id)) opened.delete(chat.id); else opened.add(chat.id);
     refresh();
   });
-  const signature = [chat, turns.map((x) => [x.id, x.state, (x.output || "").length]), more.map((m) => [m.calls.length, m.approvals.length]), showing];
+  // Archiving puts a chat out of the list; a new message brings it back.
+  const shelve = button("", { class: "iconbtn", "aria-label": chat.archived ? "Unarchive this chat" : "Archive this chat",
+    title: chat.archived ? "Unarchive: put it back in the list" : "Archive: take it out of the list" });
+  shelve.append(icon("archive", 17));
+  act(shelve, async () => {
+    await api("PATCH", "/v1/chats/" + enc(chat.id), { archived: !chat.archived });
+    refresh();
+  });
+  // A chat whose last answer is still coming, or waiting for you, is kept.
+  const remove = button("", { class: "iconbtn", "aria-label": "Delete this chat",
+    title: busy ? "Wait for the answer, or stop it, first" : "Delete this chat and its messages" });
+  remove.append(icon("trash", 17));
+  remove.disabled = busy;
+  act(remove, async () => {
+    if (!window.confirm("Delete the chat " + (chat.title || "Untitled") + " and all its messages? This cannot be undone.")) return;
+    await api("DELETE", "/v1/chats/" + enc(chat.id));
+    location.hash = "chat";
+  });
+  const signature = [chat, busy, turns.map((x) => [x.id, x.state, (x.output || "").length]), more.map((m) => [m.calls.length, m.approvals.length]), showing];
   draw(detail, ["chat", signature], () => el("div", { class: "chat" },
     el("div", { class: "chathead" },
       avatar(name, true),
       el("div", { class: "words" }, el("h1", {}, chat.title || "Chat"),
         el("div", { class: "sub" }, name, " · ", modelName(chat.model || (agent ? agent.model : "")),
           chat.notes ? el("span", { class: "chip" }, "custom instructions") : null,
+        chat.archived ? el("span", { class: "chip" }, "archived") : null,
           el("span", { class: "idline" }, "· Chat ", idWithCopy(chat.id)))),
-      sliders),
+      shelve, remove, sliders),
     showing && settingsPanel(chat, agent),
     el("div", { class: "chatscroll" }, el("div", { class: "turns" }, turns.map((x, i) => turnView(x, more[i], name)))),
     box));

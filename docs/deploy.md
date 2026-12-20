@@ -100,5 +100,10 @@ sends), and Aether uses it to slow down password guessing per person.
     Reached from elsewhere, it is HTTPS only (HSTS).
 -   Each account's data is its own; members' agents reach only what admins
     grant, checked at every tool call.
+-   Agents' commands run in a macOS sandbox: they change files only in their
+    own folder, cannot read Aether's data or stored keys, and reach no other
+    computer.
+-   Admins can read an audit log of sign-ins, account and access changes,
+    approvals and every tool call, and check that no entry was altered.
 -   The command line and the Python SDK work only on this Mac, through a
     socket that only your Mac account can open.

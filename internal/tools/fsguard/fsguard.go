@@ -82,6 +82,9 @@ func (g *Guard) Exposes(dir string) bool {
 // Contains reports whether path lies inside the protected folder.
 func (g *Guard) Contains(path string) bool { return Within(path, g.protected) }
 
+// Protected is Aether's data directory, by its real location.
+func (g *Guard) Protected() string { return g.protected }
+
 // AllowedRoots canonicalizes the directories an agent may use. Each is known
 // to the model by its folder name, which must therefore be unique.
 func (g *Guard) AllowedRoots(paths []string) ([]string, error) {

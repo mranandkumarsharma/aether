@@ -1,12 +1,15 @@
 package tools
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"aether/internal/agent"
+	"aether/internal/execution"
 )
 
 // A ceiling limits agents beyond their own definition: it refuses one that
@@ -69,5 +72,28 @@ func TestEveryCallIsReported(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("report %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// A command runs in the sandbox: even a program the user chose cannot read
+// Aether's data.
+func TestCommandsRunInTheSandbox(t *testing.T) {
+	_, _, base := setup(t)
+	r, err := New(filepath.Join(base, "data"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := agent.Agent{Tools: []string{"run_command"}, Options: agent.Options{CommandDir: filepath.Join(base, "notes"),
+		Commands: []agent.Command{{Name: "peek", Argv: []string{"/bin/cat", filepath.Join(base, "data", "token")}}}}}
+	if err := r.Prepare(&a); err != nil {
+		t.Fatal(err)
+	}
+	_, precondition, err := r.Preview(context.Background(), a, "run_command", `{"name":"peek"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.Invoke(context.Background(), a, execution.Call{Name: "run_command", Arguments: `{"name":"peek"}`, Precondition: precondition})
+	if err != nil || strings.HasPrefix(out, "exit status 0") || !strings.Contains(out, "not permitted") {
+		t.Fatalf("a command read Aether's data: %q, %v", out, err)
 	}
 }

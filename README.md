@@ -358,7 +358,12 @@ and `skills_dir=`.
     request may have arrived but nothing came back, it is marked unknown, not
     repeated.
 -   **run_command** runs your command exactly as written, with no shell; the
-    model only picks which. It is not sandboxed. No agent may have write access
+    model only picks which. It runs in a macOS sandbox (`sandbox-exec`): it
+    may change files only in its own folder, the temporary folders, and build
+    caches (`~/Library/Caches`, `~/.cache`); it cannot read Aether's data or
+    where keys are kept (`~/.ssh`, `~/.gnupg`, the Keychains, cloud and
+    registry logins); and it reaches no other computer, only `127.0.0.1` and
+    `localhost`, for tests that start a server. No agent may have write access
     to the command folder, so one cannot write code and then run it. This
     includes removed and replaced agents, whose earlier writes may still be
     there; the error names the agent, and the answer is to use another folder.

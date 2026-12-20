@@ -521,6 +521,11 @@ Further built-in tools were added, with these rules:
     on the agent. A setting no tool uses is rejected.
 -   `web_fetch` refuses non-public addresses at connect time.
 -   `run_command` runs fixed commands only; no agent may write to its folder.
+    Each runs under a `sandbox-exec` profile (`internal/tools/command/sandbox.go`):
+    writes only in its folder, temporary folders and build caches; no reads of
+    Aether's data or credential stores; network to loopback only. Folders are
+    profile parameters, never text in it. Without `sandbox-exec` the command is
+    not run.
 -   `git_log` and `git_show` read committed history, with repository settings
     that run programs switched off.
 -   `remember` needs approval, because it steers later runs.

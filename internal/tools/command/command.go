@@ -116,7 +116,7 @@ func (r runner) tool() toolkit.Tool {
 			}
 			return " Commands: " + strings.Join(names, ", ") + "."
 		},
-		Description: "Run one of the user's prepared commands, such as tests.",
+		Description: "Run one of the user's prepared commands, such as tests. It runs in a sandbox: it can change files only in its folder and reach no other computer.",
 		Params:      []toolkit.Param{{Name: "name", Kind: "string", Required: true}},
 		Timeout:     commandTimeout, MaxOutput: toolkit.MaxOutput,
 		Preview: func(a agent.Agent, args toolkit.Args) (string, string, error) {
@@ -144,7 +144,16 @@ func (r runner) runCommand(ctx context.Context, a agent.Agent, args toolkit.Args
 		return "", errors.New("the command folder is no longer available")
 	}
 
-	cmd := exec.Command(c.Argv[0], c.Argv[1:]...)
+	// Whatever the program does, it stays within the sandbox.
+	where, err := placesFor(dir, r.guard.Protected())
+	if err != nil {
+		return "", errors.New("the command sandbox could not be prepared")
+	}
+	argv, err := sandboxed(where, c.Argv)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	// The daemon's own variables, which may hold keys, are not passed on.
 	cmd.Env = []string{

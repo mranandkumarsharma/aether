@@ -10,6 +10,7 @@ import { ago, finished, modelName, stateOf, subject, toolWords, MODELS } from ".
 import { agentNames, agents, avatar } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { icon } from "../parts/icons.js";
+import { idWithCopy } from "../parts/activity.js";
 
 const BUSY = ["QUEUED", "RUNNING", "WAITING_FOR_MODEL", "WAITING_FOR_TOOL"];
 
@@ -135,7 +136,8 @@ function turnView(x, more, agentName) {
         x.state === "WAITING_FOR_APPROVAL" && !more.approvals.some((a) => a.state === "PENDING") && el("p", { class: "muted" }, "Waiting for your approval."),
         x.state === "RECOVERY_REQUIRED" && el("p", { class: "muted" }, "A tool's outcome is unknown. ", el("a", { href: "#runs/" + x.id }, "Check it")),
         x.error && el("div", { class: "bubble failed" }, el("b", {}, "No answer. "), x.error),
-        x.state === "CANCELLED" && el("p", { class: "muted" }, "Stopped."))));
+        x.state === "CANCELLED" && el("p", { class: "muted" }, "Stopped."),
+        finished(x.state) && el("a", { class: "turnid", href: "#runs/" + x.id, title: "This answer's run, with its tool calls and events" }, x.id))));
 }
 
 // The settings of one chat, built again only when they change on the
@@ -239,7 +241,8 @@ export async function showChat(id) {
       avatar(name, true),
       el("div", { class: "words" }, el("h1", {}, chat.title || "Chat"),
         el("div", { class: "sub" }, name, " · ", modelName(chat.model || (agent ? agent.model : "")),
-          chat.notes ? el("span", { class: "chip" }, "custom instructions") : null)),
+          chat.notes ? el("span", { class: "chip" }, "custom instructions") : null,
+          el("span", { class: "idline" }, "· Chat ", idWithCopy(chat.id)))),
       sliders),
     showing && settingsPanel(chat, agent),
     el("div", { class: "chatscroll" }, el("div", { class: "turns" }, turns.map((x, i) => turnView(x, more[i], name)))),

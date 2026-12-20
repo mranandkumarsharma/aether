@@ -99,9 +99,9 @@ function startNode(ctx) {
   const timers = ctx.draft.triggers;
   const selected = ctx.selected === "trigger";
   const node = el("div", { class: "node trigger" + (selected ? " selected" : ""), role: "button", tabindex: 0,
-    "aria-pressed": String(selected), "aria-label": "When it starts" },
+    "aria-pressed": String(selected), "aria-label": "Trigger: when it starts" },
   el("span", { class: "chip-ico trigger" }, icon(startIcon(timers.find((t) => t.enabled)))),
-  el("span", { class: "text" }, el("span", { class: "kname" }, "When it starts"), el("span", { class: "summary" }, startsText(timers))));
+  el("span", { class: "text" }, el("span", { class: "kname" }, "Trigger"), el("span", { class: "summary" }, startsText(timers))));
   activate(node, () => ctx.select("trigger"));
   return node;
 }

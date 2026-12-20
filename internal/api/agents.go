@@ -14,6 +14,7 @@ import (
 type agentStore interface {
 	GetAgent(ctx context.Context, id string) (agent.Agent, error)
 	ListAgents(ctx context.Context) ([]agent.Agent, error)
+	AgentVersions(ctx context.Context, name string) ([]agent.Agent, error)
 	RemoveAgent(ctx context.Context, id string) error
 	Memories(ctx context.Context, agentName, query string, limit int) ([]memory.Memory, error)
 	DeleteMemory(ctx context.Context, id string) error
@@ -33,6 +34,7 @@ func (h *agentAPI) routes() []route {
 		{"PUT /v1/agents", h.create, false},
 		{"GET /v1/agents", h.list, true},
 		{"GET /v1/agents/{id}", h.get, true},
+		{"GET /v1/agents/{id}/versions", h.versions, true},
 		{"DELETE /v1/agents/{id}", h.remove, false},
 		{"GET /v1/agents/{id}/memories", h.listMemories, true},
 		{"DELETE /v1/memories/{id}", h.deleteMemory, false},
@@ -122,6 +124,29 @@ func (h *agentAPI) list(w http.ResponseWriter, r *http.Request) {
 	out := AgentList{Agents: make([]Agent, 0, len(agents))}
 	for _, a := range agents {
 		out.Agents = append(out.Agents, toAgent(a))
+	}
+	h.respond(w, http.StatusOK, out)
+}
+
+// versions lists every version of an agent, the newest first, from the ID of
+// any one of them.
+func (h *agentAPI) versions(w http.ResponseWriter, r *http.Request) {
+	a, err := h.store.GetAgent(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	name, _, _ := strings.Cut(a.Name, "~")
+	all, err := h.store.AgentVersions(r.Context(), name)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	out := AgentList{Agents: make([]Agent, 0, len(all))}
+	for _, v := range all {
+		item := toAgent(v)
+		item.Name, _, _ = strings.Cut(item.Name, "~")
+		out.Agents = append(out.Agents, item)
 	}
 	h.respond(w, http.StatusOK, out)
 }

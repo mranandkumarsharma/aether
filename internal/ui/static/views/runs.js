@@ -60,7 +60,9 @@ function runRow(x) {
   },
   el("span", { class: "status" }, pill(x.state)),
   el("span", { class: "task" }, x.input),
+  el("span", { class: "runid mono", title: x.id }, x.id.slice(0, 13) + "…"),
   el("span", { class: "agent" }, avatar(who, true), el("span", {}, who)),
+  el("span", { class: "ver" }, "v" + x.agent_version),
   el("span", { class: "when" }, ago(x.created_at)),
   el("span", { class: "took" }, took(x)));
 }
@@ -86,7 +88,8 @@ export async function showRuns(id) {
       executions.length
         ? el("div", { class: "runtable" },
           el("div", { class: "runhead", "aria-hidden": "true" },
-            el("span", {}, "Status"), el("span", {}, "Task"), el("span", {}, "Agent"), el("span", {}, "Started"), el("span", {}, "Took")),
+            el("span", {}, "Status"), el("span", {}, "Task"), el("span", {}, "Run ID"), el("span", {}, "Agent"), el("span", {}, "Version"),
+            el("span", {}, "Started"), el("span", {}, "Took")),
           executions.map(runRow), nothingMatches())
         : el("p", { class: "muted pad" }, "No runs yet. Write a task above and start one.")),
     executions.length > 0 && cleanupCard()));

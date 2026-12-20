@@ -9,8 +9,8 @@ export const detail = document.getElementById("detail");
 const statusLine = document.getElementById("status");
 
 export function route() {
-  const [view, id] = location.hash.slice(1).split("/");
-  return { view: view || "home", id: id || "" };
+  const [view, id, sub] = location.hash.slice(1).split("/");
+  return { view: view || "home", id: id || "", sub: sub || "" };
 }
 
 // shown remembers what each pane holds, so unchanged data is not redrawn and

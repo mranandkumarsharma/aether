@@ -237,12 +237,14 @@ def check(url, work):
         page.wait_for_timeout(1000)
         page.get_by_role("button", name="Approve").click()
         expect(page.locator(".pagehead .pill")).to_have_text("Done")
-        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("link", name="Open the workflow").click()
+        page.get_by_role("link", name="Edit", exact=True).click()
         page.get_by_role("button", name="Delete", exact=True).click()
         expect(page.get_by_role("link", name="Build a workflow")).to_be_visible()
         step("workflow built, run, approved, deleted")
 
         # A workflow with a branch, a loop, and an approval, built on the canvas.
+        page.goto(base + "#workflows")
         page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tour")
         page.get_by_label("Agent", exact=True).select_option("echoer")
@@ -284,11 +286,13 @@ def check(url, work):
         expect(page.locator(".pagehead .pill").first).to_have_text("Done")
         page.get_by_text("Variables").click()
         expect(page.locator("table.events")).to_contain_text("item_index")
-        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("link", name="Open the workflow").click()
+        page.get_by_role("link", name="Edit", exact=True).click()
         page.get_by_role("button", name="Delete", exact=True).click()
         step("branch, loop, and approval built on the canvas and run")
 
         # A switch: one lane on the canvas for each case, and one for Otherwise.
+        page.goto(base + "#workflows")
         page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("router")
         page.get_by_label("Agent", exact=True).select_option("echoer")
@@ -310,11 +314,13 @@ def check(url, work):
         run_it("BUG")
         expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
         expect(page.locator(".flow .stephead .muted").first).to_have_text('switch1 = "echo: bug"')
-        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("link", name="Open the workflow").click()
+        page.get_by_role("link", name="Edit", exact=True).click()
         page.get_by_role("button", name="Delete", exact=True).click()
         step("a switch sends the run down the matching case")
 
         # Asking a person: the run waits, the answer becomes a variable.
+        page.goto(base + "#workflows")
         page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("asker")
         page.get_by_label("Agent", exact=True).select_option("echoer")
@@ -336,17 +342,19 @@ def check(url, work):
         page.get_by_role("button", name="yes", exact=True).click()
         expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
         expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: they said yes")
-        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("link", name="Open the workflow").click()
+        page.get_by_role("link", name="Edit", exact=True).click()
         page.get_by_role("button", name="Delete", exact=True).click()
         step("an ask step waits for an answer that later steps use")
 
         # A webhook and a folder watch: a program on this Mac, and a new file, start runs.
         inbox = pathlib.Path(tempfile.mkdtemp(prefix="aether-inbox-"))
         (inbox / "already-there.txt").write_text("x")
+        page.goto(base + "#workflows")
         page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("hooked")
         page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_role("button", name="When it starts").click()
+        page.get_by_role("button", name="Trigger: when it starts").click()
         page.get_by_role("button", name="+ Add a webhook").click()
         page.locator(".triggers .webhook").get_by_label("Switched on").check()
         page.get_by_role("button", name="+ Add a folder watch").click()
@@ -360,7 +368,7 @@ def check(url, work):
         hooked = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "hooked")
         assert hooked["triggers"] == [{"id": "hook1", "type": "webhook", "enabled": True},
                                       {"id": "folder1", "type": "folder", "folder": str(inbox), "pattern": "*.txt", "enabled": True}], hooked
-        page.get_by_role("button", name="When it starts").click()
+        page.get_by_role("button", name="Trigger: when it starts").click()
         expect(page.locator(".hookbox")).to_contain_text("It has no secret yet.")
         page.get_by_role("button", name="Make a secret").click()
         shown = page.locator(".hookbox .secret pre")
@@ -394,16 +402,23 @@ def check(url, work):
         expect(shown).to_have_count(0)
         expect(page.locator(".hookbox")).to_contain_text("Its secret was made")
         page.goto(url.split("#")[0] + "#workflows/" + hook_run)
-        expect(page.get_by_text("Started by its trigger hook1")).to_be_visible()
+        expect(page.locator(".runmeta")).to_contain_text("Webhook")
+        page.locator(".pagetabs").get_by_role("link", name="Trigger").click()
+        expect(page.locator("dl.factlist")).to_contain_text("hook1")
+        expect(page.locator("dl.factlist")).to_contain_text("A webhook call")
+        expect(page.get_by_role("heading", name="What the call sent")).to_be_visible()
+        page.locator(".pagetabs").get_by_role("link", name="Steps").click()
         expect(page.locator(".flow .step").first).to_contain_text("echo: from a script", timeout=10000)
         runs = [r for r in api("/v1/workflow-runs")["runs"] if r["name"] == "hooked"]
         assert sorted(r["input"] for r in runs) == sorted(["from a script", str(inbox / "new.txt")]), runs
-        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("link", name="Open the workflow").click()
+        page.get_by_role("link", name="Edit", exact=True).click()
         page.get_by_role("button", name="Delete", exact=True).click()
         shutil.rmtree(inbox)
         step("a webhook call and a new file in a folder start runs")
 
         # A step that runs one tool of an agent, with no model.
+        page.goto(base + "#workflows")
         page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("tooled")
         page.get_by_label("Agent", exact=True).select_option("echoer")
@@ -426,7 +441,7 @@ def check(url, work):
         expect(page.locator(".node.agent")).to_have_count(2)
         page.get_by_label("Agent", exact=True).select_option("echoer")
         page.get_by_label("Instruction").fill("it says: {{steps.tool1.output}}")
-        page.get_by_role("button", name="When it starts").click()
+        page.get_by_role("button", name="Trigger: when it starts").click()
         page.get_by_role("button", name="+ Add a timer").click()
         timer = page.locator(".triggers .timer")
         timer.locator("input[type=text]").first.fill("45m")
@@ -444,8 +459,8 @@ def check(url, work):
                             {"id": "timer2", "type": "timer", "cron": "0 9 * * MON-FRI", "zone": "UTC"}], triggers
         retry = [s.get("retry") for s in api("/v1/workflows")["workflows"][0]["steps"]]
         assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
-        expect(page.locator("#list .mark[title='Timer']")).to_have_count(1)
-        page.get_by_role("button", name="When it starts").click()
+        expect(page.get_by_role("button", name="Trigger: when it starts")).to_contain_text("Every 45m")
+        page.get_by_role("button", name="Trigger: when it starts").click()
         # Timers are looked at every 5 s, and the page refreshes every 1.5 s.
         expect(page.locator(".timeractivity")).to_contain_text("timer1: next at", timeout=10000)
         expect(page.locator(".timeractivity")).to_contain_text("timer2: switched off")
@@ -457,6 +472,7 @@ def check(url, work):
         step("a tool step reads a file with no model")
 
         # A step that runs that workflow as a run of its own, and takes its answer.
+        page.goto(base + "#workflows")
         page.get_by_role("link", name="New workflow").click()
         page.get_by_placeholder("my-workflow").fill("wrapper")
         page.get_by_label("Agent", exact=True).select_option("echoer")
@@ -479,9 +495,10 @@ def check(url, work):
         expect(page.locator(".flow .step").nth(1)).to_contain_text("echo: it says: from the page")
         page.get_by_role("link", name="Open its run").click()
         expect(page.locator(".pagehead h1")).to_have_text("tooled")
-        expect(page.get_by_text("Started by a step of")).to_be_visible()
+        expect(page.locator(".runmeta")).to_contain_text("A step of another run")
         page.go_back()
-        page.get_by_role("link", name="Edit or run again").click()
+        page.get_by_role("link", name="Open the workflow").click()
+        page.get_by_role("link", name="Edit", exact=True).click()
 
         # An earlier version can be read about and loaded back into the editor.
         page.get_by_role("button", name="Run a workflow subflow1").click()
@@ -517,7 +534,8 @@ def check(url, work):
         expect(page.get_by_text("That file is not a workflow Aether can read")).to_be_visible()
         for name in ("wrapper", "tooled"):
             page.goto(base + "#workflows")
-            page.locator(".wfcard", has=page.get_by_role("link", name=name, exact=True)).get_by_role("link", name="Open").click()
+            page.locator("table.data").get_by_role("link", name=name, exact=True).click()
+            page.get_by_role("link", name="Edit", exact=True).click()
             page.get_by_role("button", name="Delete", exact=True).click()
             expect(page).to_have_url(base + "#workflows")
         step("a workflow step runs another workflow and shows its run")

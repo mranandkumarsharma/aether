@@ -17,7 +17,7 @@ const views = {
   home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections,
   account: showAccount, users: showUsers, audit: showAudit, chat: showChat,
 };
-const WIDE = ["home", "runs", "agents", "connections", "account", "users", "audit"];
+const WIDE = ["home", "runs", "agents", "workflows", "connections", "account", "users", "audit"];
 
 async function showCurrent() {
   // With no session, the sign-in screen is all there is.
@@ -32,7 +32,7 @@ async function showCurrent() {
   const current = views[view] ? view : "home";
   // The workflow builder needs the whole width: its list of workflows is one
   // click away, behind "Workflows".
-  const building = current === "workflows" && id !== "" && !id.startsWith("run_");
+  const building = current === "workflows" && (id === "new" || route().sub === "edit");
   app.classList.toggle("wide", WIDE.includes(current) || building);
   // A screen without the list column leaves it empty, so that nothing stale
   // stays in the page out of sight.

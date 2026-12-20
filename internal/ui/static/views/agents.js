@@ -6,7 +6,7 @@ import { act, detail, draw, folding, forget } from "../core/page.js";
 import { ago, modelName, pill, toolWords, MODELS } from "../parts/words.js";
 import { agents, avatar, picked } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
-import { fact, pageTitle, share, strip } from "../parts/activity.js";
+import { fact, idWithCopy, pageTitle, share, strip } from "../parts/activity.js";
 
 
 // A card that opens its page when clicked anywhere but its own buttons.
@@ -155,6 +155,17 @@ function agentForm(existing, grants) {
 }
 
 // What an agent has done in the last 30 days, under its card.
+// What an agent's version changed from the one before it.
+const AGENT_FIELDS = [["model", "model"], ["instructions", "instructions"], ["tools", "tools"], ["allowed_paths", "folders it reads"],
+  ["write_paths", "folders it changes"], ["allowed_hosts", "web sites"], ["commands", "commands"], ["command_dir", "command folder"],
+  ["skills_dir", "skills"], ["python_tools", "Python tools"], ["mcp_servers", "MCP servers"]];
+function agentChanges(before, after) {
+  if (!before) return ["The first version."];
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const changed = AGENT_FIELDS.filter(([key]) => !same(before[key], after[key])).map(([, words]) => words);
+  return changed.length ? ["Changed " + changed.join(", ")] : ["No change."];
+}
+
 function usage(s) {
   if (!s) return el("div", { class: "usage" }, el("span", { class: "muted" }, "No runs in the last 30 days"));
   return el("div", { class: "usage" }, strip(s.recent),
@@ -201,9 +212,12 @@ export async function showAgents(id) {
   }
 
   const memories = (await api("GET", "/v1/agents/" + enc(id) + "/memories")).memories;
-  const mine = (await api("GET", "/v1/executions?summary=true")).executions.filter((x) => x.agent_id === id).slice(0, 8);
+  const versions = (await api("GET", "/v1/agents/" + enc(id) + "/versions")).agents;
+  // Runs of every version, each marked with the version it ran.
+  const versionOf = new Map(versions.map((v) => [v.id, v.version]));
+  const mine = (await api("GET", "/v1/executions?summary=true")).executions.filter((x) => versionOf.has(x.agent_id)).slice(0, 10);
   const s = statsOf(id);
-  draw(detail, [agent, memories, mine.map((x) => [x.id, x.state]), s], () => {
+  draw(detail, [agent, memories, mine.map((x) => [x.id, x.state]), s, versions.map((v) => v.id)], () => {
     const grant = (title, values) => values && values.length ? [el("h3", {}, title), el("pre", {}, values.join("\n"))] : [];
     const custom = agent.python_tools && agent.python_tools.length;
     return el("div", { class: "page" },
@@ -216,6 +230,7 @@ export async function showAgents(id) {
           await api("DELETE", "/v1/agents/" + enc(agent.id));
           location.hash = "agents";
         })),
+      el("div", { class: "idline" }, "ID ", idWithCopy(agent.id)),
       el("dl", { class: "facts" },
         el("div", {}, el("dt", {}, "Model"), el("dd", {}, modelName(agent.model))),
         el("div", {}, el("dt", {}, "Version"), el("dd", {}, String(agent.version))),
@@ -224,8 +239,18 @@ export async function showAgents(id) {
         el("div", {}, el("dt", {}, "Remembers"), el("dd", {}, memories.length === 1 ? "1 thing" : memories.length + " things"))),
       el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Recent runs"), s && strip(s.recent)),
         mine.length ? el("div", { class: "rows" }, mine.map((x) => el("a", { class: "row", href: "#runs/" + x.id },
-          el("span", { class: "what" }, el("span", { class: "title" }, x.input)), pill(x.state), el("span", { class: "when" }, ago(x.created_at)))))
+          el("span", { class: "what" }, el("span", { class: "title" }, x.input), el("span", { class: "who mono" }, x.id)),
+          el("span", { class: "chip" }, "v" + (versionOf.get(x.agent_id) || x.agent_version)), pill(x.state), el("span", { class: "when" }, ago(x.created_at)))))
           : el("p", { class: "muted pad" }, "No runs yet.")),
+      el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Versions"),
+        el("span", { class: "muted" }, "Each save makes a new version; runs keep the one they used")),
+        el("table", { class: "data" },
+          el("thead", {}, el("tr", {}, el("th", {}, "Version"), el("th", {}, "ID"), el("th", {}, "Saved"), el("th", {}, "What changed"))),
+          el("tbody", {}, versions.map((v, i) => el("tr", {},
+            el("td", {}, el("strong", {}, "v" + v.version), v.id === agent.id && el("span", { class: "chip current" }, "current")),
+            el("td", {}, idWithCopy(v.id)),
+            el("td", { title: new Date(v.created_at).toLocaleString() }, ago(v.created_at)),
+            el("td", {}, el("ul", { class: "changes" }, agentChanges(versions[i + 1], v).map((line) => el("li", {}, line))))))))),
       el("div", { class: "card" },
         custom ? el("p", { class: "muted" }, "This agent has Python tools. Change it in its script.") : null,
         grant("Instructions", agent.instructions ? [agent.instructions] : []),

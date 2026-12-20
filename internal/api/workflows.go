@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
-	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"aether/internal/accounts"
@@ -75,6 +77,10 @@ type WorkflowRun struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	// Trigger names the trigger that started the run; absent when started by hand.
 	Trigger string `json:"trigger,omitempty"`
+	// Version is the version of the workflow the run follows.
+	Version int `json:"version,omitempty"`
+	// TriggerSpec is that trigger as the run's version defines it.
+	TriggerSpec *workflow.Trigger `json:"trigger_spec,omitempty"`
 	// ParentRunID is the run whose workflow step started this one.
 	ParentRunID string         `json:"parent_run_id,omitempty"`
 	Steps       []WorkflowStep `json:"steps,omitempty"`
@@ -167,6 +173,7 @@ type workflowStore interface {
 	RemoveWorkflow(ctx context.Context, id string) error
 	CreateRun(ctx context.Context, run workflow.Run) error
 	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
+	ListRunsOf(ctx context.Context, workflowName string, limit int) ([]workflow.Run, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 	WorkflowNames(ctx context.Context, ids []string) (map[string]string, error)
 	HookSecret(ctx context.Context, key string) (string, time.Time, bool, error)
@@ -216,11 +223,23 @@ func toWorkflow(d workflow.Definition) Workflow {
 	return Workflow{ID: d.ID, Name: d.Name, Version: d.Version, Steps: d.Steps, Params: append([]string{}, d.Params...), Limits: d.Limits, Triggers: append([]workflow.Trigger{}, d.Triggers...), CreatedAt: d.CreatedAt}
 }
 
-func toRun(r workflow.Run, name string) WorkflowRun {
-	return WorkflowRun{
-		ID: r.ID, WorkflowID: r.WorkflowID, Name: name, State: string(r.State), Input: r.Input,
+// toRun describes a run of the definition d, which is nil when the workflow is
+// gone.
+func toRun(r workflow.Run, d *workflow.Definition) WorkflowRun {
+	out := WorkflowRun{
+		ID: r.ID, WorkflowID: r.WorkflowID, Name: "removed", State: string(r.State), Input: r.Input,
 		Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Trigger: r.TriggerID, ParentRunID: r.ParentRunID,
 	}
+	if d != nil {
+		out.Name, _, _ = strings.Cut(d.Name, "~")
+		out.Version = d.Version
+		for _, t := range d.Triggers {
+			if t.ID == r.TriggerID {
+				out.TriggerSpec = &t
+			}
+		}
+	}
+	return out
 }
 
 func (h *workflowAPI) nodes(w http.ResponseWriter, _ *http.Request) {
@@ -318,14 +337,18 @@ func (h *workflowAPI) versions(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
-	all, err := h.store.WorkflowVersions(r.Context(), d.Name)
+	// An earlier version is stored as name~version; every version shares the name.
+	name, _, _ := strings.Cut(d.Name, "~")
+	all, err := h.store.WorkflowVersions(r.Context(), name)
 	if err != nil {
 		h.error(w, err)
 		return
 	}
 	out := WorkflowList{Workflows: make([]Workflow, 0, len(all))}
 	for _, v := range all {
-		out.Workflows = append(out.Workflows, toWorkflow(v))
+		item := toWorkflow(v)
+		item.Name = name
+		out.Workflows = append(out.Workflows, item)
 	}
 	h.respond(w, http.StatusOK, out)
 }
@@ -409,31 +432,45 @@ func (h *workflowAPI) startRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.runner.Wake()
-	h.respond(w, http.StatusAccepted, toRun(run, d.Name))
+	h.respond(w, http.StatusAccepted, toRun(run, &d))
 }
 
 func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
-	runs, err := h.store.ListRuns(r.Context(), recentLimit)
+	limit := recentLimit
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			h.fail(w, http.StatusBadRequest, "invalid_request", "limit must be a positive number")
+			return
+		}
+		limit = min(n, 200)
+	}
+	var runs []workflow.Run
+	var err error
+	// ?workflow=NAME lists the runs of every version of one workflow.
+	if name := r.URL.Query().Get("workflow"); name != "" {
+		runs, err = h.store.ListRunsOf(r.Context(), name, limit)
+	} else {
+		runs, err = h.store.ListRuns(r.Context(), limit)
+	}
 	if err != nil {
 		h.error(w, err)
 		return
 	}
 	out := WorkflowRunList{Runs: make([]WorkflowRun, 0, len(runs))}
-	ids := make([]string, 0, len(runs))
+	versions := map[string]*workflow.Definition{}
 	for _, run := range runs {
-		ids = append(ids, run.WorkflowID)
-	}
-	names, err := h.store.WorkflowNames(r.Context(), slices.Compact(slices.Sorted(slices.Values(ids))))
-	if err != nil {
-		h.error(w, err)
-		return
-	}
-	for _, run := range runs {
-		name, found := names[run.WorkflowID]
-		if !found {
-			name = "removed"
+		d, seen := versions[run.WorkflowID]
+		if !seen {
+			if got, err := h.store.GetWorkflow(r.Context(), run.WorkflowID); err == nil {
+				d = &got
+			} else if !errors.Is(err, workflow.ErrNotFound) {
+				h.error(w, err)
+				return
+			}
+			versions[run.WorkflowID] = d
 		}
-		item := toRun(run, name)
+		item := toRun(run, d)
 		if wantsSummary(r) {
 			item.Input, item.Error = brief(item.Input), brief(item.Error)
 		}
@@ -453,7 +490,7 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 		h.error(w, err)
 		return
 	}
-	out := toRun(run, d.Name)
+	out := toRun(run, &d)
 	for _, st := range steps {
 		step := WorkflowStep{
 			Position: st.Position, ID: st.ID, Type: string(st.Type), State: string(st.State),

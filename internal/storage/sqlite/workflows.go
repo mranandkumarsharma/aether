@@ -408,6 +408,14 @@ func (s *Workflows) ListRuns(ctx context.Context, limit int) ([]workflow.Run, er
 	return s.listRuns(ctx, `ORDER BY created_at DESC, id LIMIT ?`, limit)
 }
 
+// ListRunsOf returns the runs of every version of the workflow of a name,
+// newest first.
+func (s *Workflows) ListRunsOf(ctx context.Context, workflowName string, limit int) ([]workflow.Run, error) {
+	return s.listRuns(ctx, `WHERE workflow_id IN (SELECT id FROM workflows
+		WHERE name = ? OR (instr(name, '~') > 0 AND substr(name, 1, instr(name, '~') - 1) = ?))
+		ORDER BY created_at DESC, id LIMIT ?`, workflowName, workflowName, limit)
+}
+
 // changeOne fails with ErrConflict unless exactly one row was updated.
 func changeOne(res sql.Result, err error) error {
 	if err != nil {

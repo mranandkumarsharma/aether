@@ -108,6 +108,27 @@ func (s *Agents) PutAgent(ctx context.Context, a agent.Agent) (agent.Agent, erro
 	return out, nil
 }
 
+// AgentVersions returns every stored version of the agent of a name, newest
+// first. Replaced and removed versions are kept as name~something.
+func (s *Agents) AgentVersions(ctx context.Context, name string) ([]agent.Agent, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents
+		WHERE name = ?1 OR (instr(name, '~') > 0 AND substr(name, 1, instr(name, '~') - 1) = ?1)
+		ORDER BY version DESC, id`, name)
+	if err != nil {
+		return nil, fmt.Errorf("list agent versions: %w", err)
+	}
+	defer rows.Close()
+	out := []agent.Agent{}
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read agent: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // ListAllAgents includes replaced versions.
 func (s *Agents) ListAllAgents(ctx context.Context) ([]agent.Agent, error) {
 	return s.listAgents(ctx, `SELECT `+agentColumns+` FROM agents ORDER BY name`)

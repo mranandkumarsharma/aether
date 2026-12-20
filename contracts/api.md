@@ -140,7 +140,7 @@ Creating such an agent starts the server.
 | `PUT /v1/workflows` (token only) | `{name, steps, triggers?}` | `200` Workflow |
 | `GET /v1/workflows` | | `200` `{workflows}` |
 | `POST /v1/workflows/{id}/runs` | `{input}` | `202` Run |
-| `GET /v1/workflow-runs` | query `summary=true` (optional) | `200` `{runs}`, newest 50 |
+| `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `limit` (at most 200) | `200` `{runs}`, newest first, 50 unless `limit` |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |
@@ -185,7 +185,12 @@ returns it, `202`. Permissions and approvals are the agent's. Anything else, an
 unknown agent or tool, or a value the sample lacks, is `400`.
 
 `GET /v1/workflows/{id}/versions` returns `{workflows: [...]}`, every version of
-that workflow, the newest first, each as in `GET /v1/workflows`.
+that workflow, the newest first, each as in `GET /v1/workflows`. The ID of any
+version finds them all.
+
+A run records the version it follows: each run has `version`, and, when a
+trigger started it, `trigger` (its ID) and `trigger_spec` (that trigger as
+the run's version defined it). A run started by hand has neither.
 
 `GET /v1/workflows/{id}/timers` returns every trigger, `{timers: [{id, type,
 every?, cron?, zone?, folder?, pattern?, url?, secret_at?, enabled, next_at?,
@@ -265,6 +270,7 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | `DELETE /v1/memories/{id}`           |                                   | `200`               |
 | `GET /v1/agents`                     |                                   | `200` `{agents}`    |
 | `GET /v1/agents/{id}`                |                                   | `200` Agent         |
+| `GET /v1/agents/{id}/versions`       |                                   | `200` `{agents}`, every version of the agent, newest first, from the ID of any one |
 | `POST /v1/agents/{id}/executions`    | `{input}`                         | `202` Execution     |
 | `GET /v1/executions/{id}`            |                                   | `200` Execution     |
 | `GET /v1/executions/{id}/partial`    |                                   | `200` `{state, text}`, the answer so far |

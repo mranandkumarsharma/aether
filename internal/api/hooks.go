@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aether/internal/security"
 	"aether/internal/workflow"
 )
 
@@ -66,7 +65,7 @@ func (h *workflowAPI) newHookSecret(w http.ResponseWriter, r *http.Request) {
 // hook takes a call to a webhook trigger. It needs no session or token, only
 // the webhook's secret, and takes calls from programs on this Mac only.
 func (h *workflowAPI) hook(w http.ResponseWriter, r *http.Request) {
-	if security.CheckLoopback(r.Host) != nil || r.Header.Get("Origin") != "" {
+	if !h.reachable(r.Host) || r.Header.Get("Origin") != "" {
 		h.fail(w, http.StatusForbidden, "forbidden", "a webhook takes calls from programs on this Mac, not from web pages")
 		return
 	}
@@ -146,6 +145,9 @@ func webhook(d workflow.Definition, id string) (workflow.Trigger, bool) {
 
 func (h *workflowAPI) hookURL(name, trigger string) string {
 	prefix := "http://" + h.address + "/v1/hooks/"
+	if h.publicURL != "" {
+		prefix = h.publicURL + "/v1/hooks/"
+	}
 	if h.account != "" {
 		prefix += url.PathEscape(h.account) + "/"
 	}

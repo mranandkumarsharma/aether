@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -83,6 +82,9 @@ type userAPI struct {
 	limits   *loginLimits
 	// changed, when set, hears of each account added, changed, or removed.
 	changed func(name string)
+	// fromPage and client are the server's checks of where a request came from.
+	fromPage func(*http.Request) bool
+	client   func(*http.Request) string
 }
 
 func (h *userAPI) announce(name string) {
@@ -106,7 +108,7 @@ func (h *userAPI) routes() []route {
 
 // login needs no session: the password is the credential.
 func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
-	if !fromDashboard(r) {
+	if !h.fromPage(r) {
 		h.fail(w, http.StatusForbidden, "forbidden", "not a dashboard request")
 		return
 	}
@@ -114,7 +116,7 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
-	keys := []string{"name:" + strings.ToLower(req.Name), "from:" + remoteHost(r)}
+	keys := []string{"name:" + strings.ToLower(req.Name), "from:" + h.client(r)}
 	if wait := h.limits.wait(keys...); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again in "+wait.Round(time.Second).String())
@@ -169,7 +171,7 @@ func (h *userAPI) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if u.HasPassword {
-		keys := []string{"name:" + u.Name, "from:" + remoteHost(r)}
+		keys := []string{"name:" + u.Name, "from:" + h.client(r)}
 		if wait := h.limits.wait(keys...); wait > 0 {
 			h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again later")
 			return
@@ -292,14 +294,6 @@ func (h *userAPI) remove(w http.ResponseWriter, r *http.Request) {
 	h.sessions.EndFor(name)
 	h.announce(name)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func remoteHost(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // loginLimits slows down guessing: after a few wrong passwords for a name, or

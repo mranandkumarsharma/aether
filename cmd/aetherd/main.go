@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -68,9 +69,8 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := security.CheckLoopback(cfg.Addr); err != nil {
-		return err
-	}
+	// config.Load has checked that an address reachable from other computers
+	// is served over HTTPS, by its public name.
 	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
@@ -153,6 +153,7 @@ func run(log *slog.Logger) error {
 	others := &tenants{
 		ctx: ctx, home: cfg.Home, people: people, providers: providers, limits: limits, most: *maxConcurrent, log: log,
 		sessions: sessions, address: listener.Addr().String(), byName: map[string]*tenant{},
+		publicURL: cfg.PublicURL, tls: cfg.TLSCert != "",
 	}
 	defer others.close()
 	handlers := &api.Server{
@@ -161,6 +162,7 @@ func run(log *slog.Logger) error {
 		// Event streams end when shutdown begins.
 		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,
+		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "",
 	}
 	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())
@@ -183,9 +185,16 @@ func run(log *slog.Logger) error {
 		}
 	}()
 	serveErr := make(chan error, 2)
-	go func() { serveErr <- server.Serve(listener) }()
+	go func() {
+		if cfg.TLSCert != "" {
+			server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+			serveErr <- server.ServeTLS(listener, cfg.TLSCert, cfg.TLSKey)
+			return
+		}
+		serveErr <- server.Serve(listener)
+	}()
 	go func() { serveErr <- local.Serve(socket) }()
-	log.Info("daemon listening", "addr", listener.Addr().String(), "home", cfg.Home)
+	log.Info("daemon listening", "addr", listener.Addr().String(), "home", cfg.Home, "public_url", cfg.PublicURL, "https", cfg.TLSCert != "")
 
 	select {
 	case err = <-serveErr:

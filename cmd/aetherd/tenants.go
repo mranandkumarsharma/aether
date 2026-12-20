@@ -36,8 +36,10 @@ type tenants struct {
 	most      int
 	log       *slog.Logger
 	// What every account's server shares with the owner's.
-	sessions *ui.Sessions
-	address  string
+	sessions  *ui.Sessions
+	address   string
+	publicURL string
+	tls       bool
 
 	mu     sync.Mutex
 	byName map[string]*tenant
@@ -112,7 +114,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	one.server = &api.Server{
 		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Tools: runtime, Log: log,
 		Stop: t.ctx.Done(), Workflows: flows, Address: t.address, Sessions: t.sessions, Accounts: t.people,
-		Account: name,
+		Account: name, PublicURL: t.publicURL, TLS: t.tls,
 	}
 	work, stop := context.WithCancel(t.ctx)
 	one.stop = stop

@@ -28,7 +28,7 @@ func (s *Server) routes() []route {
 		agents := &agentAPI{replier: reply, store: s.Store, registry: registry.New(s.Store, s.Tools, s.Providers)}
 		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop}
 		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows, engine: s.Engine,
-			address: s.Address, account: s.Account, grantsOf: s.grantsOf}
+			address: s.Address, account: s.Account, grantsOf: s.grantsOf, publicURL: s.PublicURL, reachable: s.reachable}
 		s.hook = workflows.hook
 		connections := &connectionAPI{replier: reply, store: s.Store, tools: s.Tools}
 		maintenance := &maintenanceAPI{replier: reply, store: s.Store}
@@ -36,7 +36,8 @@ func (s *Server) routes() []route {
 		changes := &changeAPI{replier: reply, store: s.Store, stop: s.Stop}
 		var users []route
 		if s.Accounts != nil && s.Sessions != nil {
-			people := &userAPI{replier: reply, accounts: s.Accounts, sessions: s.Sessions, limits: newLoginLimits(), changed: s.AccountChanged}
+			people := &userAPI{replier: reply, accounts: s.Accounts, sessions: s.Sessions, limits: newLoginLimits(), changed: s.AccountChanged,
+				fromPage: s.fromPage, client: s.clientAddress}
 			users, s.login = people.routes(), people.login
 		}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
@@ -104,7 +105,15 @@ func (s *Server) Handler() http.Handler {
 		s.reply().respond(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	if s.Sessions != nil {
-		root.Handle("GET /ui/", ui.Handler())
+		page := ui.Handler()
+		root.Handle("GET /ui/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Reached from other computers, the page is only ever HTTPS.
+			// Browsers ignore this over plain HTTP, as on this Mac.
+			if s.PublicURL != "" {
+				w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+			}
+			page.ServeHTTP(w, r)
+		}))
 		root.HandleFunc("POST /v1/ui/sessions", s.newSession)
 		if s.login != nil {
 			// A password is the credential, so signing in needs no session.

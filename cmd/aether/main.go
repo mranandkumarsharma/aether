@@ -27,6 +27,7 @@ const usage = `usage:
   aether user passwd [-password-stdin] NAME
   aether user disable|enable|remove NAME
   aether user role NAME admin|member
+  aether service install [-public-url URL] [-print] | uninstall | status
   aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
   aether mcp list
   aether mcp tools NAME
@@ -103,6 +104,8 @@ func run(ctx context.Context, args []string) error {
 		return openDashboard(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "user":
 		return runUser(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "service":
+		return runService(args[1:])
 	case command == "agent create":
 		return createAgent(ctx, args[2:])
 	case command == "agent remove" && len(args) == 3:

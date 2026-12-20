@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"aether/internal/accounts"
@@ -41,7 +43,7 @@ func (s *Server) authenticate() http.Handler {
 		if ok && s.Sessions != nil {
 			who, valid = s.Sessions.Check(session)
 		}
-		if !valid || !fromDashboard(r) {
+		if !valid || !s.fromPage(r) {
 			s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
 			return
 		}
@@ -69,9 +71,57 @@ func (s *Server) authenticate() http.Handler {
 
 // fromDashboard refuses requests that reached the daemon under another name, as
 // in DNS rebinding, or that a page from another origin sent.
-func fromDashboard(r *http.Request) bool {
+// The page is the daemon's own on this Mac (a loopback IP, over HTTP), or at
+// its public address (over HTTPS, through a proxy on this Mac or served by
+// Aether itself); and a page's Origin must be that same address.
+func (s *Server) fromPage(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	return security.CheckLoopback(r.Host) == nil && (origin == "" || origin == "http://"+r.Host)
+	if security.CheckLoopback(r.Host) == nil {
+		// A proxy on this Mac may pass the request on under the loopback name;
+		// the browser's Origin, which no other site can set, is then the
+		// public address.
+		return origin == "" || origin == "http://"+r.Host || (s.TLS && origin == "https://"+r.Host) ||
+			(s.PublicURL != "" && origin == s.PublicURL)
+	}
+	return s.atPublicHost(r.Host) && (origin == "" || origin == s.PublicURL)
+}
+
+// atPublicHost says whether a request named the public address.
+func (s *Server) atPublicHost(host string) bool {
+	if s.PublicURL == "" {
+		return false
+	}
+	u, err := url.Parse(s.PublicURL)
+	return err == nil && strings.EqualFold(host, u.Host)
+}
+
+// reachable says whether a webhook call named an address of this daemon.
+func (s *Server) reachable(host string) bool {
+	return security.CheckLoopback(host) == nil || s.atPublicHost(host)
+}
+
+// clientAddress is who sent a request, for slowing down guesses. Behind a
+// proxy on this Mac every request comes from a loopback address, so the
+// client is what the proxy says: Tailscale Serve's Tailscale-User-Login,
+// which it removes from what visitors send, or else the last address the
+// proxy added to X-Forwarded-For. Without either, all such callers count as
+// one, and the limit per name still holds.
+func (s *Server) clientAddress(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if s.PublicURL == "" || s.TLS || security.CheckLoopback(r.RemoteAddr) != nil {
+		return host
+	}
+	if login := r.Header.Get("Tailscale-User-Login"); login != "" {
+		return "tailscale:" + login
+	}
+	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	if last := strings.TrimSpace(hops[len(hops)-1]); last != "" {
+		return last
+	}
+	return host
 }
 
 func (s *Server) newCode(w http.ResponseWriter, r *http.Request) {
@@ -84,13 +134,17 @@ func (s *Server) newCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := s.Sessions.NewCode(accounts.Owner, req.Admin)
-	s.reply().respond(w, http.StatusCreated, UICode{Code: code, URL: "http://" + s.Address + "/ui/#code=" + code})
+	scheme := "http://"
+	if s.TLS {
+		scheme = "https://"
+	}
+	s.reply().respond(w, http.StatusCreated, UICode{Code: code, URL: scheme + s.Address + "/ui/#code=" + code})
 }
 
 // newSession needs no token: the code is the credential, and works once.
 func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 	var req UICode
-	if !fromDashboard(r) {
+	if !s.fromPage(r) {
 		s.reply().fail(w, http.StatusForbidden, "forbidden", "not a dashboard request")
 		return
 	}

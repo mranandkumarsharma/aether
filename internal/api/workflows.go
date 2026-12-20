@@ -187,6 +187,10 @@ type workflowAPI struct {
 	account string
 	// grantsOf gives what an account's agents may reach.
 	grantsOf func(ctx context.Context, user string) (accounts.Grants, error)
+	// publicURL, when set, is the address in webhook URLs; reachable says
+	// whether a call named an address of this daemon.
+	publicURL string
+	reachable func(host string) bool
 }
 
 func (h *workflowAPI) routes() []route {

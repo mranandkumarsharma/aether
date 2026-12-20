@@ -53,8 +53,11 @@ token and `aether ui` codes act as the owner.
     same time. After 5 wrong passwords for a name or from an address, each
     further try waits 30 s, doubling up to 15 minutes (`429` with
     `Retry-After`); a success clears the count.
--   Signing in works only from the page (a loopback `Host`, the same
-    `Origin`).
+-   Signing in works only from the page: a loopback `Host` with the same
+    `Origin`, or, when `AETHER_PUBLIC_URL` is set, that address (as `Host`, or
+    as the `Origin` of a request a proxy on this Mac passed on under the
+    loopback name). Behind such a proxy, guesses are counted per
+    `Tailscale-User-Login`, else per the last `X-Forwarded-For` address.
 
 ### Each account's own data
 

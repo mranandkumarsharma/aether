@@ -198,6 +198,10 @@ with a name and password that an admin gives them:
 ./bin/aether user passwd ana | disable bo | remove bo | role bo admin
 ```
 
+To let people sign in from other computers, see
+[docs/deploy.md](docs/deploy.md): a Mac that stays on, `aether service
+install`, and Tailscale Serve for an HTTPS address.
+
 Passwords are stored only as PBKDF2 hashes in `~/.aether/accounts.db`; wrong
 guesses are slowed down. Each account has its own agents, runs, workflows,
 and triggers, in `~/.aether/users/NAME/`, which no other account can see. A
@@ -395,7 +399,9 @@ for good. Unfinished runs, agents, workflows, and memories stay.
 | Setting           | Default           |
 | ----------------- | ----------------- |
 | `AETHER_HOME`     | `~/.aether`       |
-| `AETHER_ADDR`     | `127.0.0.1:7878`, the dashboard's address (loopback IPs only) |
+| `AETHER_ADDR`     | `127.0.0.1:7878`, the dashboard's address (a loopback IP, unless Aether serves HTTPS itself) |
+| `AETHER_PUBLIC_URL` | unset; the https address people use from other computers, such as a Tailscale Serve address |
+| `AETHER_TLS_CERT`, `AETHER_TLS_KEY` | unset; a certificate and key, for Aether to serve HTTPS itself |
 | `-max-concurrent` | `3`               |
 | `-max-duration`   | `10m`             |
 | `-max-tokens`     | `200000` per execution, input and output; `0` for no limit |

@@ -81,6 +81,11 @@ type Server struct {
 	// Account names whose data this server holds, empty for the owner. It is
 	// part of the address of its webhooks.
 	Account string
+	// PublicURL is the page's address for other computers (https, no path),
+	// empty when it is used only on this Mac. TLS says Aether serves HTTPS
+	// itself; otherwise a proxy on this Mac does, in front of Address.
+	PublicURL string
+	TLS       bool
 
 	// The features are built once, so that every handler shares their state.
 	build   sync.Once

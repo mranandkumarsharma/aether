@@ -113,6 +113,7 @@ def check(url, work):
             await put({ name: "echoer", model: "fake:echo", instructions: "x", tools: [] });
             await put({ name: "typist", model: "fake:stream-4s", instructions: "x", tools: [] });
             await put({ name: "rememberer", model: "fake:recall", instructions: "x", tools: [] });
+            await put({ name: "noter", model: "fake:call-remember", instructions: "x", tools: ["remember"] });
         }""", work)
 
         def run(agent, text):
@@ -166,17 +167,32 @@ def check(url, work):
         expect(page.locator(".msg.theirs .bubble").last).to_contain_text("Answer in French.")
         step("a chat remembers earlier turns and has settings of its own")
 
+        # A turn that needs approval asks in the chat, and goes on once approved.
+        page.goto(base + "#chat")
+        pick = page.get_by_label("Agent to chat with")
+        pick.select_option(pick.locator("option", has_text="noter").get_attribute("value"))
+        page.get_by_label("Message").fill('{"fact": "the user is Ana"}')
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("heading", name=re.compile(r"^Allow this\?"))).to_be_visible()
+        expect(page.locator(".card.attention pre")).to_contain_text("the user is Ana")
+        # Approve works only after it has been on screen for a moment.
+        page.wait_for_timeout(1000)
+        page.get_by_role("button", name="Approve").click()
+        expect(page.locator(".msg.theirs .bubble").last).to_be_visible()
+        expect(page.get_by_role("button", name="Approve")).to_have_count(0)
+        step("a chat turn asks for approval in the chat")
+
         # History lists every run, by where it came from; a chat's runs open the chat.
         page.goto(base + "#runs")
         expect(page.get_by_role("heading", name="History")).to_be_visible()
         page.get_by_role("button", name="Chats").click()
         rows = page.locator(".runtable a.item")
         expect(rows.first).to_have_attribute("href", re.compile(r"^#chat/sess_"))
-        expect(rows.first.locator(".from")).to_contain_text("my name is Ana")
+        expect(page.locator(".runtable a.item .from", has_text="my name is Ana").first).to_be_visible()
         page.get_by_role("button", name="Direct").click()
         expect(rows.first).to_have_attribute("href", re.compile(r"^#runs/exec_"))
         page.get_by_role("button", name="Chats").click()
-        rows.first.click()
+        page.locator(".runtable a.item", has_text="my name is Ana").first.click()
         expect(page.locator(".chathead h1")).to_contain_text("my name is Ana")
         page.goto(base + "#runs")
         page.get_by_role("button", name="Everything").click()

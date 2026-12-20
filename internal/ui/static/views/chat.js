@@ -242,7 +242,7 @@ export async function showChat(id) {
     if (opened.has(chat.id)) opened.delete(chat.id); else opened.add(chat.id);
     refresh();
   });
-  const signature = [chat, turns.map((x) => [x.id, x.state, x.output.length]), more.map((m) => [m.calls.length, m.approvals.length]), showing];
+  const signature = [chat, turns.map((x) => [x.id, x.state, (x.output || "").length]), more.map((m) => [m.calls.length, m.approvals.length]), showing];
   draw(detail, ["chat", signature], () => el("div", { class: "chat" },
     el("div", { class: "chathead" },
       avatar(name, true),

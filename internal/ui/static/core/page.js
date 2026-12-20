@@ -104,6 +104,10 @@ export async function refresh() {
   } catch (error) {
     statusLine.textContent = error.message;
     statusLine.dataset.offline = "1";
+    // A mistake in the page's own code, not a daemon out of reach: say where,
+    // so that it is seen and fixed, by the page tests too.
+    const fetching = error instanceof TypeError && /fetch|network/i.test(error.message);
+    if (!fetching && (error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError)) console.error(error);
   }
   endCycle();
   busy = false;

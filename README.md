@@ -209,9 +209,9 @@ member's agents reach only what an admin grants on the Users page (folders to
 read or change, web sites, commands, notifications); taking a grant away stops
 their agents at the next step.
 
-The History page lists every time an agent worked, wherever it came from: a
-chat, a workflow, or on its own (the API or the command line). A run that was
-part of a chat or a workflow opens there.
+The History page has a tab for each kind of record: chats, workflow runs, and
+runs started on their own (the API or the command line). Each tab has its own
+search: Chats searches every message, Workflow runs every input and step.
 
 The Chat page talks with an agent turn by turn; it remembers the
 conversation. The sliders button changes the chat's own model, instructions

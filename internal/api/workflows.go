@@ -174,6 +174,7 @@ type workflowStore interface {
 	CreateRun(ctx context.Context, run workflow.Run) error
 	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
 	ListRunsOf(ctx context.Context, workflowName string, limit int) ([]workflow.Run, error)
+	SearchRuns(ctx context.Context, q string, limit int) ([]workflow.Run, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 	WorkflowNames(ctx context.Context, ids []string) (map[string]string, error)
 	HookSecret(ctx context.Context, key string) (string, time.Time, bool, error)
@@ -450,6 +451,9 @@ func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
 	// ?workflow=NAME lists the runs of every version of one workflow.
 	if name := r.URL.Query().Get("workflow"); name != "" {
 		runs, err = h.store.ListRunsOf(r.Context(), name, limit)
+	} else if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		// q finds runs whose input, workflow name, or any step's text has it.
+		runs, err = h.store.SearchRuns(r.Context(), q, limit)
 	} else {
 		runs, err = h.store.ListRuns(r.Context(), limit)
 	}

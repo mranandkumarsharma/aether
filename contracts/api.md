@@ -140,7 +140,7 @@ Creating such an agent starts the server.
 | `PUT /v1/workflows` (token only) | `{name, steps, triggers?}` | `200` Workflow |
 | `GET /v1/workflows` | | `200` `{workflows}` |
 | `POST /v1/workflows/{id}/runs` | `{input}` | `202` Run |
-| `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `limit` (at most 200) | `200` `{runs}`, newest first, 50 unless `limit` |
+| `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `q` (runs whose input, workflow name, or any step's prompt or output has the words), `limit` (at most 200) | `200` `{runs}`, newest first, 50 unless `limit` |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |
@@ -265,7 +265,7 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
 | `POST /v1/backups`                   | `{path}`, absolute and not yet a file | `201` `{path}` |
 | `POST /v1/history/delete`            | `{older_than_days, dry_run?}`     | `200` `{executions, workflow_runs}` |
-| `GET /v1/executions`                 | query `summary=true` (optional)   | `200` `{executions}`, newest 50; each has `source` `{kind: chat\|workflow, id, name}` when it was a chat's turn or a workflow run's step |
+| `GET /v1/executions`                 | query `summary=true` (optional); `scope=direct` lists only runs started on their own (neither a chat's turn nor a workflow step), up to 200 | `200` `{executions}`, newest 50; each has `source` `{kind: chat\|workflow, id, name}` when it was a chat's turn or a workflow run's step |
 | `GET /v1/agents/{id}/memories`       |                                   | `200` `{memories}`  |
 | `DELETE /v1/memories/{id}`           |                                   | `200`               |
 | `GET /v1/agents`                     |                                   | `200` `{agents}`    |
@@ -324,7 +324,10 @@ approvals. The model sees the answered turns before it (the newest 20, up to
 `model` (`provider:model`, used in place of the agent's) and `notes` (added
 to the agent's instructions, at most 4,000 characters).
 
--   `GET /v1/chats`: chats, the most recently used first.
+-   `GET /v1/chats?q=`: chats, the most recently used first, each with
+    `turns` (how many messages) and `match` (a piece of the latest message
+    that has the words, or of the latest message with no `q`). With `q`,
+    only chats whose title or any message has the words.
 -   `POST /v1/chats` `{agent_id, message, model?, notes?}`: starts a chat;
     `202` with `{chat, turn}`. Its title is the message's first line.
 -   `GET /v1/chats/{id}`: `{chat, turns}`, turns oldest first.

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"aether/internal/execution"
@@ -90,5 +91,63 @@ func TestRunsSayWhatTheyWerePartOf(t *testing.T) {
 	one := decodeAs[Execution](t, call(h, "GET", "/v1/executions/"+chat.Turn.ID, "secret", ""), http.StatusOK)
 	if one.Source == nil || one.Source.Kind != "chat" {
 		t.Errorf("one run's source = %+v", one.Source)
+	}
+}
+
+func TestHistorySearchesEachKindOnItsOwn(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	engine := s.Engine.(*execution.Engine)
+	ag := decodeAs[Agent](t, call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`), http.StatusCreated)
+	goa := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"plan a trip"}`), http.StatusAccepted)
+	engine.Run(context.Background(), goa.Turn.ID)
+	next := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats/"+goa.Chat.ID+"/messages", "secret", `{"message":"which beaches in Goa are quiet?"}`), http.StatusAccepted)
+	engine.Run(context.Background(), next.Turn.ID)
+	other := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"fix my resume"}`), http.StatusAccepted)
+	engine.Run(context.Background(), other.Turn.ID)
+	direct := decodeAs[Execution](t, call(h, "POST", "/v1/agents/"+ag.ID+"/executions", "secret", `{"input":"Goa weather report"}`), http.StatusAccepted)
+	engine.Run(context.Background(), direct.ID)
+	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret", `{"name":"travel","steps":[{"id":"a","type":"agent","agent":"e","input":"{{input}}"}]}`), http.StatusOK)
+	call(h, "POST", "/v1/workflows/"+flow.ID+"/runs", "secret", `{"input":"book Goa"}`)
+	call(h, "POST", "/v1/workflows/"+flow.ID+"/runs", "secret", `{"input":"book Delhi"}`)
+
+	// Chats: found by any message, not only the first; each once.
+	chats := decodeAs[ChatList](t, call(h, "GET", "/v1/chats?q=goa", "secret", ""), http.StatusOK).Chats
+	if len(chats) != 1 || chats[0].ID != goa.Chat.ID || chats[0].Turns != 2 || !strings.Contains(chats[0].Match, "Goa") {
+		t.Fatalf("chats with goa = %+v", chats)
+	}
+	if all := decodeAs[ChatList](t, call(h, "GET", "/v1/chats", "secret", ""), http.StatusOK).Chats; len(all) != 2 || all[0].Match == "" {
+		t.Errorf("every chat = %+v", all)
+	}
+	// Direct runs: only runs on their own, never a chat's turns.
+	runs := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct&q=goa", "secret", ""), http.StatusOK).Executions
+	if len(runs) != 1 || runs[0].ID != direct.ID {
+		t.Errorf("direct runs with goa = %+v", runs)
+	}
+	if all := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct", "secret", ""), http.StatusOK).Executions; len(all) != 1 {
+		t.Errorf("every direct run = %d", len(all))
+	}
+	// Workflow runs: by input (and workflow name, and step text).
+	wruns := decodeAs[WorkflowRunList](t, call(h, "GET", "/v1/workflow-runs?q=goa", "secret", ""), http.StatusOK).Runs
+	if len(wruns) != 1 || wruns[0].Input != "book Goa" {
+		t.Errorf("workflow runs with goa = %+v", wruns)
+	}
+	if named := decodeAs[WorkflowRunList](t, call(h, "GET", "/v1/workflow-runs?q=trav", "secret", ""), http.StatusOK).Runs; len(named) != 2 {
+		t.Errorf("workflow runs by name = %d", len(named))
+	}
+	// % and _ are only text.
+	if none := decodeAs[ChatList](t, call(h, "GET", "/v1/chats?q=%25", "secret", ""), http.StatusOK).Chats; len(none) != 0 {
+		t.Errorf("%% matched %d chats", len(none))
+	}
+}
+
+func TestSnippetsCutAroundTheWords(t *testing.T) {
+	long := strings.Repeat("मौसम ", 30) + "Goa beaches " + strings.Repeat("word ", 40)
+	got := snippet(long, "goa")
+	if !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "…") || !strings.Contains(got, "Goa beaches") {
+		t.Errorf("snippet = %q", got)
+	}
+	if snippet("short\ntext", "") != "short text" {
+		t.Errorf("short = %q", snippet("short\ntext", ""))
 	}
 }

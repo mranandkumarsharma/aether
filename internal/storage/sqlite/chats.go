@@ -149,3 +149,67 @@ func (s *Executions) ExecutionSources(ctx context.Context, ids []string) (map[st
 	}
 	return out, nil
 }
+
+// like turns search words into a LIKE pattern that matches them anywhere,
+// with % and _ taken literally.
+func like(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(q) + "%"
+}
+
+// SearchChats returns chats, the most recently used first: with words, those
+// whose title or any message has them; each with its number of turns and the
+// latest message that matched (or its latest, with no words).
+func (s *Executions) SearchChats(ctx context.Context, q string, limit int) ([]execution.ChatHit, error) {
+	pattern := like(q)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionColumns+`, turns, hit FROM (
+		SELECT s.*, (SELECT COUNT(*) FROM executions e WHERE e.session_id = s.id) AS turns,
+			COALESCE((SELECT CASE WHEN e.input LIKE ?1 ESCAPE '\' THEN e.input ELSE e.output END FROM executions e
+				WHERE e.session_id = s.id AND (e.input LIKE ?1 ESCAPE '\' OR e.output LIKE ?1 ESCAPE '\')
+				ORDER BY e.created_at DESC LIMIT 1), '') AS hit
+		FROM sessions s WHERE s.chat = 1)
+		WHERE ?2 = '' OR title LIKE ?1 ESCAPE '\' OR hit != ''
+		ORDER BY updated_at DESC, id LIMIT ?3`, pattern, q, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search chats: %w", err)
+	}
+	defer rows.Close()
+	out := []execution.ChatHit{}
+	for rows.Next() {
+		var h execution.ChatHit
+		var created, updated int64
+		if err := rows.Scan(&h.ID, &h.AgentID, &created, &h.Chat, &h.Title, &h.Model, &h.Notes, &updated, &h.Turns, &h.Match); err != nil {
+			return nil, fmt.Errorf("read chat: %w", err)
+		}
+		h.CreatedAt, h.UpdatedAt = fromNanos(created), fromNanos(updated)
+		if updated == 0 {
+			h.UpdatedAt = h.CreatedAt
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// SearchDirectExecutions returns the runs started on their own, neither a
+// chat's turn nor a workflow's step, newest first; with words, those whose
+// task or answer has them.
+func (s *Executions) SearchDirectExecutions(ctx context.Context, q string, limit int) ([]execution.Execution, error) {
+	cols := strings.ReplaceAll("e."+executionColumns, ", ", ", e.")
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM executions e JOIN sessions s ON s.id = e.session_id
+		WHERE s.chat = 0 AND NOT EXISTS (SELECT 1 FROM workflow_steps st WHERE st.execution_id = e.id)
+		AND (?2 = '' OR e.input LIKE ?1 ESCAPE '\' OR e.output LIKE ?1 ESCAPE '\')
+		ORDER BY e.created_at DESC, e.id LIMIT ?3`, like(q), q, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search runs: %w", err)
+	}
+	defer rows.Close()
+	out := []execution.Execution{}
+	for rows.Next() {
+		x, err := scanExecution(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read run: %w", err)
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}

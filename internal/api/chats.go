@@ -16,6 +16,7 @@ type chatStore interface {
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 	GetSession(ctx context.Context, id string) (execution.Session, error)
 	ListChats(ctx context.Context, limit int) ([]execution.Session, error)
+	SearchChats(ctx context.Context, q string, limit int) ([]execution.ChatHit, error)
 	UpdateChat(ctx context.Context, s execution.Session) error
 	ListSessionExecutions(ctx context.Context, sessionID string) ([]execution.Execution, error)
 }
@@ -31,6 +32,11 @@ type Chat struct {
 	Notes     string    `json:"notes,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Turns and Match are given when chats are listed: how many messages it
+	// has, and a piece of the latest one that matched the search (or the
+	// latest, with no search).
+	Turns int    `json:"turns,omitempty"`
+	Match string `json:"match,omitempty"`
 }
 
 // ChatList is the chats, the most recently used first.
@@ -93,17 +99,51 @@ func (h *chatAPI) routes() []route {
 	}
 }
 
+// list returns chats, the most recently used first. With q, only those whose
+// title or any message has the words.
 func (h *chatAPI) list(w http.ResponseWriter, r *http.Request) {
-	all, err := h.store.ListChats(r.Context(), maxChats)
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	all, err := h.store.SearchChats(r.Context(), q, maxChats)
 	if err != nil {
 		h.error(w, err)
 		return
 	}
 	out := ChatList{Chats: make([]Chat, 0, len(all))}
-	for _, s := range all {
-		out.Chats = append(out.Chats, toChat(s))
+	for _, hit := range all {
+		c := toChat(hit.Session)
+		c.Turns, c.Match = hit.Turns, snippet(hit.Match, q)
+		out.Chats = append(out.Chats, c)
 	}
 	h.respond(w, http.StatusOK, out)
+}
+
+// snippet is a short, one-line piece of text around the first place it has
+// the words, or its start. It counts characters, not bytes, so that a cut
+// never splits one.
+func snippet(text, q string) string {
+	r := []rune(strings.Join(strings.Fields(text), " "))
+	const before, size = 50, 160
+	start := 0
+	if q != "" {
+		lower, want := []rune(strings.ToLower(string(r))), []rune(strings.ToLower(q))
+		if len(lower) == len(r) {
+			for i := 0; i+len(want) <= len(lower); i++ {
+				if string(lower[i:i+len(want)]) == string(want) {
+					start = max(0, i-before)
+					break
+				}
+			}
+		}
+	}
+	end := min(len(r), start+size)
+	out := string(r[start:end])
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(r) {
+		out += "…"
+	}
+	return out
 }
 
 // roomInQueue refuses new work while too much waits to run.

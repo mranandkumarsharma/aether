@@ -408,6 +408,16 @@ func (s *Workflows) ListRuns(ctx context.Context, limit int) ([]workflow.Run, er
 	return s.listRuns(ctx, `ORDER BY created_at DESC, id LIMIT ?`, limit)
 }
 
+// SearchRuns returns workflow runs, newest first, whose input, workflow name,
+// or any step's prompt or output has the words.
+func (s *Workflows) SearchRuns(ctx context.Context, q string, limit int) ([]workflow.Run, error) {
+	p := like(q)
+	return s.listRuns(ctx, `WHERE input LIKE ?1 ESCAPE '\'
+		OR workflow_id IN (SELECT id FROM workflows WHERE name LIKE ?1 ESCAPE '\')
+		OR id IN (SELECT run_id FROM workflow_steps WHERE output LIKE ?1 ESCAPE '\' OR prompt LIKE ?1 ESCAPE '\')
+		ORDER BY created_at DESC, id LIMIT ?2`, p, limit)
+}
+
 // ListRunsOf returns the runs of every version of the workflow of a name,
 // newest first.
 func (s *Workflows) ListRunsOf(ctx context.Context, workflowName string, limit int) ([]workflow.Run, error) {

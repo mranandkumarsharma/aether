@@ -23,6 +23,7 @@ type runStore interface {
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 	ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error)
 	ExecutionSources(ctx context.Context, ids []string) (map[string]execution.Source, error)
+	SearchDirectExecutions(ctx context.Context, q string, limit int) ([]execution.Execution, error)
 }
 
 // withSources marks each run with the chat or workflow run it was part of.
@@ -80,6 +81,12 @@ func (h *runAPI) routes() []route {
 
 func (h *runAPI) list(w http.ResponseWriter, r *http.Request) {
 	all, err := h.store.ListRecentExecutions(r.Context(), recentLimit)
+	// ?scope=direct lists only the runs started on their own, neither a
+	// chat's turn nor a workflow's step; q keeps those whose task or answer
+	// has the words.
+	if r.URL.Query().Get("scope") == "direct" {
+		all, err = h.store.SearchDirectExecutions(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), 200)
+	}
 	if err != nil {
 		h.error(w, err)
 		return

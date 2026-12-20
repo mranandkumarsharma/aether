@@ -182,21 +182,25 @@ def check(url, work):
         expect(page.get_by_role("button", name="Approve")).to_have_count(0)
         step("a chat turn asks for approval in the chat")
 
-        # History lists every run, by where it came from; a chat's runs open the chat.
+        # History keeps a tab for each kind: chats, workflow runs, runs on their
+        # own. A tab searches only its own kind, inside every message.
         page.goto(base + "#runs")
         expect(page.get_by_role("heading", name="History")).to_be_visible()
-        page.get_by_role("button", name="Chats").click()
-        rows = page.locator(".runtable a.item")
-        expect(rows.first).to_have_attribute("href", re.compile(r"^#chat/sess_"))
-        expect(page.locator(".runtable a.item .from", has_text="my name is Ana").first).to_be_visible()
-        page.get_by_role("button", name="Direct").click()
-        expect(rows.first).to_have_attribute("href", re.compile(r"^#runs/exec_"))
-        page.get_by_role("button", name="Chats").click()
-        page.locator(".runtable a.item", has_text="my name is Ana").first.click()
+        expect(page.locator(".pagetab.on")).to_contain_text("Chats")
+        rows = page.locator("table.data tbody tr")
+        expect(rows.filter(has_text="my name is Ana")).to_have_count(1)
+        page.get_by_label("Search chats").fill("what is my")
+        expect(rows).to_have_count(1)
+        expect(rows.first.locator(".snippet")).to_contain_text("what is my name")
+        page.get_by_label("Search chats").fill("zzz-no-chat-has-this")
+        expect(page.get_by_text("No chat has that.")).to_be_visible()
+        page.get_by_label("Search chats").fill("what is my")
+        rows.first.click()
         expect(page.locator(".chathead h1")).to_contain_text("my name is Ana")
-        page.goto(base + "#runs")
-        page.get_by_role("button", name="Everything").click()
-        step("History shows where each run came from and opens it there")
+        page.goto(base + "#runs/direct")
+        expect(page.locator(".runtable a.item").first).to_have_attribute("href", re.compile(r"^#runs/exec_"))
+        expect(page.locator(".runtable")).not_to_contain_text("my name is Ana")
+        step("History: a tab for each kind, each with its own search")
 
         # An answer appears while it is still being written.
         run("typist", "one two three four five six seven eight")
@@ -581,9 +585,21 @@ def check(url, work):
 
         # Finding runs in the list, and cleaning up old ones.
         expect(page).to_have_url(base + "#workflows")
-        page.goto(base + "#runs")
+        # Runs on their own, so that this section has some whatever ran before.
+        page.evaluate("""async () => {
+            const headers = { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") };
+            const put = async (body) => (await fetch("/v1/agents", { method: "PUT", headers, body: JSON.stringify(body) })).json();
+            for (const [name, model] of [["solo", "fake:echo"], ["flaky", "fake:fail"]]) {
+                const a = await put({ name, model, instructions: "x", tools: [] });
+                await fetch("/v1/agents/" + a.id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: "on its own " + name }) });
+            }
+            const a = (await (await fetch("/v1/agents", { headers })).json()).agents.find((x) => x.name === "solo");
+            await fetch("/v1/agents/" + a.id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: "on its own again" }) });
+        }""")
+        page.goto(base + "#runs/direct")
         expect(page.get_by_role("heading", name="History")).to_be_visible()
         expect(page.locator(".runtable a.item[data-state]").first).to_be_visible()
+        expect(page.locator(".runtable a.item", has_text="on its own flaky")).to_contain_text("Failed")
         total = page.locator(".runtable a.item[data-state]").count()
         assert total >= 3, total
         page.get_by_label("Search the list").fill("zzz-nothing-has-this-text")

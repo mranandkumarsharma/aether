@@ -32,6 +32,14 @@ const (
 	SourceWorkflow = "workflow"
 )
 
+// ChatHit is a chat as History lists it: how many turns it has, and the text
+// of its latest turn that matched a search (or its latest turn, with none).
+type ChatHit struct {
+	Session
+	Turns int
+	Match string
+}
+
 type Session struct {
 	ID        string
 	AgentID   string

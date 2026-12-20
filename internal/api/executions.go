@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"aether/internal/agent"
+	"aether/internal/audit"
 	"aether/internal/execution"
 )
 
@@ -38,6 +39,9 @@ type runAPI struct {
 	// stop, when closed, ends open event streams.
 	stop    <-chan struct{}
 	streams atomic.Int32
+	// note records a decision in the audit log; account is whose runs these are.
+	note    func(*http.Request, audit.Event)
+	account string
 }
 
 func (h *runAPI) routes() []route {

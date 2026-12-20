@@ -26,7 +26,8 @@ func (s *Server) routes() []route {
 	s.build.Do(func() {
 		reply := s.reply()
 		agents := &agentAPI{replier: reply, store: s.Store, registry: registry.New(s.Store, s.Tools, s.Providers)}
-		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop}
+		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop,
+			note: s.note, account: s.accountName()}
 		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows, engine: s.Engine,
 			address: s.Address, account: s.Account, grantsOf: s.grantsOf, publicURL: s.PublicURL, reachable: s.reachable}
 		s.hook = workflows.hook
@@ -37,11 +38,12 @@ func (s *Server) routes() []route {
 		var users []route
 		if s.Accounts != nil && s.Sessions != nil {
 			people := &userAPI{replier: reply, accounts: s.Accounts, sessions: s.Sessions, limits: newLoginLimits(), changed: s.AccountChanged,
-				fromPage: s.fromPage, client: s.clientAddress}
+				fromPage: s.fromPage, client: s.clientAddress, note: s.note}
 			users, s.login = people.routes(), people.login
 		}
+		trail := &auditAPI{replier: reply, log: s.Audit}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
-			maintenance.routes(), stats.routes(), changes.routes(), users,
+			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(),
 			[]route{{"POST /v1/ui/codes", s.newCode, false}})
 	})
 	return s.table
@@ -72,8 +74,8 @@ type muxes struct {
 var memberDenied = map[string]bool{
 	"POST /v1/ui/codes": true, "POST /v1/backups": true,
 	"GET /v1/users": true, "POST /v1/users": true, "PATCH /v1/users/{name}": true, "DELETE /v1/users/{name}": true,
-	"PUT /v1/users/{name}/grants": true,
-	"PUT /v1/mcp/servers":         true, "GET /v1/mcp/servers": true, "DELETE /v1/mcp/servers/{name}": true,
+	"PUT /v1/users/{name}/grants": true, "GET /v1/audit/verify": true,
+	"PUT /v1/mcp/servers": true, "GET /v1/mcp/servers": true, "DELETE /v1/mcp/servers/{name}": true,
 	"GET /v1/mcp/servers/{name}/tools": true,
 }
 

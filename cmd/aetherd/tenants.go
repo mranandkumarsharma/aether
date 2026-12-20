@@ -14,6 +14,7 @@ import (
 	"aether/internal/accounts"
 	"aether/internal/agent"
 	"aether/internal/api"
+	"aether/internal/audit"
 	"aether/internal/execution"
 	"aether/internal/inference"
 	"aether/internal/scheduler"
@@ -40,6 +41,7 @@ type tenants struct {
 	address   string
 	publicURL string
 	tls       bool
+	trail     *audit.Log
 
 	mu     sync.Mutex
 	byName map[string]*tenant
@@ -85,6 +87,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		return nil, err
 	}
 	runtime.Servers, runtime.Secret = store, security.Keychain
+	runtime.Report = reportTo(t.trail, name, t.log.With("account", name))
 	// What the account's agents may reach is read afresh at each check, so an
 	// admin's change applies at once, to agents made before too.
 	runtime.Ceiling = func(a agent.Agent) error {
@@ -114,7 +117,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	one.server = &api.Server{
 		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Tools: runtime, Log: log,
 		Stop: t.ctx.Done(), Workflows: flows, Address: t.address, Sessions: t.sessions, Accounts: t.people,
-		Account: name, PublicURL: t.publicURL, TLS: t.tls,
+		Account: name, PublicURL: t.publicURL, TLS: t.tls, Audit: t.trail,
 	}
 	work, stop := context.WithCancel(t.ctx)
 	one.stop = stop
@@ -219,5 +222,25 @@ func (t *tenants) close() {
 		one.runtime.Close()
 		one.store.Close()
 		delete(t.byName, name)
+	}
+}
+
+// reportTo records an account's tool calls in the audit log: which agent
+// called which tool, and whether it ran, failed, or was refused.
+func reportTo(trail *audit.Log, account string, log *slog.Logger) func(agent.Agent, string, bool, error) {
+	return func(a agent.Agent, tool string, refused bool, err error) {
+		e := audit.Event{Account: account, Actor: "agent " + a.Name, Action: audit.ToolRan, Detail: tool}
+		switch {
+		case refused:
+			e.Action = audit.ToolRefused
+		case err != nil:
+			e.Action = audit.ToolFailed
+		}
+		if err != nil {
+			e.Detail += ": " + err.Error()
+		}
+		if err := trail.Record(context.Background(), e); err != nil {
+			log.Error("audit entry not recorded", "action", e.Action, "error", err)
+		}
 	}
 }

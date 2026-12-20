@@ -86,6 +86,9 @@ type Server struct {
 	// itself; otherwise a proxy on this Mac does, in front of Address.
 	PublicURL string
 	TLS       bool
+	// Audit, when set, records what people and agents do. Every account's
+	// server shares one.
+	Audit Auditor
 
 	// The features are built once, so that every handler shares their state.
 	build   sync.Once

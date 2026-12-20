@@ -18,7 +18,7 @@ import (
 // decision: see docs/modules.md before adding one.
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
-	"cmd/aetherd": "accounts agent api attention config execution inference inference/fake inference/gemini inference/groq " +
+	"cmd/aetherd": "accounts agent api attention audit config execution inference inference/fake inference/gemini inference/groq " +
 		"scheduler security storage/sqlite tools tools/notify ui workflow",
 	"cmd/aether": "agent api config mcp security golang.org/x/sys/unix",
 
@@ -31,6 +31,7 @@ var modules = map[string]string{
 	"internal/agent":    "id",
 	"internal/security": "",
 	"internal/accounts": "agent modernc.org/sqlite",
+	"internal/audit":    "modernc.org/sqlite",
 
 	// The engine and what sits directly around it.
 	"internal/inference": "",
@@ -75,7 +76,7 @@ var modules = map[string]string{
 	"internal/registry": "agent inference",
 
 	// Delivery. It reaches tools and storage only through its own interfaces.
-	"internal/api": "accounts agent execution inference mcp memory registry security ui workflow",
+	"internal/api": "accounts agent audit execution inference mcp memory registry security ui workflow",
 	"internal/ui":  "",
 }
 

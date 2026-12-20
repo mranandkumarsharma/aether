@@ -97,6 +97,27 @@ trigger outside the grants is refused when saved (`403`) and stops watching.
 Admins' agents are not limited by grants. `GET /v1/me` includes the caller's
 `grants`.
 
+### Audit log
+
+Aether records who did what in `~/.aether/audit.db`, kept for 180 days:
+signing in (and wrong passwords, and refusals after too many), signing out,
+password changes, accounts added, changed and removed, grants changed,
+approvals given or refused, and every tool call an agent made (ran, failed, or
+refused by a rule). Each entry has `id`, `at`, `account` (whose account it is
+about), `actor` (an account, `agent NAME`, or empty when unknown), `action`,
+`detail`, and `from` (the client's address). A tool call's arguments are not
+recorded.
+
+-   `GET /v1/audit?action=&account=&before=&limit=`: entries, newest first,
+	at most 200 a page; `before` in the reply asks for the next, older page.
+	Admins see every account's entries; anyone else sees only their own, and
+	`account` is ignored for them. The reply lists every `actions` value.
+-   `GET /v1/audit/verify` (admins): walks the chain. Each entry's hash covers
+	its contents and the hash before it, so an entry changed or removed later
+	is found: `{"intact": false, "broken": ID}`. The chain shows edits to the
+	file; it cannot stop someone who can write the file from rewriting every
+	later entry.
+
 ## MCP servers
 
 All token only.

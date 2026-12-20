@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"aether/internal/accounts"
+	"aether/internal/audit"
 	"aether/internal/security"
 	"aether/internal/ui"
 )
@@ -157,5 +158,6 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who, _ := s.Sessions.Check(session)
+	s.note(r, audit.Event{Account: who.User, Actor: who.User, Action: audit.SignedIn, Detail: "with a code from aether ui"})
 	s.reply().respond(w, http.StatusCreated, UISession{Session: session, Admin: who.Admin, User: who.User})
 }

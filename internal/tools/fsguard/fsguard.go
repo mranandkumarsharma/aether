@@ -127,6 +127,10 @@ func FolderList(paths []string) string {
 // ErrNotFound is shown to a model for anything it may not or cannot reach.
 var ErrNotFound = errors.New("no such file or folder")
 
+// ErrOutside refuses a path that tries to leave the allowed folders or name a
+// hidden file.
+var ErrOutside = errors.New("path must be relative to an available folder, without hidden names or \"..\"")
+
 // Open resolves a model-supplied path such as "docs/a.md" inside one of the
 // allowed directories. It refuses hidden names and symbolic links. missingLeaf
 // allows the final name not to exist yet; its folder must. The returned name is
@@ -135,7 +139,7 @@ func (g *Guard) Open(paths []string, request string, missingLeaf bool) (*os.Root
 	segments := strings.Split(strings.TrimSuffix(request, "/"), "/")
 	for _, s := range segments {
 		if s == "" || strings.HasPrefix(s, ".") {
-			return nil, "", errors.New("path must be relative to an available folder, without hidden names or \"..\"")
+			return nil, "", ErrOutside
 		}
 	}
 	n := slices.Index(RootNames(paths), segments[0])

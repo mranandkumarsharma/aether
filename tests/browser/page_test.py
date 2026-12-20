@@ -615,6 +615,27 @@ def check(url, work):
         expect(page.locator("label.ability", has_text="Read files")).to_be_visible()
         expect(page.locator(".field:has-text('Folder it works in') textarea")).to_have_value(work)
         step("an admin grants a member a folder")
+
+        # The audit log: a member sees what was done to their account; an
+        # admin sees every account's and checks the chain of hashes.
+        page.goto(base + "#audit")
+        log = page.locator("table.audit")
+        expect(log.locator("tr", has_text="Access changed").first).to_contain_text("ana")
+        expect(log.locator("tr", has_text="Signed in").first).to_contain_text("bo")
+        expect(page.get_by_role("columnheader", name="Account")).to_have_count(0)
+        expect(page.get_by_role("button", name="Check the chain")).to_have_count(0)
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+        page.get_by_label("Name").fill("ana")
+        page.get_by_label("Password").fill("ana has a long password")
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#who")).to_have_text("ana")
+        page.goto(base + "#audit")
+        page.get_by_label("Kind of entry").select_option("account_added")
+        expect(page.locator("table.audit tbody tr")).to_have_count(2)
+        page.get_by_role("button", name="Check the chain").click()
+        expect(page.get_by_text("The chain is intact")).to_be_visible()
+        step("the audit log shows who did what")
         browser.close()
     return problems
 

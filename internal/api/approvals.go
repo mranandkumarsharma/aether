@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+
+	"aether/internal/audit"
 )
 
 func (h *runAPI) listApprovals(w http.ResponseWriter, r *http.Request) {
@@ -38,6 +40,11 @@ func (h *runAPI) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.scheduler.Wake()
+	action := audit.Denied
+	if req.Decision == "approve" {
+		action = audit.Approved
+	}
+	h.note(r, audit.Event{Account: h.account, Actor: callerOf(r).User, Action: action, Detail: a.ToolName + ": " + a.Summary})
 	h.respond(w, http.StatusOK, toApproval(a))
 }
 

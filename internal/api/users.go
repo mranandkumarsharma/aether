@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aether/internal/accounts"
+	"aether/internal/audit"
 	"aether/internal/ui"
 )
 
@@ -85,6 +86,8 @@ type userAPI struct {
 	// fromPage and client are the server's checks of where a request came from.
 	fromPage func(*http.Request) bool
 	client   func(*http.Request) string
+	// note records in the audit log.
+	note func(*http.Request, audit.Event)
 }
 
 func (h *userAPI) announce(name string) {
@@ -116,8 +119,10 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
-	keys := []string{"name:" + strings.ToLower(req.Name), "from:" + h.client(r)}
+	tried := strings.ToLower(req.Name)
+	keys := []string{"name:" + tried, "from:" + h.client(r)}
 	if wait := h.limits.wait(keys...); wait > 0 {
+		h.note(r, audit.Event{Account: tried, Action: audit.SignInLimited, Detail: "refused without checking: too many wrong passwords"})
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again in "+wait.Round(time.Second).String())
 		return
@@ -125,6 +130,7 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 	u, err := h.accounts.Verify(r.Context(), req.Name, req.Password)
 	if errors.Is(err, accounts.ErrBadLogin) {
 		h.limits.failed(keys...)
+		h.note(r, audit.Event{Account: tried, Action: audit.SignInFailed, Detail: "wrong name or password"})
 		h.fail(w, http.StatusUnauthorized, "unauthorized", err.Error())
 		return
 	}
@@ -133,6 +139,7 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.limits.succeeded(keys...)
+	h.note(r, audit.Event{Account: u.Name, Actor: u.Name, Action: audit.SignedIn, Detail: "with a password"})
 	session := h.sessions.Start(u.Name, u.Admin())
 	h.respond(w, http.StatusCreated, UISession{Session: session, Admin: u.Admin(), User: u.Name})
 }
@@ -145,6 +152,9 @@ func sessionOf(r *http.Request) string {
 func (h *userAPI) logout(w http.ResponseWriter, r *http.Request) {
 	if session := sessionOf(r); session != "" {
 		h.sessions.End(session)
+	}
+	if who := callerOf(r); who.User != "" {
+		h.note(r, audit.Event{Account: who.User, Actor: who.User, Action: audit.SignedOut})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -178,6 +188,7 @@ func (h *userAPI) changePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := h.accounts.Verify(r.Context(), u.Name, req.Current); err != nil {
 			h.limits.failed(keys...)
+			h.note(r, audit.Event{Account: u.Name, Actor: u.Name, Action: audit.SignInFailed, Detail: "wrong current password when changing it"})
 			h.fail(w, http.StatusForbidden, "forbidden", "the current password is wrong")
 			return
 		}
@@ -186,6 +197,7 @@ func (h *userAPI) changePassword(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
+	h.note(r, audit.Event{Account: u.Name, Actor: who.User, Action: audit.PasswordChanged})
 	// Every other session of the account ends; this browser gets a new one.
 	h.sessions.EndFor(u.Name)
 	h.respond(w, http.StatusOK, UISession{Session: h.sessions.Start(u.Name, who.Admin), Admin: who.Admin, User: u.Name})
@@ -214,6 +226,7 @@ func (h *userAPI) add(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.announce(u.Name)
+	h.note(r, audit.Event{Account: u.Name, Actor: callerOf(r).User, Action: audit.AccountAdded, Detail: "role " + string(u.Role)})
 	h.respond(w, http.StatusCreated, u)
 }
 
@@ -245,6 +258,17 @@ func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
 	// What a session may do was settled when it began: end them all.
 	h.sessions.EndFor(name)
 	h.announce(name)
+	var what []string
+	if req.Role != nil {
+		what = append(what, "role "+string(*req.Role))
+	}
+	if req.Disabled != nil {
+		what = append(what, map[bool]string{true: "disabled", false: "enabled"}[*req.Disabled])
+	}
+	if req.Password != nil {
+		what = append(what, "password reset")
+	}
+	h.note(r, audit.Event{Account: name, Actor: callerOf(r).User, Action: audit.AccountChanged, Detail: strings.Join(what, "; ")})
 	u, err := h.accounts.Get(ctx, name)
 	if err != nil {
 		h.error(w, err)
@@ -277,6 +301,7 @@ func (h *userAPI) setGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.announce(name)
+	h.note(r, audit.Event{Account: name, Actor: callerOf(r).User, Action: audit.GrantsChanged, Detail: grantSummary(g)})
 	u, err := h.accounts.Get(r.Context(), name)
 	if err != nil {
 		h.error(w, err)
@@ -293,6 +318,7 @@ func (h *userAPI) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	h.sessions.EndFor(name)
 	h.announce(name)
+	h.note(r, audit.Event{Account: name, Actor: callerOf(r).User, Action: audit.AccountRemoved})
 	w.WriteHeader(http.StatusNoContent)
 }
 

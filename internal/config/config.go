@@ -101,5 +101,6 @@ func (c Config) Database() string { return filepath.Join(c.Home, "aether.db") }
 
 // Accounts is the database of the people who may sign in.
 func (c Config) Accounts() string  { return filepath.Join(c.Home, "accounts.db") }
+func (c Config) Audit() string     { return filepath.Join(c.Home, "audit.db") }
 func (c Config) TokenFile() string { return filepath.Join(c.Home, "token") }
 func (c Config) LockFile() string  { return filepath.Join(c.Home, "aetherd.lock") }

@@ -18,6 +18,7 @@ import (
 	"aether/internal/accounts"
 	"aether/internal/api"
 	"aether/internal/attention"
+	"aether/internal/audit"
 	"aether/internal/config"
 	"aether/internal/execution"
 	"aether/internal/inference"
@@ -109,6 +110,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer people.Close()
+	trail, err := audit.Open(ctx, cfg.Audit())
+	if err != nil {
+		return err
+	}
+	defer trail.Close()
 
 	providers := inference.Registry{
 		"groq":   groq.New(security.ProviderKey("GROQ_API_KEY", "aether-groq")),
@@ -125,6 +131,7 @@ func run(log *slog.Logger) error {
 	}
 	defer toolRuntime.Close()
 	toolRuntime.Servers, toolRuntime.Secret = store, security.Keychain
+	toolRuntime.Report = reportTo(trail, accounts.Owner, log)
 	engine := execution.NewEngine(store, providers, toolRuntime, limits)
 	if err := engine.Recover(ctx); err != nil {
 		return err
@@ -153,7 +160,7 @@ func run(log *slog.Logger) error {
 	others := &tenants{
 		ctx: ctx, home: cfg.Home, people: people, providers: providers, limits: limits, most: *maxConcurrent, log: log,
 		sessions: sessions, address: listener.Addr().String(), byName: map[string]*tenant{},
-		publicURL: cfg.PublicURL, tls: cfg.TLSCert != "",
+		publicURL: cfg.PublicURL, tls: cfg.TLSCert != "", trail: trail,
 	}
 	defer others.close()
 	handlers := &api.Server{
@@ -162,7 +169,7 @@ func run(log *slog.Logger) error {
 		// Event streams end when shutdown begins.
 		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,
-		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "",
+		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail,
 	}
 	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())

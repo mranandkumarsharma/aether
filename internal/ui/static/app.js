@@ -9,13 +9,14 @@ import { showWorkflows } from "./views/workflows.js";
 import { showConnections } from "./views/connections.js";
 import { showLogin } from "./views/login.js";
 import { showAccount, showUsers } from "./views/users.js";
+import { showAudit } from "./views/audit.js";
 import { updateNav } from "./views/nav.js";
 
 const views = {
   home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections,
-  account: showAccount, users: showUsers,
+  account: showAccount, users: showUsers, audit: showAudit,
 };
-const WIDE = ["home", "runs", "agents", "connections", "account", "users"];
+const WIDE = ["home", "runs", "agents", "connections", "account", "users", "audit"];
 
 async function showCurrent() {
   // With no session, the sign-in screen is all there is.

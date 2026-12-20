@@ -54,6 +54,11 @@ type Runtime struct {
 	// registered and before every tool call, so that what is taken away stops
 	// agents made before. May be set only before use.
 	Ceiling func(a agent.Agent) error
+	// Report, when set, hears of every call Invoke is asked to make: refused
+	// when the call broke a rule, else run, with the tool's error if any.
+	// Arguments are not passed on: they may hold anything. May be set only
+	// before use.
+	Report func(a agent.Agent, tool string, refused bool, err error)
 }
 
 var _ execution.Tools = (*Runtime)(nil)
@@ -310,13 +315,19 @@ func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) 
 
 // Invoke checks permission and arguments, then runs the tool within its time
 // and output limits.
-func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (string, error) {
+func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (output string, err error) {
+	refused := false
+	if r.Report != nil {
+		defer func() { r.Report(a, c.Name, refused, err) }()
+	}
 	t, args, err := r.check(a, c.Name, c.Arguments)
 	if err != nil {
+		refused = true
 		return "", err
 	}
 	// Fail closed: an approved call carries the precondition it recorded.
 	if t.NeedsApproval(a) && c.Precondition == "" {
+		refused = true
 		return "", errors.New("this call was not approved")
 	}
 	if err := ctx.Err(); err != nil {
@@ -337,6 +348,8 @@ func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (
 	}()
 	select {
 	case res := <-done:
+		// A path that tries to leave the agent's folders is a rule broken, not a mishap.
+		refused = errors.Is(res.err, fsguard.ErrOutside)
 		return toolkit.Truncate(res.output, t.MaxOutput), res.err
 	case <-ctx.Done():
 		if !t.ReadOnly {

@@ -209,6 +209,11 @@ member's agents reach only what an admin grants on the Users page (folders to
 read or change, web sites, commands, notifications); taking a grant away stops
 their agents at the next step.
 
+The Audit log page shows who did what: sign-ins and wrong passwords, changes
+to accounts and access, approvals, and every tool call an agent made. Admins
+see every account's entries and can check that none was changed or removed
+afterwards; members see their own.
+
 Creating, editing, removing, and connections need `aether ui -admin`, which
 `start.sh` uses. Anyone holding that session can run programs as you, so use it
 only on your own machine. Without `-admin` the page can run and approve only.

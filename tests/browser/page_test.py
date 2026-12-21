@@ -349,7 +349,24 @@ def needs_you(t):
     expect(count).to_have_text("1")
     page.get_by_role("link", name=re.compile(r"^Needs you")).click()
     expect(page.get_by_role("heading", name="Needs you", exact=True)).to_be_visible()
+    # A workflow's question is answered here too.
+    t.call("PUT", "/v1/workflows", {"name": "asker", "steps": [
+        {"id": "ask1", "type": "ask", "message": "Ship it?", "options": ["yes", "no"], "name": "answer"},
+        {"id": "task1", "type": "agent", "agent": "writer", "input": "{\"path\": \"work/{{vars.answer}}.txt\", \"content\": \"x\"}"}]})
+    flow = t.api("/v1/workflows")["workflows"][0]
+    t.call("POST", "/v1/workflows/" + flow["id"] + "/runs", {"input": "go"})
+    expect(count).to_have_text("2")
+    expect(page).to_have_title("(2) Aether")
     item = page.locator(".inboxitem")
+    expect(item).to_have_count(2)
+    asked = item.filter(has_text="Workflow asker")
+    expect(asked.locator("pre")).to_have_text("Ship it?")
+    page.wait_for_timeout(1000)
+    asked.get_by_role("button", name="yes", exact=True).click()
+    # Its next step, a change, now waits for approval in the same place.
+    expect(asked.get_by_text("Allow this? Write a file")).to_be_visible()
+    page.wait_for_timeout(1000)
+    asked.get_by_role("button", name="Approve").click()
     expect(item).to_have_count(1)
     expect(item).to_contain_text("Run of writer")
     page.wait_for_timeout(1000)
@@ -357,6 +374,8 @@ def needs_you(t):
     expect(page.get_by_role("heading", name="Nothing needs you")).to_be_visible()
     expect(count).to_be_hidden()
     assert open(work + "/inbox.txt").read() == "approved from Needs you"
+    expect(page).to_have_title("Aether")
+    assert os.path.exists(work + "/yes.txt")
 
 
 @section("⌘K goes to an agent or a chat, or searches History")

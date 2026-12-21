@@ -9,7 +9,7 @@ import { api, canBuild, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, forget, refresh, route } from "../core/page.js";
 import { ago, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
-import { approvalCard } from "../parts/approvals.js";
+import { answerBox, approvalCard } from "../parts/approvals.js";
 import { editorContext, newTrigger, stepFields, triggerActivity, triggerEditor, tryPanel } from "../parts/step-editor.js";
 import { describeChanges, versionsPanel } from "../parts/versions.js";
 import { readFile, saveFile } from "../parts/portable.js";
@@ -445,28 +445,6 @@ function zoomBar(canvas) {
 }
 
 // ---- A workflow run
-
-// What was typed into an answer box, kept across redraws.
-const typedAnswers = new Map();
-
-// answerBox answers an ask step: a button for each option, or a text box.
-function answerBox(path, step) {
-  const send = (value) => () => api("POST", path + "/answer", { step: step.id, answer: value });
-  if (step.options && step.options.length) {
-    return el("div", { class: "actions" }, step.options.map((o) => decision(button(o, { class: "primary" }), send(o))));
-  }
-  const key = path + "/" + step.id + "/" + step.position;
-  const box = area(3, "Your answer");
-  box.setAttribute("aria-label", "Your answer");
-  box.value = typedAnswers.get(key) || "";
-  box.addEventListener("input", () => typedAnswers.set(key, box.value));
-  const go = act(button("Send answer", { class: "primary" }), async () => {
-    if (!box.value.trim()) throw new Error("Write an answer first.");
-    await send(box.value)();
-    typedAnswers.delete(key);
-  });
-  return el("div", { class: "answer" }, box, el("div", { class: "actions" }, go));
-}
 
 async function showWorkflowRun(id, sub) {
   const path = "/v1/workflow-runs/" + enc(id);

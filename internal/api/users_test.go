@@ -17,10 +17,14 @@ type people struct {
 	mu    sync.Mutex
 	users map[string]accounts.User
 	pass  map[string]string
+	// Two-step sign-in, simply: the app's code is always 123456, and each
+	// account has one recovery code, rec-<name>, good once.
+	pending, recovery map[string]bool
 }
 
 func newPeople() *people {
-	return &people{users: map[string]accounts.User{accounts.Owner: {Name: accounts.Owner, Role: accounts.RoleAdmin}}, pass: map[string]string{}}
+	return &people{users: map[string]accounts.User{accounts.Owner: {Name: accounts.Owner, Role: accounts.RoleAdmin}}, pass: map[string]string{},
+		pending: map[string]bool{}, recovery: map[string]bool{}}
 }
 
 func (p *people) List(context.Context) ([]accounts.User, error) {
@@ -329,4 +333,112 @@ func TestChangingYourOwnPassword(t *testing.T) {
 	if rec := fromPage(h, "POST", "/v1/login", "", `{"name":"owner","password":"the owner's password"}`); rec.Code != http.StatusCreated {
 		t.Errorf("the owner could not sign in with it: %d", rec.Code)
 	}
+}
+
+func (p *people) VerifyWithCode(ctx context.Context, name, password, code string) (accounts.User, error) {
+	u, err := p.Verify(ctx, name, password)
+	if err != nil || !u.TwoStep {
+		return u, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case code == "":
+		return accounts.User{}, accounts.ErrCodeNeeded
+	case code == "123456":
+		return u, nil
+	case code == "rec-"+name && p.recovery[name]:
+		p.recovery[name] = false
+		return u, nil
+	}
+	return accounts.User{}, accounts.ErrBadCode
+}
+
+func (p *people) BeginTwoStep(_ context.Context, name string) (accounts.Setup, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pending[name] = true
+	return accounts.Setup{Secret: "SECRET", URI: "otpauth://totp/Aether:" + name + "?secret=SECRET"}, nil
+}
+
+func (p *people) EnableTwoStep(_ context.Context, name, code string) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.pending[name] || code != "123456" {
+		return nil, accounts.ErrBadCode
+	}
+	u := p.users[name]
+	u.TwoStep = true
+	p.users[name], p.recovery[name], p.pending[name] = u, true, false
+	return []string{"rec-" + name}, nil
+}
+
+func (p *people) DisableTwoStep(_ context.Context, name string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u := p.users[name]
+	u.TwoStep = false
+	p.users[name], p.recovery[name] = u, false
+	return nil
+}
+
+func (p *people) RecoveryLeft(_ context.Context, name string) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.recovery[name] {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func TestTwoStepSignIn(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	s.Accounts = p
+	ownData(t, s)
+	h := s.Handler()
+	if _, err := p.Add(context.Background(), "ana", "ana's long password", accounts.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	login := func(code string) *httptest.ResponseRecorder {
+		return fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"ana's long password","code":"`+code+`"}`)
+	}
+	signed := decodeAs[UISession](t, login(""), http.StatusCreated)
+
+	setup := decodeAs[accounts.Setup](t, fromPage(h, "POST", "/v1/me/two-step", signed.Session, ""), http.StatusOK)
+	if setup.Secret == "" || !strings.HasPrefix(setup.URI, "otpauth://") {
+		t.Fatalf("setup = %+v", setup)
+	}
+	if rec := fromPage(h, "POST", "/v1/me/two-step/enable", signed.Session, `{"code":"999999"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a wrong code: %d", rec.Code)
+	}
+	codes := decodeAs[RecoveryCodes](t, fromPage(h, "POST", "/v1/me/two-step/enable", signed.Session, `{"code":"123456"}`), http.StatusOK)
+	if len(codes.Codes) != 1 {
+		t.Fatalf("codes = %+v", codes)
+	}
+	if me := decodeAs[Me](t, fromPage(h, "GET", "/v1/me", signed.Session, ""), http.StatusOK); !me.TwoStep || me.RecoveryLeft != 1 {
+		t.Errorf("me = %+v", me)
+	}
+
+	// The password alone is not enough now; the page is told to ask for a code.
+	if rec := login(""); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "code_required") {
+		t.Errorf("no code: %d %s", rec.Code, rec.Body)
+	}
+	if rec := login("000000"); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "bad_code") {
+		t.Errorf("wrong code: %d %s", rec.Code, rec.Body)
+	}
+	decodeAs[UISession](t, login("123456"), http.StatusCreated)
+	decodeAs[UISession](t, login("rec-ana"), http.StatusCreated)
+	if rec := login("rec-ana"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("a recovery code twice: %d", rec.Code)
+	}
+
+	// Turning it off needs the password again.
+	if rec := fromPage(h, "POST", "/v1/me/two-step/disable", signed.Session, `{"password":"wrong one"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("disable with a wrong password: %d", rec.Code)
+	}
+	if rec := fromPage(h, "POST", "/v1/me/two-step/disable", signed.Session, `{"password":"ana's long password"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("disable: %d %s", rec.Code, rec.Body)
+	}
+	decodeAs[UISession](t, login(""), http.StatusCreated)
 }

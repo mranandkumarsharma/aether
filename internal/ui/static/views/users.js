@@ -34,11 +34,68 @@ function passwordForm(hasPassword) {
   return passwordCard;
 }
 
+// Two-step sign-in, as it is being set up: the secret for the app, then the
+// recovery codes, which are shown only once.
+let setup = null;
+let shownCodes = null;
+
+function twoStepCard(me) {
+  const head = (state) => el("div", { class: "cardhead" }, el("h2", {}, "Two-step sign-in"), el("span", { class: "chip" }, state));
+  const about = el("p", { class: "muted" }, "After your password, Aether asks for a code from an authenticator app on your phone, such as Apple Passwords, 1Password, or Google Authenticator.");
+  if (!me.has_password) {
+    return el("section", { class: "card" }, head("off"), about, el("p", { class: "muted" }, "Set a password first: this is a second step after it."));
+  }
+  if (shownCodes) {
+    const done = button("I have kept them", { class: "primary" });
+    done.addEventListener("click", () => { shownCodes = null; forget(detail); showAccount(); });
+    return el("section", { class: "card attention" }, head("on"),
+      el("p", {}, "Keep these recovery codes somewhere safe, such as your password manager. Each signs you in once, in place of a code, if you lose your phone. They are shown only now."),
+      el("pre", { class: "recovery" }, shownCodes.join("\n")),
+      el("div", { class: "actions" }, done,
+        act(button("Copy them"), () => navigator.clipboard.writeText(shownCodes.join("\n")))));
+  }
+  if (me.two_step) {
+    const password = secret("Password, to turn it off", "current-password");
+    const off = act(button("Turn off two-step sign-in", { class: "danger" }), async () => {
+      await api("POST", "/v1/me/two-step/disable", { password: password.value });
+      forget(detail);
+      showAccount();
+    });
+    return el("section", { class: "card" }, head("on"), about,
+      el("p", {}, (me.recovery_left || 0) + " recovery " + (me.recovery_left === 1 ? "code" : "codes") + " left."),
+      field("Your password, to turn it off", password), el("div", { class: "actions" }, off));
+  }
+  if (setup) {
+    const code = el("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", "aria-label": "Code from the app", placeholder: "123456" });
+    const on = act(button("Turn on", { class: "primary" }), async () => {
+      const made = await api("POST", "/v1/me/two-step/enable", { code: code.value.trim() });
+      setup = null;
+      shownCodes = made.recovery_codes;
+      forget(detail);
+      showAccount();
+    });
+    return el("section", { class: "card" }, head("setting up"),
+      el("ol", { class: "steps" },
+        el("li", {}, "In your authenticator app, add an account with this key: ",
+          el("code", { class: "totpkey", "aria-label": "Key for the app" }, setup.secret.match(/.{1,4}/g).join(" ")),
+          " (or ", el("a", { href: setup.uri }, "open it in the app"), ")."),
+        el("li", {}, "Write the six-digit code the app shows.")),
+      field("Code from the app", code), el("div", { class: "actions" }, on));
+  }
+  const start = act(button("Set it up", { class: "primary" }), async () => {
+    setup = await api("POST", "/v1/me/two-step");
+    forget(detail);
+    showAccount();
+  });
+  return el("section", { class: "card" }, head("off"), about, el("div", { class: "actions" }, start));
+}
+
 export async function showAccount() {
   const me = await api("GET", "/v1/me");
-  draw(detail, ["account", me], () => el("div", { class: "page" },
-    pageTitle("agent", "person", me.name, [me.admin ? "Admin" : "Member", me.has_password ? "Has a password" : "No password yet"]),
-    passwordForm(me.has_password)));
+  draw(detail, ["account", me, setup && setup.secret, !!shownCodes], () => el("div", { class: "page" },
+    pageTitle("agent", "person", me.name, [me.admin ? "Admin" : "Member", me.has_password ? "Has a password" : "No password yet",
+      me.two_step ? "Two-step sign-in on" : null].filter(Boolean)),
+    passwordForm(me.has_password), twoStepCard(me)));
 }
 
 // The form to add an account, kept across redraws.
@@ -122,13 +179,18 @@ function userRow(u) {
   return el("div", { class: "userrow" + (u.disabled ? " off" : "") },
     avatar(u.name, true),
     el("span", { class: "who" }, el("span", {}, el("strong", {}, u.name), me && el("span", { class: "muted" }, " (you)")),
-      el("span", { class: "muted" }, (u.disabled ? "Disabled" : u.has_password ? "Can sign in" : "No password yet") + " · added " + ago(u.created_at))),
+      el("span", { class: "muted" }, (u.disabled ? "Disabled" : u.has_password ? "Can sign in" : "No password yet") +
+        (u.two_step ? " · two-step sign-in" : "") + " · added " + ago(u.created_at))),
     el("span", { class: "role " + u.role }, u.role === "admin" ? "Admin" : "Member"),
     el("span", { class: "acts" },
     u.name !== "owner" && act(button(u.role === "admin" ? "Make member" : "Make admin", { class: "quiet" }),
       () => api("PATCH", path, { role: u.role === "admin" ? "member" : "admin" })),
     u.name !== "owner" && act(button(u.disabled ? "Enable" : "Disable", { class: "quiet" }), () => api("PATCH", path, { disabled: !u.disabled })),
     reset,
+    u.two_step && !me && act(button("Turn off two-step", { class: "quiet", title: "For someone who lost their phone and recovery codes" }), async () => {
+      if (!window.confirm("Turn off two-step sign-in for " + u.name + "? They sign in with their password alone until they set it up again.")) return;
+      await api("PATCH", path, { two_step: false });
+    }),
     u.name !== "owner" && act(button("Remove", { class: "danger" }), async () => {
       if (!window.confirm("Remove the account " + u.name + "? They can no longer sign in.")) return;
       await api("DELETE", path);

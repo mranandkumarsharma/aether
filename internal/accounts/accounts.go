@@ -58,12 +58,14 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
 
 // User is one account, without its password.
 type User struct {
-	Name        string    `json:"name"`
-	Role        Role      `json:"role"`
-	Disabled    bool      `json:"disabled"`
-	HasPassword bool      `json:"has_password"`
-	CreatedAt   time.Time `json:"created_at"`
-	Grants      Grants    `json:"grants"`
+	Name        string `json:"name"`
+	Role        Role   `json:"role"`
+	Disabled    bool   `json:"disabled"`
+	HasPassword bool   `json:"has_password"`
+	// TwoStep says that signing in with the password also needs a code.
+	TwoStep   bool      `json:"two_step"`
+	CreatedAt time.Time `json:"created_at"`
+	Grants    Grants    `json:"grants"`
 }
 
 // Admin says whether the account manages others.
@@ -102,10 +104,13 @@ func open(ctx context.Context, path string, iter int) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("create accounts: %w", err)
 	}
-	// Accounts made before grants existed gain an empty set.
-	if err := addColumn(ctx, db, "grants", `TEXT NOT NULL DEFAULT '{}'`); err != nil {
-		db.Close()
-		return nil, err
+	// Accounts made before grants, or two-step sign-in, existed gain them.
+	for _, c := range [][2]string{{"grants", `TEXT NOT NULL DEFAULT '{}'`}, {"totp_secret", `TEXT NOT NULL DEFAULT ''`},
+		{"totp_pending", `TEXT NOT NULL DEFAULT ''`}, {"totp_last", `INTEGER NOT NULL DEFAULT 0`}, {"recovery", `TEXT NOT NULL DEFAULT '[]'`}} {
+		if err := addColumn(ctx, db, c[0], c[1]); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO users (name, role, created_at) VALUES (?, ?, ?)`,
 		Owner, RoleAdmin, s.now().UnixNano()); err != nil {
@@ -173,7 +178,7 @@ func checkRole(r Role) error {
 
 // List returns every account, the owner first, then by name.
 func (s *Store) List(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name, role, password != '', disabled, created_at, grants FROM users
+	rows, err := s.db.QueryContext(ctx, `SELECT name, role, password != '', disabled, created_at, grants, totp_secret != '' FROM users
 		ORDER BY name != ?, name`, Owner)
 	if err != nil {
 		return nil, fmt.Errorf("list accounts: %w", err)
@@ -196,7 +201,7 @@ func scan(r row) (User, error) {
 	var u User
 	var created int64
 	var grants string
-	if err := r.Scan(&u.Name, &u.Role, &u.HasPassword, &u.Disabled, &created, &grants); err != nil {
+	if err := r.Scan(&u.Name, &u.Role, &u.HasPassword, &u.Disabled, &created, &grants, &u.TwoStep); err != nil {
 		return u, err
 	}
 	u.CreatedAt = time.Unix(0, created).UTC()
@@ -208,7 +213,7 @@ func scan(r row) (User, error) {
 
 // Get returns one account.
 func (s *Store) Get(ctx context.Context, name string) (User, error) {
-	u, err := scan(s.db.QueryRowContext(ctx, `SELECT name, role, password != '', disabled, created_at, grants FROM users WHERE name = ?`, name))
+	u, err := scan(s.db.QueryRowContext(ctx, `SELECT name, role, password != '', disabled, created_at, grants, totp_secret != '' FROM users WHERE name = ?`, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -295,8 +300,8 @@ func (s *Store) Verify(ctx context.Context, name, password string) (User, error)
 	var stored string
 	var created int64
 	var grants string
-	err := s.db.QueryRowContext(ctx, `SELECT name, role, password, disabled, created_at, grants FROM users WHERE name = ?`, name).
-		Scan(&u.Name, &u.Role, &stored, &u.Disabled, &created, &grants)
+	err := s.db.QueryRowContext(ctx, `SELECT name, role, password, disabled, created_at, grants, totp_secret != '' FROM users WHERE name = ?`, name).
+		Scan(&u.Name, &u.Role, &stored, &u.Disabled, &created, &grants, &u.TwoStep)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && stored == "") {
 		matches(s.dummy, password)
 		return User{}, ErrBadLogin

@@ -25,16 +25,34 @@ type accountStore interface {
 	SetDisabled(ctx context.Context, name string, disabled bool) error
 	Remove(ctx context.Context, name string) error
 	Verify(ctx context.Context, name, password string) (accounts.User, error)
+	VerifyWithCode(ctx context.Context, name, password, code string) (accounts.User, error)
 	SetGrants(ctx context.Context, name string, g accounts.Grants) error
+	BeginTwoStep(ctx context.Context, name string) (accounts.Setup, error)
+	EnableTwoStep(ctx context.Context, name, code string) ([]string, error)
+	DisableTwoStep(ctx context.Context, name string) error
+	RecoveryLeft(ctx context.Context, name string) (int, error)
 }
 
 // Role is an account's role, admin or member.
 type Role = accounts.Role
 
-// LoginRequest signs in with a name and password.
+// LoginRequest signs in with a name and password, and for an account with
+// two-step sign-in, a code from its app or a recovery code.
 type LoginRequest struct {
 	Name     string `json:"name"`
 	Password string `json:"password"`
+	Code     string `json:"code,omitempty"`
+}
+
+// TwoStepCode confirms or turns off two-step sign-in.
+type TwoStepCode struct {
+	Code     string `json:"code,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
+// RecoveryCodes are shown once, when two-step sign-in is turned on.
+type RecoveryCodes struct {
+	Codes []string `json:"recovery_codes"`
 }
 
 // Me is who a session is for.
@@ -43,6 +61,10 @@ type Me struct {
 	Role        accounts.Role `json:"role"`
 	Admin       bool          `json:"admin"`
 	HasPassword bool          `json:"has_password"`
+	// TwoStep says sign-in needs a code too; RecoveryLeft is how many unused
+	// recovery codes it has.
+	TwoStep      bool `json:"two_step"`
+	RecoveryLeft int  `json:"recovery_left,omitempty"`
 	// Grants are what the account's agents may reach, when it is a member.
 	Grants accounts.Grants `json:"grants"`
 }
@@ -74,6 +96,9 @@ type UserChange struct {
 	Role     *accounts.Role `json:"role,omitempty"`
 	Disabled *bool          `json:"disabled,omitempty"`
 	Password *string        `json:"password,omitempty"`
+	// TwoStep false turns off someone's two-step sign-in, such as when they
+	// lost their phone and codes. It cannot be turned on for them.
+	TwoStep *bool `json:"two_step,omitempty"`
 }
 
 type userAPI struct {
@@ -101,6 +126,9 @@ func (h *userAPI) routes() []route {
 		{"POST /v1/logout", h.logout, true},
 		{"GET /v1/me", h.me, true},
 		{"POST /v1/me/password", h.changePassword, true},
+		{"POST /v1/me/two-step", h.beginTwoStep, true},
+		{"POST /v1/me/two-step/enable", h.enableTwoStep, true},
+		{"POST /v1/me/two-step/disable", h.disableTwoStep, true},
 		{"GET /v1/users", h.list, false},
 		{"POST /v1/users", h.add, false},
 		{"PATCH /v1/users/{name}", h.change, false},
@@ -127,11 +155,22 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again in "+wait.Round(time.Second).String())
 		return
 	}
-	u, err := h.accounts.Verify(r.Context(), req.Name, req.Password)
+	u, err := h.accounts.VerifyWithCode(r.Context(), req.Name, req.Password, req.Code)
 	if errors.Is(err, accounts.ErrBadLogin) {
 		h.limits.failed(keys...)
 		h.note(r, audit.Event{Account: tried, Action: audit.SignInFailed, Detail: "wrong name or password"})
 		h.fail(w, http.StatusUnauthorized, "unauthorized", err.Error())
+		return
+	}
+	// The password was right; the page asks for the code.
+	if errors.Is(err, accounts.ErrCodeNeeded) {
+		h.fail(w, http.StatusUnauthorized, "code_required", err.Error())
+		return
+	}
+	if errors.Is(err, accounts.ErrBadCode) {
+		h.limits.failed(keys...)
+		h.note(r, audit.Event{Account: tried, Action: audit.SignInFailed, Detail: "wrong two-step code"})
+		h.fail(w, http.StatusUnauthorized, "bad_code", "wrong code, or one used already")
 		return
 	}
 	if err != nil {
@@ -166,7 +205,80 @@ func (h *userAPI) me(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
-	h.respond(w, http.StatusOK, Me{Name: u.Name, Role: u.Role, Admin: who.Admin, HasPassword: u.HasPassword, Grants: u.Grants})
+	me := Me{Name: u.Name, Role: u.Role, Admin: who.Admin, HasPassword: u.HasPassword, TwoStep: u.TwoStep, Grants: u.Grants}
+	if u.TwoStep {
+		if me.RecoveryLeft, err = h.accounts.RecoveryLeft(r.Context(), u.Name); err != nil {
+			h.error(w, err)
+			return
+		}
+	}
+	h.respond(w, http.StatusOK, me)
+}
+
+// beginTwoStep makes a secret for the caller's authenticator app. Nothing
+// changes until a code from it is given to enableTwoStep.
+func (h *userAPI) beginTwoStep(w http.ResponseWriter, r *http.Request) {
+	who := callerOf(r)
+	u, err := h.accounts.Get(r.Context(), who.User)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	if !u.HasPassword {
+		h.fail(w, http.StatusBadRequest, "invalid_request", "set a password first: two-step sign-in is a second step after it")
+		return
+	}
+	setup, err := h.accounts.BeginTwoStep(r.Context(), u.Name)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, setup)
+}
+
+func (h *userAPI) enableTwoStep(w http.ResponseWriter, r *http.Request) {
+	var req TwoStepCode
+	if !h.decode(w, r, &req) {
+		return
+	}
+	who := callerOf(r)
+	codes, err := h.accounts.EnableTwoStep(r.Context(), who.User, req.Code)
+	if errors.Is(err, accounts.ErrBadCode) {
+		h.fail(w, http.StatusBadRequest, "bad_code", "that code is not the one the app shows now; check the phone's clock")
+		return
+	}
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.note(r, audit.Event{Account: who.User, Actor: who.User, Action: audit.AccountChanged, Detail: "two-step sign-in turned on"})
+	h.respond(w, http.StatusOK, RecoveryCodes{Codes: codes})
+}
+
+// disableTwoStep needs the password again, so that a session left open is
+// not enough to take the second step away.
+func (h *userAPI) disableTwoStep(w http.ResponseWriter, r *http.Request) {
+	var req TwoStepCode
+	if !h.decode(w, r, &req) {
+		return
+	}
+	who := callerOf(r)
+	keys := []string{"name:" + who.User, "from:" + h.client(r)}
+	if wait := h.limits.wait(keys...); wait > 0 {
+		h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again later")
+		return
+	}
+	if _, err := h.accounts.Verify(r.Context(), who.User, req.Password); err != nil {
+		h.limits.failed(keys...)
+		h.fail(w, http.StatusForbidden, "forbidden", "the password is wrong")
+		return
+	}
+	if err := h.accounts.DisableTwoStep(r.Context(), who.User); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.note(r, audit.Event{Account: who.User, Actor: who.User, Action: audit.AccountChanged, Detail: "two-step sign-in turned off"})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *userAPI) changePassword(w http.ResponseWriter, r *http.Request) {
@@ -251,6 +363,13 @@ func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
 	if err == nil && req.Password != nil {
 		err = h.accounts.SetPassword(ctx, name, *req.Password)
 	}
+	if err == nil && req.TwoStep != nil {
+		if *req.TwoStep {
+			h.fail(w, http.StatusBadRequest, "invalid_request", "only its owner can turn two-step sign-in on, with their app")
+			return
+		}
+		err = h.accounts.DisableTwoStep(ctx, name)
+	}
 	if err != nil {
 		h.error(w, err)
 		return
@@ -267,6 +386,9 @@ func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Password != nil {
 		what = append(what, "password reset")
+	}
+	if req.TwoStep != nil {
+		what = append(what, "two-step sign-in turned off")
 	}
 	h.note(r, audit.Event{Account: name, Actor: callerOf(r).User, Action: audit.AccountChanged, Detail: strings.Join(what, "; ")})
 	u, err := h.accounts.Get(ctx, name)

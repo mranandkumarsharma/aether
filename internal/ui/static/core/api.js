@@ -53,15 +53,21 @@ function forgetSession() {
   for (const k of [KEY, KEY + "-admin", KEY + "-user"]) sessionStorage.removeItem(k);
 }
 
-// signInWithPassword signs in with an account's name and password.
-export async function signInWithPassword(name, password) {
+// signInWithPassword signs in with an account's name and password, and a
+// code for an account with two-step sign-in. When one is needed and was not
+// given, the error's code is "code_required".
+export async function signInWithPassword(name, password, code = "") {
   const res = await fetch("/v1/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, password }),
+    body: JSON.stringify(code ? { name, password, code } : { name, password }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ? data.error.message : "Could not sign in: " + res.status);
+  if (!res.ok) {
+    const error = new Error(data.error ? data.error.message : "Could not sign in: " + res.status);
+    error.code = data.error ? data.error.code : "";
+    throw error;
+  }
   keepSession(data);
 }
 

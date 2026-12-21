@@ -1012,6 +1012,66 @@ def section_23(t):
     expect(page).to_have_url(re.compile(r"#home$"))
 
 
+
+def totp(secret, at=None):
+    """The six-digit code an authenticator app shows (RFC 6238)."""
+    import base64, hashlib, hmac, struct
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    mac = hmac.new(key, struct.pack(">Q", int((at or time.time()) // 30)), hashlib.sha1).digest()
+    n = struct.unpack(">I", mac[mac[-1] & 15:][:4])[0] & 0x7FFFFFFF
+    return "%06d" % (n % 1000000)
+
+
+@section("two-step sign-in: set up with an app, then a code or a recovery code")
+def two_step(t):
+    t.accounts()
+    page, base = t.page, t.base
+
+    def sign_in(name, password, code=None):
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+        page.get_by_label("Name").fill(name)
+        page.get_by_label("Password").fill(password)
+        page.get_by_role("button", name="Sign in").click()
+
+    sign_in("ana", "ana has a long password")
+    expect(page).to_have_url(re.compile(r"#home$"))
+    expect(page.locator("#who")).to_be_visible()
+    page.goto(base + "#account")
+    page.get_by_role("button", name="Set it up").click()
+    key = page.get_by_label("Key for the app").inner_text().replace(" ", "")
+    page.get_by_label("Code from the app").fill("000000")
+    page.get_by_role("button", name="Turn on").click()
+    expect(page.get_by_text("not the one the app shows now")).to_be_visible()
+    page.get_by_label("Code from the app").fill(totp(key))
+    page.get_by_role("button", name="Turn on").click()
+    codes = page.locator("pre.recovery")
+    expect(codes).to_be_visible()
+    recovery = codes.inner_text().split()
+    assert len(recovery) == 10, recovery
+    page.get_by_role("button", name="I have kept them").click()
+    expect(page.get_by_text("10 recovery codes left.")).to_be_visible()
+
+    # The password alone now asks for a code; a recovery code signs in once.
+    sign_in("ana", "ana has a long password")
+    code = page.get_by_label("Code", exact=True)
+    expect(code).to_be_visible()
+    expect(page.locator("#who")).not_to_be_visible()
+    code.fill("000000")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.get_by_text("wrong code, or one used already")).to_be_visible()
+    code.fill(recovery[0])
+    page.get_by_role("button", name="Sign in").click()
+    # The sidebar keeps the last name while signed out: wait for Home itself.
+    expect(page).to_have_url(re.compile(r"#home$"))
+    expect(page.locator("#who")).to_be_visible()
+    page.goto(base + "#account")
+    expect(page.get_by_text("9 recovery codes left.")).to_be_visible()
+    # Turning it off takes the password again.
+    page.get_by_label("Password, to turn it off").fill("ana has a long password")
+    page.get_by_role("button", name="Turn off two-step sign-in").click()
+    expect(page.get_by_role("button", name="Set it up")).to_be_visible()
+
 @section("a member has an Aether of their own")
 def section_24(t):
     page, base = t.page, t.base

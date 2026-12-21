@@ -789,3 +789,6 @@ ul.memories { margin:0; padding-left:18px; } ul.memories li { margin:4px 0; }
 .tcard .words { display:flex; flex-direction:column; gap:3px; font-weight:400; }
 .tcard .words .muted { font-size:12.5px; line-height:1.4; }
 textarea.code { font:12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; tab-size:4; }
+pre.recovery { font:14px/1.7 ui-monospace, "SF Mono", Menlo, monospace; columns:2; padding:12px 16px; }
+code.totpkey { font-size:14px; letter-spacing:.04em; padding:3px 8px; user-select:all; }
+ol.steps { padding-left:20px; margin:8px 0 12px; } ol.steps li { margin:6px 0; }

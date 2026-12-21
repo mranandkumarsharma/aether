@@ -37,13 +37,16 @@ token and `aether ui` codes act as the owner.
 
 | Method and path | Who | Body | Success |
 | --------------- | --- | ---- | ------- |
-| `POST /v1/login` | anyone, from the page | `{name, password}` | `201` `{session, admin, user}` |
+| `POST /v1/login` | anyone, from the page | `{name, password, code?}` | `201` `{session, admin, user}`; for an account with two-step sign-in and no `code`, `401` with code `code_required` (only once the password was right); a wrong or used code, `401` `bad_code` |
 | `POST /v1/logout` | any session | | `204` |
-| `GET /v1/me` | any session | | `200` `{name, role, admin, has_password}` |
+| `GET /v1/me` | any session | | `200` `{name, role, admin, has_password, two_step, recovery_left?}` |
+| `POST /v1/me/two-step` | any session with a password | | `200` `{secret, uri}`: a new TOTP secret (base32) and its `otpauth://` address; nothing changes yet |
+| `POST /v1/me/two-step/enable` | any session | `{code}`, from the app | `200` `{recovery_codes}`, ten, shown once; `400` `bad_code` |
+| `POST /v1/me/two-step/disable` | any session | `{password}` | `204`; `403` for a wrong password |
 | `POST /v1/me/password` | any session | `{current, new}`; `current` may be empty when there is no password yet | `200` a new `{session, admin, user}`; every other session of the account ends |
 | `GET /v1/users` | admin | | `200` `{users}` |
 | `POST /v1/users` | admin | `{name, password, role}` | `201` the account |
-| `PATCH /v1/users/{name}` | admin | `{role?, disabled?, password?}` | `200` the account; its sessions end |
+| `PATCH /v1/users/{name}` | admin | `{role?, disabled?, password?, two_step?}` (`two_step` only `false`: turns it off for someone who lost their phone) | `200` the account; its sessions end |
 | `DELETE /v1/users/{name}` | admin | | `204`; its sessions end |
 
 -   A name is 2 to 32 lower-case letters, digits, `-` or `_`, starting with a

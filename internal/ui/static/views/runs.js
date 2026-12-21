@@ -6,7 +6,7 @@ import { markdown } from "../core/markdown.js";
 import { allEvents, api, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, refresh, route } from "../core/page.js";
 import { ago, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
-import { agentNames, agents, avatar, realRuns } from "../parts/agents.js";
+import { agentNames, agents, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { applyFilter, filterTabs, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
@@ -22,65 +22,37 @@ const FROM = {
 const fromOf = (x) => (x.source && FROM[x.source.kind]) || null;
 const hrefOf = (x) => (fromOf(x) ? fromOf(x).href(x.source) : "#runs/" + x.id);
 
-// History has a tab for each kind of record: chats, workflow runs, and runs
-// started on their own. Each tab searches only its own kind.
-const TABS = [["chats", "Chats"], ["workflows", "Workflow runs"], ["direct", "Direct runs"]];
-const searches = { chats: "", workflows: "", direct: "" };
-// Whether the Chats tab shows the archived chats in place of the others.
+// History is one timeline of everything that happened: chats, workflow runs,
+// and runs started on their own, newest first and grouped by day. Chips narrow
+// it to one kind; one search box asks the daemon, which looks in every message
+// of a chat, every step of a workflow run, and a run's task, answer, and agent.
+const KINDS = [["all", "All"], ["chats", "Chats"], ["workflows", "Workflow runs"], ["direct", "Single runs"]];
+let search = "";
+// Whether the chats shown are the archived ones in place of the others.
 let archived = false;
-
-function archivedToggle() {
-  const toggle = button("", { class: "tab" + (archived ? " on" : ""), "aria-pressed": String(archived), title: "Show the chats put away" });
-  toggle.append(icon("archive", 14), " Archived");
-  toggle.addEventListener("click", () => { archived = !archived; refresh(); });
-  return el("div", { class: "tabs", role: "group", "aria-label": "Show" }, toggle);
-}
 let typing;
 
-// The search box of a tab. What it finds comes from the daemon, which looks
-// in every message of a chat, every step of a workflow run, or a run's task,
-// answer, and agent.
-function searchBox(tab, placeholder) {
-  const box = el("input", { type: "search", class: "search", placeholder, "aria-label": placeholder, autocomplete: "off" });
-  box.value = searches[tab];
+function searchBox() {
+  const box = el("input", { type: "search", class: "search", placeholder: "Search chats, runs, answers…", "aria-label": "Search history", autocomplete: "off" });
+  box.value = search;
   box.addEventListener("input", () => {
     clearTimeout(typing);
-    typing = setTimeout(() => { searches[tab] = box.value.trim(); refresh(); }, 250);
+    typing = setTimeout(() => { search = box.value.trim(); refresh(); }, 250);
   });
   return box;
 }
 
-function historyTabs(current, counts) {
-  return el("nav", { class: "pagetabs", "aria-label": "Kinds of history" }, TABS.map(([key, words]) =>
-    el("a", { class: "pagetab" + (key === current ? " on" : ""), href: key === "chats" ? "#runs" : "#runs/" + key,
-      "aria-current": key === current ? "page" : false }, words, counts[key] != null && el("span", { class: "n" }, String(counts[key])))));
+function kindChips(current, counts) {
+  return el("nav", { class: "kchips", "aria-label": "Kinds of history" }, KINDS.map(([key, words]) =>
+    el("a", { class: "kchip" + (key === current ? " on" : ""), href: key === "all" ? "#runs" : "#runs/" + key,
+      "aria-current": key === current ? "page" : false }, words, el("span", { class: "n" }, String(counts[key])))));
 }
 
-function chatsTable(chats) {
-  return el("table", { class: "data" },
-    el("thead", {}, el("tr", {}, el("th", {}, "Chat"), el("th", {}, "Agent"), el("th", {}, "Messages"), el("th", {}, "Last used"))),
-    el("tbody", {}, chats.map((c) => {
-      const who = agentNames.get(c.agent_id) || "removed agent";
-      return el("tr", { class: "link", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "chat/" + c.id; } },
-        el("td", { class: "wide" }, el("a", { class: "strong", href: "#chat/" + c.id }, c.title || "Untitled"),
-          c.match && el("div", { class: "muted snippet" }, c.match)),
-        el("td", {}, el("span", { class: "with-ico" }, avatar(who, true), who)),
-        el("td", {}, String(c.turns || 0)),
-        el("td", { title: new Date(c.updated_at).toLocaleString() }, ago(c.updated_at)));
-    })));
-}
-
-function workflowRunsTable(runs) {
-  return el("table", { class: "data" },
-    el("thead", {}, el("tr", {}, el("th", {}, "Run"), el("th", {}, "Workflow"), el("th", {}, "Version"), el("th", {}, "Status"),
-      el("th", {}, "Input"), el("th", {}, "Started"))),
-    el("tbody", {}, runs.map((r) => el("tr", { class: "link", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "workflows/" + r.id; } },
-      el("td", {}, el("a", { class: "mono", href: "#workflows/" + r.id, title: r.id }, r.id.slice(0, 12) + "…")),
-      el("td", {}, el("a", { href: "#workflows/" + r.workflow_id }, r.name)),
-      el("td", {}, r.version ? "v" + r.version : "–"),
-      el("td", {}, pill(r.state)),
-      el("td", { class: "clip", title: r.input }, r.input),
-      el("td", { title: new Date(r.created_at).toLocaleString() }, ago(r.created_at))))));
+function archivedToggle() {
+  const toggle = button("", { class: "kchip" + (archived ? " on" : ""), "aria-pressed": String(archived), title: "Show the chats put away" });
+  toggle.append(icon("archive", 13), " Archived");
+  toggle.addEventListener("click", () => { archived = !archived; refresh(); });
+  return toggle;
 }
 
 // How long a run took, or that it is still going.
@@ -89,64 +61,72 @@ function took(x) {
   return duration(new Date(x.updated_at) - new Date(x.started_at || x.created_at));
 }
 
-function runRow(x) {
-  const who = agentNames.get(x.agent_id) || "removed";
-  return el("a", {
-    class: "item runrow", href: hrefOf(x),
-    "data-state": x.state, "data-text": (x.input + " " + who + " " + x.state + " " + (x.source ? x.source.name : "direct")).toLowerCase(),
-  },
-  el("span", { class: "status" }, pill(x.state)),
-  el("span", { class: "task" }, x.input),
-  el("span", { class: "runid mono", title: x.id }, x.id.slice(0, 13) + "…"),
-  el("span", { class: "agent" }, avatar(who, true), el("span", {}, who)),
-  el("span", { class: "ver" }, "v" + x.agent_version),
-  el("span", { class: "when" }, ago(x.created_at)),
-  el("span", { class: "took" }, took(x)));
+// One row of the timeline: what kind, what it was, who did it, how it went.
+function row({ kind, href, title, sub, match, state, at, extra }) {
+  const ico = { chat: "ask", workflow: "workflow", direct: "agent" }[kind];
+  return el("a", { class: "item hrow", href, "data-kind": kind, "data-state": state || "CHAT",
+    "data-text": (title + " " + sub + " " + (state || "")).toLowerCase() },
+  el("span", { class: "tint " + (kind === "workflow" ? "workflow" : "agent"), "aria-hidden": "true" }, icon(ico, 15)),
+  el("span", { class: "words" }, el("span", { class: "title" }, title || "Untitled"),
+    el("span", { class: "sub" }, sub), match && el("span", { class: "muted snippet" }, match)),
+  extra ? el("span", { class: "extra muted" }, extra) : el("span"),
+  state ? pill(state) : el("span"),
+  el("span", { class: "when", title: new Date(at).toLocaleString() }, ago(at)));
+}
+
+function dayOf(at) {
+  const d = new Date(at), today = new Date();
+  const days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 86400000);
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: days < 7 ? "long" : undefined, day: "numeric", month: "long" });
+}
+
+function timeline(items) {
+  const out = [];
+  let day = "";
+  for (const item of items) {
+    const d = dayOf(item.at);
+    if (d !== day) out.push(el("div", { class: "dayhead" }, (day = d)));
+    out.push(row(item));
+  }
+  return out;
 }
 
 export async function showRuns(id) {
   const all = await agents();
-  const tab = TABS.some(([key]) => key === id) ? id : id ? "" : "chats";
-  if (!tab) return showRun(id, all);
-  const q = (words) => (words ? "q=" + enc(words) + "&" : "");
+  const kind = KINDS.some(([key]) => key === id) ? id : id ? "" : "all";
+  if (!kind) return showRun(id, all);
+  const q = search ? "q=" + enc(search) + "&" : "";
   const [chats, flowRuns, direct] = await Promise.all([
-    api("GET", "/v1/chats?" + q(searches.chats) + (archived ? "archived=true" : "")).then((r) => r.chats),
-    api("GET", "/v1/workflow-runs?summary=true&limit=200&" + q(searches.workflows)).then((r) => r.runs),
-    api("GET", "/v1/executions?summary=true&scope=direct&" + q(searches.direct)).then((r) => realRuns(r.executions)),
+    api("GET", "/v1/chats?" + q + (archived ? "archived=true" : "")).then((r) => r.chats),
+    api("GET", "/v1/workflow-runs?summary=true&limit=200&" + q).then((r) => r.runs),
+    api("GET", "/v1/executions?summary=true&scope=direct&" + q).then((r) => realRuns(r.executions)),
   ]);
   if (route().view !== "runs" || route().id !== id) return;
   const counts = { chats: chats.length, workflows: flowRuns.length, direct: direct.length };
-  const searching = searches[tab];
-  draw(detail, ["history", tab, searches[tab] || "", archived, chats.map((c) => [c.id, c.updated_at, c.match]),
-    flowRuns.map((r) => [r.id, r.state]), direct.map((x) => [x.id, x.state, ago(x.created_at)])], () => el("div", { class: "page broad" },
-    pageTitle("run", "clock", "History", [fact(chats.length, chats.length === 1 ? "chat" : "chats"),
-      fact(flowRuns.length, flowRuns.length === 1 ? "workflow run" : "workflow runs"),
-      fact(direct.filter((x) => ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"].includes(x.state)).length, "need you")],
-      el("a", { class: "button primary", href: "#chat" }, icon("ask", 14), "New chat")),
-    historyTabs(tab, searching ? { [tab]: counts[tab] } : counts),
-    tab === "chats" ? el("section", { class: "card flush history" },
-      el("div", { class: "cardhead" }, searchBox("chats", "Search chats"),
-        el("span", { class: "muted" }, searches.chats ? chats.length + (chats.length === 1 ? " chat has" : " chats have") + " it" : "Searches every message"),
-        el("span", { class: "grow" }), archivedToggle()),
-      chats.length ? chatsTable(chats) : el("p", { class: "muted pad" }, searches.chats ? "No chat has that."
-        : archived ? "No archived chats." : ["No chats yet. ", el("a", { href: "#chat" }, "Start one"), "."]))
-      : tab === "workflows" ? el("section", { class: "card flush history" },
-        el("div", { class: "cardhead" }, searchBox("workflows", "Search workflow runs"),
-          el("span", { class: "muted" }, "Searches inputs, workflow names, and what each step said")),
-        flowRuns.length ? workflowRunsTable(flowRuns) : el("p", { class: "muted pad" }, searches.workflows ? "No workflow run has that." : "No workflow runs yet."))
-        : el("section", { class: "card flush history" },
-          el("div", { class: "cardhead" }, searchBox("direct", "Search direct runs"),
-            el("span", { class: "muted" }, "Runs started on their own; searches tasks, answers, and agents"),
-            el("span", { class: "grow" }), direct.length > 0 && filterTabs("runs", () => detail.querySelector(".runtable"), { box: false })),
-          direct.length
-            ? el("div", { class: "runtable" },
-              el("div", { class: "runhead", "aria-hidden": "true" },
-                el("span", {}, "Status"), el("span", {}, "Task"), el("span", {}, "Run ID"), el("span", {}, "Agent"),
-                el("span", {}, "Version"), el("span", {}, "Started"), el("span", {}, "Took")),
-              direct.map(runRow), nothingMatches())
-            : el("p", { class: "muted pad" }, searches.direct ? "No direct run has that." : "No runs on their own yet.")),
-    tab === "direct" && direct.length > 0 && cleanupCard()));
-  if (tab === "direct") applyFilter("runs");
+  counts.all = counts.chats + counts.workflows + counts.direct;
+  const items = [
+    ...(kind === "all" || kind === "chats" ? chats.map((c) => ({ kind: "chat", href: "#chat/" + c.id, title: c.title,
+      sub: "Chat with " + (agentNames.get(c.agent_id) || "a removed agent") + " · " + (c.turns || 0) + ((c.turns || 0) === 1 ? " message" : " messages"),
+      match: c.match, at: c.updated_at })) : []),
+    ...(kind === "all" || kind === "workflows" ? flowRuns.map((r) => ({ kind: "workflow", href: "#workflows/" + r.id, title: r.name,
+      sub: r.input ? "Input: " + r.input : "No input", state: r.state, at: r.created_at, extra: r.version ? "v" + r.version : "" })) : []),
+    ...(kind === "all" || kind === "direct" ? direct.map((x) => ({ kind: "direct", href: "#runs/" + x.id, title: x.input,
+      sub: (agentNames.get(x.agent_id) || "removed agent") + (finished(x.state) ? " · took " + took(x) : " · still going"), state: x.state, at: x.created_at })) : []),
+  ].sort((a, b) => (a.at < b.at ? 1 : -1));
+  const none = search ? "Nothing in your history has that."
+    : kind === "chats" && archived ? "No archived chats."
+      : kind === "chats" ? "No chats yet." : kind === "workflows" ? "No workflow runs yet." : kind === "direct" ? "No runs on their own yet." : "Nothing has happened yet.";
+  const waitingNow = [...flowRuns, ...direct].filter((x) => ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"].includes(x.state)).length;
+  draw(detail, ["history", kind, search, archived, items.map((i) => [i.href, i.state, i.match, ago(i.at)])], () => el("div", { class: "page" },
+    pageTitle("run", "clock", "History", [fact(counts.all, counts.all === 1 ? "thing" : "things") , waitingNow ? fact(waitingNow, "need you") : null].filter(Boolean)),
+    el("div", { class: "historybar" }, searchBox(), el("div", { class: "chiprow" }, kindChips(kind, counts),
+      el("span", { class: "grow" }), kind === "chats" && archivedToggle(),
+      kind === "direct" && direct.length > 0 && filterTabs("runs", () => detail.querySelector(".timeline"), { box: false }))),
+    items.length
+      ? el("section", { class: "card flush timeline runtable" }, timeline(items), nothingMatches())
+      : el("p", { class: "muted pad nothing" }, none),
+    kind === "direct" && direct.length > 0 && cleanupCard()));
+  if (kind === "direct") applyFilter("runs");
 }
 
 function toolRow(call) {

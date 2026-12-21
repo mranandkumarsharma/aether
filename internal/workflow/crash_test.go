@@ -44,7 +44,7 @@ func (c *crashing) Advance(ctx context.Context, a workflow.Advance) error {
 }
 
 // crashWorkflow touches each kind of move: an agent step, a loop, a child
-// run, parallel runs, and the end.
+// run, parallel runs, lanes, and the end.
 func crashWorkflow(t *testing.T, e *env) workflow.Definition {
 	t.Helper()
 	e.save(t, "leaf", agentStep("l", "echo", "leaf {{input}}"))
@@ -55,7 +55,10 @@ func crashWorkflow(t *testing.T, e *env) workflow.Definition {
 		}},
 		inside("child", "leaf", "one"),
 		parallel("fan", workflow.Branch{Workflow: "leaf", Input: "two"}, workflow.Branch{Workflow: "leaf", Input: "three"}),
-		agentStep("last", "echo", "done {{steps.first.output}}"))
+		together("both",
+			lane("left", agentStep("l1", "echo", "left"), agentStep("l2", "echo", "{{steps.l1.output}}")),
+			lane("right", agentStep("r1", "echo", "right"))),
+		agentStep("last", "echo", "done {{steps.first.output}} {{steps.l2.output}}"))
 }
 
 // finish drives every run with runner r until nothing moves.

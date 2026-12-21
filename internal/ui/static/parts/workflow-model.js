@@ -23,6 +23,8 @@ export const FIELDS = {
   switch: ["value", "cases", "else", "ignore_case"],
   for_each: ["items", "format", "as", "max_items", "body"],
   while: ["condition", "max_iterations", "body"],
+  together: ["body"],
+  lane: ["body"],
   fail: ["message"],
   stop: [],
   break: [],
@@ -41,7 +43,7 @@ export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
 const WORDS = {
   agent: "task", tool: "tool", classify: "classify", extract: "extract", parallel: "parallel", workflow: "subflow", approval: "approval", ask: "ask", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
   while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
-  pick: "pick", split: "split", join: "join", append: "add", wait_file: "file", break: "leave", continue: "next", wait_url: "watch",
+  pick: "pick", split: "split", join: "join", append: "add", wait_file: "file", break: "leave", continue: "next", wait_url: "watch", together: "together", lane: "lane",
 };
 
 const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false });
@@ -242,6 +244,8 @@ export const restoreSnapshot = (draft, text) => Object.assign(draft, JSON.parse(
 // problem is the first thing a step needs before it can run, or "".
 export function problem(step) {
   switch (step.type) {
+    case "together": return step.body.length < 2 ? "Give it at least two lanes"
+      : step.body.some((l) => !l.body.length) ? "Every lane needs a step" : "";
     case "agent": return !step.agent ? "Choose an agent" : !step.input.trim() ? "Write an instruction" : "";
     case "tool": return !step.agent ? "Choose an agent" : !step.tool ? "Choose a tool" : "";
     case "classify": return !step.agent ? "Choose an agent" : !step.input.trim() ? "Say what to classify"

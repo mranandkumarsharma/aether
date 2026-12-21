@@ -684,6 +684,45 @@ def break_step(t):
     expect(page.locator(".timeline-bars .trow")).to_have_count(2)
 
 
+
+@section("lanes run side by side inside one run")
+def lanes(t):
+    t.agents("echoer")
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("side-by-side")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("start {{input}}")
+    add_step("together")
+    expect(page.locator(".node.together .summary")).to_have_text("2 lanes at once")
+    page.get_by_role("button", name="Add a lane").click()
+    expect(page.locator(".node.together .summary")).to_have_text("3 lanes at once")
+    page.get_by_role("button", name="Remove lane lane3").click()
+    expect(page.locator(".node.together .summary")).to_have_text("2 lanes at once")
+    for name, words in (("lane1", "left"), ("lane2", "right")):
+        add_step("agent", "Lane " + name + ", in together1")
+        page.get_by_label("Agent", exact=True).select_option("echoer")
+        page.get_by_label("Instruction").fill(words + " {{steps.task1.output}}")
+    add_step("agent")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("{{steps.task2.output}} + {{steps.task3.output}}")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    together = api("/v1/workflows")["workflows"][0]["steps"][1]
+    assert together["type"] == "together" and [l["id"] for l in together["body"]] == ["lane1", "lane2"], together
+    assert [l["body"][0]["id"] for l in together["body"]] == ["task2", "task3"], together
+    run_it("now")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=15000)
+    expect(page.locator(".flow .step").last).to_contain_text(
+        "echo: echo: left echo: start now + echo: right echo: start now")
+    # The lanes reopen as they were saved.
+    page.reload()
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="side-by-side").first.click()
+    page.get_by_role("link", name="Edit").click()
+    expect(page.get_by_role("group", name="Lane lane2, in together1", exact=True).locator(".node.agent")).to_have_count(1)
+
 @section("undo steps run when the run fails later")
 def undo_steps(t):
     t.agents("echoer", "assistant")

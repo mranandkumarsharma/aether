@@ -71,6 +71,11 @@ const (
 	// person approves the watch, it looks every Every, for at most Duration,
 	// until the page changes, or holds Value if given.
 	StepWaitURL StepType = "wait_url"
+	// StepTogether runs its lanes at the same time, inside the run: its Body
+	// holds only lane steps, and it is done when every lane is.
+	StepTogether StepType = "together"
+	// StepLane is one lane of a together step; its Body is the lane's steps.
+	StepLane StepType = "lane"
 )
 
 // Step is one node of a definition. Which fields it uses depends on its type;

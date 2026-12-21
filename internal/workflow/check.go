@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,8 @@ import (
 
 // Limits on what a step may ask for.
 const (
+	// maxLanes is the most lanes a together step has.
+	maxLanes           = 8
 	maxLoopItems       = 100
 	defaultLoopItems   = 50
 	maxLoopPasses      = 100
@@ -41,6 +44,8 @@ type scope struct {
 	count  int
 	// loops is how many loop bodies the step being read is inside.
 	loops int
+	// lane says the step being read is inside a lane of a together step.
+	lane bool
 }
 
 func (sc *scope) hasVariable(n string) bool { return sc.vars[n] || slices.Contains(sc.locals, n) }
@@ -85,6 +90,8 @@ var fields = map[StepType][]string{
 	StepSwitch:      {"value", "cases", "else", "ignore_case"},
 	StepForEach:     {"items", "format", "as", "max_items", "body"},
 	StepWhile:       {"condition", "max_iterations", "body"},
+	StepTogether:    {"body"},
+	StepLane:        {"body"},
 	StepFail:        {"message"},
 	StepStop:        {},
 	StepBreak:       {},
@@ -241,6 +248,20 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	if (s.Type == StepBreak || s.Type == StepContinue) && sc.loops == 0 {
 		return fail("a %s step goes only inside the steps of a For each or While", s.Type)
+	}
+	// A lane moves by itself: nothing in it waits for a person, and nothing
+	// in it ends the whole run or the lanes beside it.
+	if sc.lane {
+		switch s.Type {
+		case StepApproval, StepAsk, StepWaitURL, StepTogether, StepStop:
+			return fail("a %s step cannot go inside a lane", s.Type)
+		}
+	}
+	if s.Type == StepLane {
+		return fail("a lane goes only straight inside a Do at the same time step")
+	}
+	if s.Type == StepTogether {
+		return sc.together(s, depth)
 	}
 	switch s.Type {
 	case StepAgent:
@@ -752,3 +773,50 @@ const (
 	maxFields     = 20
 	maxBranches   = 10
 )
+
+// together checks a together step's lanes. Each lane sees what came before
+// the step, not what the lanes beside it make, which may not be there yet;
+// the steps after see all of it. A lane is not inside any loop around it.
+func (sc *scope) together(s *Step, depth int) error {
+	if len(s.Body) < 2 || len(s.Body) > maxLanes {
+		return fmt.Errorf("step %q: a Do at the same time step has from 2 to %d lanes", s.ID, maxLanes)
+	}
+	outputs, vars := maps.Clone(sc.outputs), maps.Clone(sc.vars)
+	madeOutputs, madeVars := map[string]bool{}, map[string]bool{}
+	loops, lane := sc.loops, sc.lane
+	defer func() { sc.loops, sc.lane = loops, lane }()
+	for i := range s.Body {
+		l := &s.Body[i]
+		if l.Type != StepLane {
+			return fmt.Errorf("step %q: a Do at the same time step holds only lanes", s.ID)
+		}
+		if !name.MatchString(l.ID) || sc.ids[l.ID] {
+			return fmt.Errorf("step id %q is invalid or repeated", l.ID)
+		}
+		sc.ids[l.ID] = true
+		if len(l.Body) == 0 {
+			return fmt.Errorf("step %q: a lane needs steps", l.ID)
+		}
+		for _, field := range present(l) {
+			if field != "body" {
+				return fmt.Errorf("step %q is a lane and does not use %s", l.ID, field)
+			}
+		}
+		sc.outputs, sc.vars = maps.Clone(outputs), maps.Clone(vars)
+		sc.loops, sc.lane = 0, true
+		if err := sc.block(l.Body, depth+2); err != nil {
+			return err
+		}
+		for k := range sc.outputs {
+			madeOutputs[k] = true
+		}
+		for k := range sc.vars {
+			madeVars[k] = true
+		}
+	}
+	sc.outputs, sc.vars = madeOutputs, madeVars
+	if len(sc.vars) > maxVariables {
+		return fmt.Errorf("step %q: a workflow has at most %d variables", s.ID, maxVariables)
+	}
+	return nil
+}

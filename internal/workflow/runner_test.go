@@ -294,8 +294,8 @@ func TestStepCannotStartTwice(t *testing.T) {
 	}
 	err = e.store.Advance(ctx, workflow.Advance{
 		RunID: id, Version: stale.Version, From: workflow.RunRunning, To: workflow.RunRunning, Engine: stale.Engine,
-		Write: []workflow.RunStep{{Position: 0, ID: "first", Type: workflow.StepAgent, State: workflow.StepRunning, ExecutionID: x.ID}},
-		Start: &workflow.Start{Session: s, Execution: x},
+		Write:  []workflow.RunStep{{Position: 0, ID: "first", Type: workflow.StepAgent, State: workflow.StepRunning, ExecutionID: x.ID}},
+		Starts: []workflow.Start{{Session: s, Execution: x}},
 	})
 	if !errors.Is(err, workflow.ErrConflict) {
 		t.Fatalf("second start: %v", err)

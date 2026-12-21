@@ -554,8 +554,10 @@ func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
 				return err
 			}
 		}
-		if a.Start != nil {
-			return createExecution(ctx, tx, a.Start.Session, a.Start.Execution)
+		for _, start := range a.Starts {
+			if err := createExecution(ctx, tx, start.Session, start.Execution); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

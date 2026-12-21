@@ -68,7 +68,7 @@ export function closePicker() {
 export function openPicker(anchor, kinds, onPick) {
   closePicker();
   const options = [
-    ...kinds.filter((k) => k.category !== "trigger").map((k) => ({ key: k.type, type: k.type, category: k.category, name: k.name, description: k.description })),
+    ...kinds.filter((k) => k.category !== "trigger" && k.type !== "lane").map((k) => ({ key: k.type, type: k.type, category: k.category, name: k.name, description: k.description })),
     ...PRESETS,
   ];
   const search = el("input", { type: "search", placeholder: "Search steps", "aria-label": "Search steps", autocomplete: "off" });

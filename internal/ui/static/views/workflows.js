@@ -131,6 +131,10 @@ function insert(agentList, steps, index, option) {
     if (able) step.agent = able.name;
   }
   if ((option.type === "agent" || option.type === "tool") && !step.agent && agentList.length === 1) step.agent = agentList[0].name;
+  if (option.type === "together") {
+    // It starts with two lanes, named so no other step has their names.
+    for (let i = 0; i < 2; i++) step.body.push(newStep("lane", freeStepId([...draft.steps, step], "lane")));
+  }
   mutate(() => {
     steps.splice(index, 0, step);
     draft.selected = step.uid;
@@ -716,7 +720,8 @@ async function workflowIndex(workflows) {
 // without the editor around it.
 const BRANCHES = [["then", "If yes"], ["else", "If no"], ["body", "Each time"], ["on_error", "If it fails"], ["undo", "Undo, if the run fails later"]];
 // An approval's else block runs when it is denied.
-const branchLabel = (s, key, label) => (s.type === "approval" && key === "else" ? "If denied" : label);
+const branchLabel = (s, key, label) => (s.type === "approval" && key === "else" ? "If denied"
+  : s.type === "together" && key === "body" ? "Lanes, side by side" : s.type === "lane" && key === "body" ? "Lane " + s.id : label);
 
 function stepOutline(ctx, steps) {
   return el("ol", { class: "osteps" }, steps.map((s) => {

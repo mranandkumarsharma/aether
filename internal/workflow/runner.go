@@ -35,8 +35,8 @@ type Advance struct {
 	Engine State
 	// Write holds step records to insert, or to update if they exist.
 	Write []RunStep
-	// Start, if set, is an execution to create with the records.
-	Start *Start
+	// Starts are executions to create with the records.
+	Starts []Start
 	// Child, if set, is a run to create with the records; Children are more,
 	// for a parallel step.
 	Child    *Run
@@ -259,155 +259,205 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 	st := p.Resume(run, rows)
 	move := Advance{RunID: run.ID, Version: run.Version, From: RunRunning, To: RunRunning}
 	now := r.now().UTC()
+	end, wrote, err := r.moveCursor(ctx, run, p, &st, rows, &move, now, false)
+	if err != nil {
+		return err
+	}
+	if end != nil {
+		return r.finish(ctx, move, st, *end)
+	}
+	if !wrote {
+		return nil
+	}
+	move.Engine = st
+	if err := r.store.Advance(ctx, move); err != nil {
+		return err
+	}
+	if len(move.Starts) > 0 {
+		r.wakeWork()
+	}
+	return nil
+}
 
-	// What the run was waiting for may have happened.
-	if st.Open != nil {
+// moveCursor moves the cursor st holds: the run's own, or one of its lanes'
+// swapped in. It settles the record the cursor waits for, then carries out
+// steps until one must wait, adding what it writes and starts to move, which
+// the caller commits once. It returns the cursor's end (done, or failed with
+// no handler), or nil while it waits; wrote says move holds something new.
+// With noNew it settles what is under way but starts nothing new, as a lane
+// does once another lane has failed.
+func (r *Runner) moveCursor(ctx context.Context, run Run, p *Program, st *State, rows []RunStep, move *Advance, now time.Time, noNew bool) (*Action, bool, error) {
+	wrote := false
+	if st.Open != nil && len(st.Lanes) > 0 {
+		// A together step is open: its lanes move.
+		end, changed, err := r.moveLanes(ctx, run, p, st, &rows, move, now)
+		if err != nil || end != nil || st.Open != nil {
+			return end, changed, err
+		}
+		wrote = true
+	} else if st.Open != nil {
+		// What the cursor was waiting for may have happened.
 		row, found := find(rows, *st.Open)
 		if !found {
-			return fmt.Errorf("the run's open step record %d is missing", *st.Open)
+			return nil, false, fmt.Errorf("the run's open step record %d is missing", *st.Open)
 		}
 		var settled, harmless bool
 		var failure string
 		var err error
-		if row.State == StepSleeping && row.Type == StepWaitURL {
+		switch {
+		case row.State == StepSleeping && row.Type == StepWaitURL:
 			// A watch looks again until the page changes or time is up.
 			if now.Before(row.WakeAt) {
 				r.noteWake(row.WakeAt)
-				return nil
+				return nil, false, nil
 			}
-			var wrote bool
-			if settled, failure, wrote = r.lookAtPage(run.ID, &row, now); !settled && failure == "" {
-				if !wrote {
+			var changed bool
+			if settled, failure, changed = r.lookAtPage(run.ID, &row, now); !settled && failure == "" {
+				if !changed {
 					// A look is under way: it wakes the runner, which must then
 					// read this run although nothing was written.
 					r.noteWake(now)
-					return nil
+					return nil, false, nil
 				}
-				move.Write, move.Engine = append(move.Write, row), st
-				return r.store.Advance(ctx, move)
+				move.Write = append(move.Write, row)
+				return nil, true, nil
 			}
-		} else if row.State == StepSleeping && row.Type == StepWaitFile {
+		case row.State == StepSleeping && row.Type == StepWaitFile:
 			// A wait for a file looks again until the file is there or time is up.
 			if now.Before(row.WakeAt) {
 				r.noteWake(row.WakeAt)
-				return nil
+				return nil, false, nil
 			}
 			if settled, failure = r.lookForFile(row, now); !settled && failure == "" {
 				row.WakeAt = now.Add(fileLook)
-				move.Write, move.Engine = append(move.Write, row), st
-				return r.store.Advance(ctx, move)
+				move.Write = append(move.Write, row)
+				return nil, true, nil
 			}
 			if settled {
 				row.Output = row.Prompt
 			}
-		} else {
+		case row.State == StepSleeping && usesAgent(row.Type):
 			// A step that failed harmlessly waits to be tried again.
-			if row.State == StepSleeping && usesAgent(row.Type) {
-				if now.Before(row.WakeAt) {
-					r.noteWake(row.WakeAt)
-					return nil
-				}
-				return r.tryAgain(ctx, move, st, row)
+			if now.Before(row.WakeAt) {
+				r.noteWake(row.WakeAt)
+				return nil, false, nil
 			}
+			if !noNew {
+				return nil, true, r.tryAgain(ctx, move, row)
+			}
+			failure = "not tried again: another lane failed"
+		default:
 			settled, failure, harmless, err = r.settle(ctx, &row, now)
 			if err != nil || (!settled && failure == "") {
 				if row.State == StepSleeping {
 					r.noteWake(row.WakeAt)
 				}
-				return err
+				return nil, false, err
 			}
 		}
 		if settled && failure == "" {
-			row.Output, failure = p.Shape(&st, row.ID, row.Output)
+			row.Output, failure = p.Shape(st, row.ID, row.Output)
 		}
 		if settled && failure == "" && row.Type == StepWorkflow {
-			if failure, err = r.takeBack(ctx, p, &st, row); err != nil {
-				return err
+			if failure, err = r.takeBack(ctx, p, st, row); err != nil {
+				return nil, false, err
 			}
 		}
-		if retry, ok := p.RetryPolicy(row.ID); failure != "" && harmless && ok && st.Retries < retry.Max {
+		if retry, ok := p.RetryPolicy(row.ID); failure != "" && harmless && ok && st.Retries < retry.Max && !noNew {
 			st.Retries++
 			row.State, row.WakeAt = StepSleeping, now.Add(retry.Pause())
 			row.Error = fmt.Sprintf("try %d of %d failed, trying again: %s", st.Retries, retry.Max+1, failure)
-			move.Write, move.Engine = append(move.Write, row), st
-			return r.store.Advance(ctx, move)
+			move.Write = append(move.Write, row)
+			return nil, true, nil
 		}
+		wrote = true
 		if failure != "" {
 			row.State, row.Error = StepFailed, failure
 			move.Write = append(move.Write, row)
-			if a, stop := p.Fail(&st, row.ID, failure); stop {
-				return r.finish(ctx, move, st, a)
+			if a, stop := p.Fail(st, row.ID, failure); stop {
+				return &a, true, nil
 			}
 		} else {
 			row.State = StepDone
 			move.Write = append(move.Write, row)
-			p.Settle(&st, row.ID, row.Position)
+			p.Settle(st, row.ID, row.Position)
 		}
 		rows = replace(rows, row)
 	}
-
-	action := p.Next(&st, Env{Input: run.Input, Now: now, Output: outputs(rows)})
-	switch action.Kind {
-	case ActionDone, ActionFail:
-		return r.finish(ctx, move, st, action)
+	if noNew {
+		return nil, wrote, nil
 	}
 
+	for {
+		action := p.Next(st, Env{Input: run.Input, Now: now, Output: outputs(rows)})
+		switch action.Kind {
+		case ActionDone, ActionFail:
+			return &action, true, nil
+		}
+		end, _, err := r.begin(ctx, run, p, st, action, move, &rows, now)
+		// Lanes that are over at once let the cursor go straight on.
+		if err != nil || end != nil || st.Open != nil {
+			return end, true, err
+		}
+	}
+}
+
+// begin makes the record of the step an action is for, and what it starts.
+func (r *Runner) begin(ctx context.Context, run Run, p *Program, st *State, action Action, move *Advance, rows *[]RunStep, now time.Time) (*Action, bool, error) {
 	row := RunStep{
 		Position: action.Position, ID: action.StepID, Type: action.Type, AgentID: action.AgentID,
 		Prompt: action.Text, Block: action.Label, State: StepRunning,
+	}
+	// failNow fails a step that could not start, as any other would.
+	failNow := func(why string) (*Action, bool, error) {
+		row.State, row.Error = StepFailed, why
+		move.Write = append(move.Write, row)
+		if a, stop := p.Fail(st, row.ID, row.Error); stop {
+			return &a, true, nil
+		}
+		return nil, true, nil
 	}
 	switch action.Kind {
 	case ActionAgent:
 		session, x, err := r.starter.Prepare(ctx, action.AgentID, action.Text)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		row.ExecutionID = x.ID
-		move.Start = &Start{Session: session, Execution: x}
+		move.Starts = append(move.Starts, Start{Session: session, Execution: x})
 	case ActionTool:
 		session, x, err := r.starter.PrepareTool(ctx, action.AgentID, action.Tool, action.Text)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		row.ExecutionID, row.Prompt = x.ID, action.Tool+" "+action.Text
-		move.Start = &Start{Session: session, Execution: x}
+		move.Starts = append(move.Starts, Start{Session: session, Execution: x})
 	case ActionWorkflow:
 		child, err := r.childRun(ctx, run, action)
 		if errors.Is(err, ErrInvalid) {
-			// Nothing was started, so the step fails as any other would.
-			row.State, row.Error = StepFailed, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
-			move.Write = append(move.Write, row)
-			if a, stop := p.Fail(&st, row.ID, row.Error); stop {
-				return r.finish(ctx, move, st, a)
-			}
-			move.Engine = st
-			return r.store.Advance(ctx, move)
+			return failNow(strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
 		}
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		row.ChildRunID = child.ID
-		move.Child = &child
+		move.Children = append(move.Children, child)
 	case ActionParallel:
 		var ids []string
+		var children []Run
 		for _, b := range action.Branches {
 			child, err := r.childRun(ctx, run, Action{Workflow: b.Workflow, Text: b.Input})
 			if errors.Is(err, ErrInvalid) {
-				row.State, row.Error = StepFailed, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
-				move.Write, move.Children = append(move.Write, row), nil
-				if a, stop := p.Fail(&st, row.ID, row.Error); stop {
-					return r.finish(ctx, move, st, a)
-				}
-				move.Engine = st
-				return r.store.Advance(ctx, move)
+				return failNow(strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
 			}
 			if err != nil {
-				return err
+				return nil, false, err
 			}
 			ids = append(ids, child.ID)
-			move.Children = append(move.Children, child)
+			children = append(children, child)
 		}
 		row.ChildRunID = strings.Join(ids, ",")
+		move.Children = append(move.Children, children...)
 	case ActionApproval:
 		// A person decides on this text, so nothing in it may be hidden. A
 		// time limit, if any, is when it stops waiting.
@@ -421,16 +471,84 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 	case ActionWaitFile:
 		// It looks at once; the time limit is kept in the output meanwhile.
 		row.State, row.WakeAt, row.Prompt, row.Output = StepSleeping, now, action.Text, action.Until.Format(time.RFC3339Nano)
+	case ActionLanes:
+		// The lanes begin at once, each from its first step.
+		p.StartLanes(st, action.StepID)
+		move.Write = append(move.Write, row)
+		*rows = replace(*rows, row)
+		end, _, err := r.moveLanes(ctx, run, p, st, rows, move, now)
+		return end, true, err
 	}
 	move.Write = append(move.Write, row)
-	move.Engine = st
-	if err := r.store.Advance(ctx, move); err != nil {
-		return err
+	return nil, true, nil
+}
+
+// moveLanes moves each lane of the open together step that is not over. Once
+// a lane fails, the others start nothing new: each ends when what it has under
+// way does. When every lane is over, the together step settles: done, or
+// failed with the first lane's reason. It returns the run's end if that
+// failure is not handled; rows has the run's records, and gets the step's.
+func (r *Runner) moveLanes(ctx context.Context, run Run, p *Program, st *State, rows *[]RunStep, move *Advance, now time.Time) (*Action, bool, error) {
+	wrote, failed := false, ""
+	for _, l := range st.Lanes {
+		if l.Failure != "" && failed == "" {
+			failed = "in lane " + l.ID + ", " + l.Failure
+		}
 	}
-	if action.Kind == ActionAgent || action.Kind == ActionTool {
-		r.wakeWork()
+	for i := range st.Lanes {
+		l := &st.Lanes[i]
+		if l.Over {
+			continue
+		}
+		in := st.InLane(*l)
+		end, changed, err := r.moveCursor(ctx, run, p, &in, *rows, move, now, failed != "")
+		if err != nil {
+			return nil, false, err
+		}
+		st.TakeLane(l, in)
+		// What a lane wrote is there for the next lane and the steps after.
+		for _, w := range move.Write {
+			*rows = replace(*rows, w)
+		}
+		wrote = wrote || changed
+		switch {
+		case end != nil:
+			l.Over, wrote = true, true
+			if end.Kind == ActionFail {
+				l.Failure = end.Text
+				if failed == "" {
+					failed = "in lane " + l.ID + ", " + l.Failure
+				}
+			}
+		case failed != "" && l.Open == nil:
+			l.Over, l.Failure, wrote = true, "stopped: another lane failed", true
+		}
 	}
-	return nil
+	for _, l := range st.Lanes {
+		if !l.Over {
+			return nil, wrote, nil
+		}
+	}
+	// Every lane is over: the together step settles.
+	row, found := find(*rows, *st.Open)
+	if !found {
+		return nil, false, fmt.Errorf("the run's open step record %d is missing", *st.Open)
+	}
+	st.Lanes = nil
+	if failed != "" {
+		row.State, row.Error = StepFailed, failed
+		move.Write = append(move.Write, row)
+		*rows = replace(*rows, row)
+		if a, stop := p.Fail(st, row.ID, failed); stop {
+			return &a, true, nil
+		}
+		return nil, true, nil
+	}
+	row.State, row.Output = StepDone, "every lane is done"
+	move.Write = append(move.Write, row)
+	*rows = replace(*rows, row)
+	p.Settle(st, row.ID, row.Position)
+	return nil, true, nil
 }
 
 // childRun builds the run a workflow step starts, of the newest version of the
@@ -575,7 +693,7 @@ func (r *Runner) overLimit(ctx context.Context, d Definition, run Run) (string, 
 
 // tryAgain starts a new execution for a step whose pause is over. The step's
 // record keeps its place and takes the new execution.
-func (r *Runner) tryAgain(ctx context.Context, move Advance, st State, row RunStep) error {
+func (r *Runner) tryAgain(ctx context.Context, move *Advance, row RunStep) error {
 	var session execution.Session
 	var x execution.Execution
 	var err error
@@ -589,12 +707,8 @@ func (r *Runner) tryAgain(ctx context.Context, move Advance, st State, row RunSt
 		return err
 	}
 	row.State, row.WakeAt, row.Error, row.ExecutionID = StepRunning, time.Time{}, "", x.ID
-	move.Write, move.Engine = append(move.Write, row), st
-	move.Start = &Start{Session: session, Execution: x}
-	if err := r.store.Advance(ctx, move); err != nil {
-		return err
-	}
-	r.wakeWork()
+	move.Write = append(move.Write, row)
+	move.Starts = append(move.Starts, Start{Session: session, Execution: x})
 	return nil
 }
 
@@ -1044,7 +1158,7 @@ func RunAgain(ctx context.Context, store Store, runID string) error {
 		return fmt.Errorf("%w: this run cannot go on from %s; start a new run", ErrConflict, failed)
 	}
 	top.At--
-	st.Failed, st.Open, st.Retries, st.Work = "", nil, 0, 0
+	st.Failed, st.Open, st.Retries, st.Work, st.Lanes = "", nil, 0, 0, nil
 	return store.Advance(ctx, Advance{RunID: run.ID, Version: run.Version, From: RunFailed, To: RunRunning, Engine: st})
 }
 

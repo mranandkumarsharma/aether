@@ -45,6 +45,19 @@ type State struct {
 	Undoing  bool     `json:"undoing,omitempty"`
 	Failure  string   `json:"failure,omitempty"`
 	FailedAt string   `json:"failed_at,omitempty"`
+	// Lanes are the cursors of the together step that is open, one a lane.
+	Lanes []Lane `json:"lanes,omitempty"`
+}
+
+// Lane is where one lane of a together step is: its own stack, the record it
+// waits for, and how it ended.
+type Lane struct {
+	ID      string  `json:"id"`
+	Stack   []Frame `json:"stack"`
+	Open    *int    `json:"open,omitempty"`
+	Retries int     `json:"retries,omitempty"`
+	Over    bool    `json:"over,omitempty"`
+	Failure string  `json:"failure,omitempty"`
 }
 
 // Frame is one block being carried out.
@@ -173,6 +186,8 @@ const (
 	ActionWorkflow
 	// ActionParallel means start a run of each of Branches, with its input.
 	ActionParallel
+	// ActionLanes means start the lanes of a together step.
+	ActionLanes
 )
 
 // Action is what a run needs next. Step records begin only from actions.
@@ -513,6 +528,9 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 
 	case StepStop:
 		st.Stack = []Frame{}
+
+	case StepTogether:
+		return &Action{Kind: ActionLanes, StepID: s.ID, Type: s.Type}, nil
 	}
 	return nil, nil
 }
@@ -978,4 +996,27 @@ type Watch struct {
 	Contains string    `json:"contains,omitempty"`
 	Until    time.Time `json:"until,omitzero"`
 	Seen     string    `json:"seen,omitempty"`
+}
+
+// StartLanes gives a together step's lanes their cursors, each at the start.
+func (p *Program) StartLanes(st *State, stepID string) {
+	st.Lanes = nil
+	for _, lane := range p.steps[stepID].Body {
+		st.Lanes = append(st.Lanes, Lane{ID: lane.ID, Stack: []Frame{{Block: lane.ID + "/body"}}})
+	}
+}
+
+// InLane is the state a lane moves with: the run's values, and the lane's own
+// cursor. TakeLane puts back what the lane changed.
+func (st *State) InLane(l Lane) State {
+	in := *st
+	in.Stack, in.Open, in.Retries, in.Lanes, in.Done, in.Undoing = l.Stack, l.Open, l.Retries, nil, nil, false
+	return in
+}
+
+// TakeLane keeps what a lane's state changed: the run's values, and its cursor.
+func (st *State) TakeLane(l *Lane, in State) {
+	st.Vars, st.Outputs, st.Agents, st.Next, st.Work = in.Vars, in.Outputs, in.Agents, in.Next, in.Work
+	st.Done = append(st.Done, in.Done...)
+	l.Stack, l.Open, l.Retries = in.Stack, in.Open, in.Retries
 }

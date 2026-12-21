@@ -5,7 +5,7 @@ import { area, button, el, field, textBox } from "../core/dom.js";
 import { api, canBuild, isMember } from "../core/api.js";
 import { act } from "../core/page.js";
 import { modelName, toolWords } from "./words.js";
-import { COMPARISONS, isUnary, names_, references, scopes, toDefinition } from "./workflow-model.js";
+import { COMPARISONS, freeStepId, isUnary, names_, newStep, references, scopes, toDefinition } from "./workflow-model.js";
 
 const MAX_CONDITIONS = 10;
 
@@ -398,6 +398,18 @@ function fieldsFor(ctx, step) {
     }
     case "sleep_until":
       return [text(ctx, step, step, "until", "Until, such as 2026-12-25T09:00:00Z")];
+    case "together": {
+      const rows = step.body.map((l, i) => el("li", {}, el("span", {}, l.id + " · " + l.body.length + (l.body.length === 1 ? " step" : " steps")),
+        step.body.length > 2 && button("Remove", { class: "link", "aria-label": "Remove lane " + l.id, onclick: () => { step.body.splice(i, 1); ctx.changed(); } })));
+      const add = button("Add a lane", { class: "secondary", onclick: () => {
+        step.body.push(newStep("lane", freeStepId([...ctx.draft.steps], "lane")));
+        ctx.changed();
+      } });
+      add.disabled = step.body.length >= 8;
+      return [el("p", { class: "muted" }, "Each lane runs its steps one after another, beside the other lanes. The run goes on when every lane is done. If a lane fails, the others start nothing more, and this step fails."),
+        el("ol", { class: "lanelist" }, rows), add,
+        el("p", { class: "muted" }, "A lane cannot use what the lanes beside it make, nor ask a person; steps after this one can use everything.")];
+    }
     default:
       return [el("p", { class: "muted" }, "Ends the run here, as a success.")];
   }

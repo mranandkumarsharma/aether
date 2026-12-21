@@ -22,6 +22,8 @@ const PATHS = {
   split: "M4 12h6M10 12l6-6h4M10 12l6 6h4",
   join: "M4 6h4l6 6h6M4 18h4l6-6",
   append: "M4 6h12M4 12h12M4 18h7M17 15v6M14 18h6",
+  together: "M5 4v16M12 4v16M19 4v16M3 8h4M10 12h4M17 16h4",
+  lane: "M12 4v16",
   wait_url: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9M17 17l3 3",
   wait_file: "M6 3h9l4 4v14H6zM12 11v4l2 1.5",
   classify: "M4 5h7M4 12h7M4 19h7M15 4l5 5-5 5M20 9h-6",

@@ -64,6 +64,7 @@ export function summary(step) {
     case "if_else": return conditionText(step) ? "if " + conditionText(step) : "";
     case "switch": return step.value.trim() ? "on " + short(step.value, 34) + " · " + step.cases.length + (step.cases.length === 1 ? " case" : " cases") : "";
     case "while": return conditionText(step) ? "while " + conditionText(step) + ", at most " + step.max_iterations + " times" : "";
+    case "together": return step.body.length + " lanes at once";
     case "for_each": return step.items.trim() ? "each " + (step.as || "item") + " in " + short(step.items, 40) : "";
     case "approval": return step.message.trim() ? short(step.message, 50) + (step.duration.trim() ? " · up to " + step.duration.trim() : "") : "";
     case "fail": return short(step.message, 60);
@@ -173,6 +174,10 @@ function stepBlock(ctx, step) {
   } else if (step.type === "approval") {
     // Steps here run only when the answer is no; the run then goes on.
     parts.push(el("div", { class: "split denied" }, lane(ctx, step.else, "If denied, in " + step.id, "If denied")));
+  } else if (step.type === "together") {
+    // The lanes run side by side; the run goes on when every one is done.
+    parts.push(el("div", { class: "split lanes" },
+      step.body.map((l) => lane(ctx, l.body, "Lane " + l.id + ", in " + step.id, l.id))));
   } else if (step.type === "for_each" || step.type === "while") {
     parts.push(el("div", { class: "loopbody" },
       lane(ctx, step.body, "Repeat, in " + step.id, step.type === "for_each" ? "For each " + (step.as || "item") : "While it holds")));

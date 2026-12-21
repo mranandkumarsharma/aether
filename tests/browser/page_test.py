@@ -732,7 +732,7 @@ def section_18(t):
     expect(page.get_by_text("That file is not a workflow Aether can read")).to_be_visible()
     for name in ("wrapper", "tooled"):
         page.goto(base + "#workflows")
-        page.locator("table.data").get_by_role("link", name=name, exact=True).click()
+        page.locator(".wflist").get_by_role("link", name=name, exact=True).click()
         page.get_by_role("link", name="Edit", exact=True).click()
         page.get_by_role("button", name="Delete", exact=True).click()
         expect(page).to_have_url(base + "#workflows")
@@ -779,21 +779,27 @@ def section_19(t):
     expect(page.get_by_text("Nothing finished more than 3650 days ago.")).to_be_visible()
 
 
-@section("Home shows counts, a chart by day, and recent runs")
+@section("Home: ask an agent at once, counts, and what happened lately")
 def section_20(t):
-    t.agents("echoer")
+    t.agents("echoer", "rememberer")
     t.run("echoer", "hi")
     expect(t.page.locator(".pagehead .pill")).to_have_text("Done")
     page, api = t.page, t.api
     # Home sums up what has happened: counts, a chart by day, recent runs.
     page.get_by_role("link", name="Home").click()
-    expect(page.get_by_role("heading", name="Home")).to_be_visible()
-    expect(page.locator(".tiles .tile")).to_have_count(4)
-    expect(page.locator(".tile", has_text="Runs today").locator(".value")).not_to_have_text("0")
-    expect(page.locator(".daychart .day")).to_have_count(14)
-    expect(page.locator(".card", has_text="Recent runs").locator(".row").first).to_be_visible()
+    expect(page.locator(".homehello h1")).to_contain_text("Good")
+    expect(page.locator(".stat", has_text="Runs today").locator(".value")).not_to_have_text("0")
+    expect(page.locator(".card", has_text="Recent").locator(".row").first).to_be_visible()
     stats = api("/v1/stats")
     assert len(stats["days"]) == 14 and stats["days"][-1]["runs"]["done"] > 0, stats["days"][-1]
+    # The box on Home starts a chat with the agent chosen there.
+    pick = page.get_by_label("Agent to ask")
+    pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
+    page.get_by_label("Ask an agent").fill("hello from Home")
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(re.compile(r"#chat/"))
+    expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: hello from Home")
+    expect(page.locator("#list .item.on")).to_contain_text("hello from Home")
 
 
 @section("Connections keeps typed text across refreshes")

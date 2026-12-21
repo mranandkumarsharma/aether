@@ -630,43 +630,41 @@ function runsTable(runs, withWorkflow) {
     })));
 }
 
-// Every workflow, as rows to scan, and every run.
-async function workflowIndex(tab, workflows) {
+// Every workflow, as rows to scan: what it does, what starts it, how it went.
+// Its runs are in History, under Workflow runs.
+async function workflowIndex(workflows) {
   const [{ runs }, stats] = await Promise.all([api("GET", "/v1/workflow-runs?summary=true&limit=100"), api("GET", "/v1/stats")]);
-  if (route().view !== "workflows" || route().id !== (tab === "runs" ? "runs" : "")) return;
-  draw(detail, ["wf-index", tab, workflows.map((w) => [w.id, w.version, w.triggers.filter((t) => t.enabled).length]),
+  if (route().view !== "workflows" || route().id) return;
+  draw(detail, ["wf-index", workflows.map((w) => [w.id, w.version, w.triggers.filter((t) => t.enabled).length]),
     runs.map((r) => [r.id, r.state, ago(r.created_at)]), stats.workflows], () => {
     const head = pageTitle("workflow", "workflow", "Workflows", [fact(workflows.length, workflows.length === 1 ? "workflow" : "workflows"),
       fact(workflows.reduce((n, w) => n + w.triggers.filter((t) => t.enabled).length, 0), "triggers on"),
       fact(stats.workflows.reduce((n, s) => n + s.runs, 0), "runs in 30 days")],
+      runs.length > 0 && el("a", { class: "button", href: "#runs/workflows" }, "Runs"),
       el("a", { class: "button primary", href: "#workflows/new" }, icon("plus", 14), "New workflow"));
-    if (!workflows.length && tab !== "runs") {
-      return el("div", { class: "page broad" }, head, el("div", { class: "empty" }, el("div", { class: "art" }, icon("workflow", 26)),
+    if (!workflows.length) {
+      return el("div", { class: "page" }, head, el("div", { class: "empty" }, el("div", { class: "art" }, icon("workflow", 26)),
         el("h2", {}, "No workflows yet"),
         el("p", {}, "Chain agents into steps, branch, repeat, wait, and stop for your approval wherever you like."),
         el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/new" }, "Build a workflow"),
           runs.length > 0 && el("a", { class: "button quiet", href: "#runs/workflows" }, "Earlier runs"))));
     }
-    return el("div", { class: "page broad" },
-      head,
-      pageTabs([["list", "Workflows", "#workflows", workflows.length], ["runs", "All runs", "#runs/workflows", runs.length]], tab),
-      el("section", { class: "card flush" }, tab === "runs" ? runsTable(runs, true) : el("table", { class: "data" },
-        el("thead", {}, el("tr", {}, el("th", {}, "Workflow"), el("th", {}, "ID"), el("th", {}, "Version"), el("th", {}, "Starts"),
-          el("th", {}, "Last run"), el("th", {}, "Runs, 30 days"))),
-        el("tbody", {}, workflows.map((w) => {
-          const last = runs.find((r) => r.name === w.name);
-          const s = stats.workflows.find((x) => x.name === w.name);
-          const on = w.triggers.filter((t) => t.enabled);
-          return el("tr", { class: "link", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "workflows/" + w.id; } },
-            el("td", {}, el("div", { class: "namecell" }, el("span", { class: "tint workflow small" }, icon("workflow", 14)),
-              el("div", {}, el("a", { class: "strong", href: "#workflows/" + w.id }, w.name), chain(w.steps)))),
-            el("td", {}, el("span", { class: "mono muted", title: w.id }, w.id.slice(0, 11) + "…")),
-            el("td", {}, "v" + w.version),
-            el("td", {}, el("div", { class: "starts" }, el("span", { class: "chip" }, icon("start", 12), "By hand"),
+    return el("div", { class: "page" }, head,
+      el("section", { class: "card flush wflist" }, workflows.map((w) => {
+        const last = runs.find((r) => r.name === w.name);
+        const s = stats.workflows.find((x) => x.name === w.name);
+        const on = w.triggers.filter((t) => t.enabled);
+        const steps = w.steps.length;
+        return el("div", { class: "wfrow", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "workflows/" + w.id; } },
+          el("span", { class: "tint workflow" }, icon("workflow", 16)),
+          el("div", { class: "words" },
+            el("a", { class: "strong", href: "#workflows/" + w.id }, w.name),
+            el("div", { class: "sub" }, chain(w.steps), el("span", { class: "muted" }, steps + (steps === 1 ? " step" : " steps"))),
+            el("div", { class: "starts" }, el("span", { class: "chip" }, icon("start", 12), "By hand"),
               on.map((t) => el("span", { class: "chip" }, icon(triggerLook(t)[0], 12), capital(describeTrigger(t)))))),
-            el("td", {}, last ? el("span", { class: "meta" }, pill(last.state), " ", ago(last.created_at)) : el("span", { class: "muted" }, "Not run yet")),
-            el("td", {}, s ? el("div", { class: "usage" }, strip(s.recent), el("span", { class: "muted" }, String(s.runs))) : el("span", { class: "muted" }, "0")));
-        })))));
+          el("div", { class: "lastrun" }, last ? [pill(last.state), el("span", { class: "muted" }, ago(last.created_at))] : el("span", { class: "muted" }, "Not run yet"),
+            s && el("div", { class: "usage" }, strip(s.recent), el("span", { class: "muted" }, s.runs + (s.runs === 1 ? " run" : " runs") + ", 30 days"))));
+      })));
   });
 }
 
@@ -768,7 +766,12 @@ export async function showWorkflows(id) {
   if (route().id !== id) return;
   if (id === "" || id === "runs") {
     closePicker();
-    return workflowIndex(id === "runs" ? "runs" : "list", workflows);
+    // The runs of every workflow are in History now.
+    if (id === "runs") {
+      location.replace("#runs/workflows");
+      return;
+    }
+    return workflowIndex(workflows);
   }
   if (id.startsWith("run_")) return showWorkflowRun(id, sub);
   if (id !== "new" && sub !== "edit") {

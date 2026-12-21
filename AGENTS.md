@@ -173,8 +173,9 @@ The initial release does not include:
     handlers, tool steps, and timers; see `docs/design-workflows.md`. Code in
     a definition is in scope only as the `run_python` tool (admins' agents,
     sandboxed: no network, no file changes, reads only its agent's folders),
-    as the owner decided on 2026-12-21. Parallel branches and triggers from
-    outside the machine are not.
+    as the owner decided on 2026-12-21. Parallel branches are in scope only as
+    the `parallel` step: whole saved workflows run as child runs, waited for
+    together. Triggers from outside the machine are not.
 -   Arbitrary unrestricted shell execution.
 -   Advanced multi-agent collaboration.
 -   A plugin marketplace.

@@ -615,6 +615,35 @@ def ai_steps(t):
     expect(page.locator(".flow .step").nth(1)).to_contain_text('"email":"question@example.com"')
 
 
+
+@section("a parallel step runs two workflows at once")
+def parallel_step(t):
+    t.agents("echoer")
+    for name in ("left", "right"):
+        t.call("PUT", "/v1/workflows", {"name": name, "steps": [{"id": "s", "type": "agent", "agent": "echoer", "input": name + " {{input}}"}]})
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("fan")
+    add_step("parallel")
+    page.get_by_label("Workflow for branch 1").select_option("left")
+    page.get_by_label("Workflow for branch 2").select_option("right")
+    page.get_by_label("Input for branch 2").fill("{{input}}!")
+    expect(page.locator(".node.parallel .summary")).to_have_text("runs left + right at once")
+    page.locator(".node.agent").click()
+    page.get_by_role("button", name="Delete step").click()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    fan = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "fan")
+    assert fan["steps"][0]["branches"] == [{"workflow": "left", "input": "{{input}}"}, {"workflow": "right", "input": "{{input}}!"}], fan
+    run_it("go")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=15000)
+    first = page.locator(".flow .step").first
+    expect(first.locator("ol.branches li")).to_have_count(2)
+    expect(first).to_contain_text("echo: right go!")
+    first.get_by_role("link", name="Branch 1").click()
+    expect(page.locator(".pagehead h1")).to_have_text("left")
+
 @section("a code step runs Python in a sandbox")
 def code_step(t):
     t.call("PUT", "/v1/agents", {"name": "coder", "model": "fake:echo", "instructions": "x", "tools": ["run_python"]})

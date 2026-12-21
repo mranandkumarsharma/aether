@@ -475,6 +475,11 @@ func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
 				return err
 			}
 		}
+		for _, child := range a.Children {
+			if err := insertRun(ctx, tx, child); err != nil {
+				return err
+			}
+		}
 		if a.Start != nil {
 			return createExecution(ctx, tx, a.Start.Session, a.Start.Execution)
 		}

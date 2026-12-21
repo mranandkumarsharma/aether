@@ -8,6 +8,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,9 @@ const (
 	// not of that shape.
 	StepClassify StepType = "classify"
 	StepExtract  StepType = "extract"
+	// StepParallel starts a run of each of its Branches at once, and waits
+	// for all of them.
+	StepParallel StepType = "parallel"
 	// Control steps run inside the engine and touch nothing outside it.
 	StepSetVariable StepType = "set_variable"
 	StepIfElse      StepType = "if_else"
@@ -79,6 +83,9 @@ type Step struct {
 	// variable of that name. A classify step uses Agent, Input, Options, and
 	// Name, the variable it keeps the kind in, if given.
 	Fields []string `json:"fields,omitempty"`
+	// Branches are the workflows a parallel step runs at once, each with an
+	// input that may use placeholders.
+	Branches []Branch `json:"branches,omitempty"`
 
 	// Name, Value, and ValueType (text, number, boolean, or json) set a variable.
 	// Name is also the variable an ask step keeps its answer in.
@@ -143,6 +150,12 @@ func (d Definition) Step(id string) (Step, bool) {
 type Case struct {
 	Match string `json:"match"`
 	Steps []Step `json:"steps,omitempty"`
+}
+
+// Branch is one workflow a parallel step runs.
+type Branch struct {
+	Workflow string `json:"workflow"`
+	Input    string `json:"input"`
 }
 
 // Retry says how often a failed step is tried again, and how long to wait
@@ -246,7 +259,8 @@ type RunStep struct {
 	Block string
 	// WakeAt is when a sleeping step resumes.
 	WakeAt time.Time
-	// ChildRunID is the run a workflow step started.
+	// ChildRunID is the run a workflow step started; for a parallel step, the
+	// runs it started, separated by commas.
 	ChildRunID string
 }
 
@@ -320,4 +334,12 @@ func (r Retry) Pause() time.Duration {
 		return d
 	}
 	return defaultRetryWait
+}
+
+// ChildRuns are the runs a workflow or parallel step started.
+func (s RunStep) ChildRuns() []string {
+	if s.ChildRunID == "" {
+		return nil
+	}
+	return strings.Split(s.ChildRunID, ",")
 }

@@ -215,6 +215,25 @@ function fieldsFor(ctx, step) {
         field("Variables to take back, separated by commas", returns),
         el("p", { class: "muted" }, "Runs as a run of its own, which you can open, and waits for it. It uses the newest saved version, and its last answer is this step's answer.")];
     }
+    case "parallel": {
+      const own = ctx.draft.name.trim();
+      const rows = step.branches.map((b, i) => {
+        const choose = el("select", { "aria-label": "Workflow for branch " + (i + 1) }, el("option", { value: "" }, "Choose a workflow…"),
+          ctx.workflows.filter((w) => w.name !== own).map((w) => el("option", { value: w.name }, w.name)));
+        choose.value = b.workflow;
+        choose.addEventListener("change", () => { b.workflow = choose.value; ctx.changed(); });
+        const input = el("input", { type: "text", "aria-label": "Input for branch " + (i + 1), placeholder: "{{input}}" });
+        input.value = b.input;
+        input.addEventListener("input", () => { b.input = input.value; });
+        return el("div", { class: "caserow" }, el("span", { class: "muted" }, String(i + 1)), choose, input,
+          button("Remove", { class: "quiet danger", disabled: step.branches.length <= 2,
+            onclick: () => { step.branches.splice(i, 1); ctx.changed(); } }));
+      });
+      return [field("Workflows to run at once, each with its input", el("div", { class: "cases" }, rows)),
+        button("+ Add a branch", { disabled: step.branches.length >= 10,
+          onclick: () => { step.branches.push({ workflow: "", input: "{{input}}" }); ctx.changed(); } }),
+        el("p", { class: "muted" }, "Each branch is a run of its own, which you can open. This step waits for all of them; their last answers, as a JSON list, are {{steps." + step.id + ".output}}. If one fails, the others are stopped.")];
+    }
     case "approval":
       return [text(ctx, step, step, "message", "Question for you", 3)];
     case "ask": {

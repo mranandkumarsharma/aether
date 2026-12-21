@@ -70,6 +70,7 @@ var fields = map[StepType][]string{
 	StepTool:        {"agent", "tool", "arguments", "retry"},
 	StepClassify:    {"agent", "input", "options", "name", "retry"},
 	StepExtract:     {"agent", "input", "fields", "retry"},
+	StepParallel:    {"branches"},
 	StepWorkflow:    {"workflow", "input", "with", "returns"},
 	StepApproval:    {"message"},
 	StepAsk:         {"message", "options", "name"},
@@ -102,6 +103,7 @@ func present(s *Step) []string {
 	add("message", s.Message != "")
 	add("options", len(s.Options) > 0)
 	add("fields", len(s.Fields) > 0)
+	add("branches", len(s.Branches) > 0)
 	add("name", s.Name != "")
 	add("value", s.Value != "")
 	add("value_type", s.ValueType != "")
@@ -239,6 +241,18 @@ func (sc *scope) step(s *Step, depth int) error {
 		}
 		if err := templates(s.Input); err != nil {
 			return err
+		}
+	case StepParallel:
+		if len(s.Branches) < 2 || len(s.Branches) > maxBranches {
+			return fail("a parallel step runs from 2 to %d workflows", maxBranches)
+		}
+		for i, b := range s.Branches {
+			if !name.MatchString(b.Workflow) || b.Input == "" {
+				return fail("branch %d needs the name of a workflow and an input", i+1)
+			}
+			if err := templates(b.Input); err != nil {
+				return err
+			}
 		}
 	case StepExtract:
 		if s.Agent == "" || s.Input == "" || len(s.Fields) == 0 || len(s.Fields) > maxFields {
@@ -428,7 +442,7 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	// What the step produces is not there for its own templates.
 	switch s.Type {
-	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract:
+	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract, StepParallel:
 		sc.outputs[s.ID] = true
 		if s.Type == StepClassify && s.Name != "" {
 			sc.vars[s.Name] = true
@@ -645,4 +659,5 @@ const (
 	maxKinds      = 50
 	maxKindLength = 200
 	maxFields     = 20
+	maxBranches   = 10
 )

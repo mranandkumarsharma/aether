@@ -157,6 +157,8 @@ const (
 	// ActionWorkflow means start a run of the workflow named Workflow, with
 	// Text as its input.
 	ActionWorkflow
+	// ActionParallel means start a run of each of Branches, with its input.
+	ActionParallel
 )
 
 // Action is what a run needs next. Step records begin only from actions.
@@ -175,6 +177,7 @@ type Action struct {
 	// values it is given for its params.
 	Workflow string
 	With     map[string]string
+	Branches []Branch
 	Until    time.Time
 }
 
@@ -356,6 +359,20 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		}
 		return &Action{Kind: ActionWorkflow, StepID: s.ID, Type: s.Type, Text: text, Workflow: s.Workflow, With: with}, nil
 
+	case StepParallel:
+		branches := make([]Branch, len(s.Branches))
+		for i, b := range s.Branches {
+			text, err := sc.Render(b.Input)
+			if err != nil {
+				return nil, err
+			}
+			if len(text) > maxPrompt {
+				return nil, fmt.Errorf("the input of branch %d is too long", i+1)
+			}
+			branches[i] = Branch{Workflow: b.Workflow, Input: text}
+		}
+		return &Action{Kind: ActionParallel, StepID: s.ID, Type: s.Type, Branches: branches}, nil
+
 	case StepApproval:
 		text, err := sc.Render(s.Message)
 		if err != nil {
@@ -446,7 +463,7 @@ func (p *Program) leave(st *State, env Env) (failed string, err error) {
 // Settle records that the step record at position finished well.
 func (p *Program) Settle(st *State, stepID string, position int) {
 	st.Open, st.Retries = nil, 0
-	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract {
+	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract || t == StepParallel {
 		if st.Outputs == nil {
 			st.Outputs = map[string]int{}
 		}

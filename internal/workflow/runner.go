@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,8 +31,10 @@ type Advance struct {
 	Write []RunStep
 	// Start, if set, is an execution to create with the records.
 	Start *Start
-	// Child, if set, is a run to create with the records.
-	Child *Run
+	// Child, if set, is a run to create with the records; Children are more,
+	// for a parallel step.
+	Child    *Run
+	Children []Run
 }
 
 // Start is an execution to create.
@@ -293,6 +296,26 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		}
 		row.ChildRunID = child.ID
 		move.Child = &child
+	case ActionParallel:
+		var ids []string
+		for _, b := range action.Branches {
+			child, err := r.childRun(ctx, run, Action{Workflow: b.Workflow, Text: b.Input})
+			if errors.Is(err, ErrInvalid) {
+				row.State, row.Error = StepFailed, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
+				move.Write, move.Children = append(move.Write, row), nil
+				if a, stop := p.Fail(&st, row.ID, row.Error); stop {
+					return r.finish(ctx, move, st, a)
+				}
+				move.Engine = st
+				return r.store.Advance(ctx, move)
+			}
+			if err != nil {
+				return err
+			}
+			ids = append(ids, child.ID)
+			move.Children = append(move.Children, child)
+		}
+		row.ChildRunID = strings.Join(ids, ",")
 	case ActionApproval:
 		// A person decides on this text, so nothing in it may be hidden.
 		row.State, row.Prompt = StepWaiting, text.Reveal(action.Text)
@@ -368,7 +391,7 @@ func (r *Runner) takeBack(ctx context.Context, p *Program, st *State, row RunSte
 // or workflow step.
 func result(rows []RunStep) string {
 	for i := len(rows) - 1; i >= 0; i-- {
-		if t := rows[i].Type; rows[i].State == StepDone && (usesAgent(t) || t == StepWorkflow) {
+		if t := rows[i].Type; rows[i].State == StepDone && (usesAgent(t) || t == StepWorkflow || t == StepParallel) {
 			return rows[i].Output
 		}
 	}
@@ -433,6 +456,9 @@ func (r *Runner) tryAgain(ctx context.Context, move Advance, st State, row RunSt
 func (r *Runner) settle(ctx context.Context, row *RunStep, now time.Time) (settled bool, failure string, harmless bool, err error) {
 	switch row.State {
 	case StepRunning:
+		if row.Type == StepParallel {
+			return r.settleParallel(ctx, row)
+		}
 		if row.Type == StepWorkflow {
 			child, rows, err := r.store.GetRun(ctx, row.ChildRunID)
 			if err != nil {
@@ -693,4 +719,44 @@ func (r *Runner) note(ctx context.Context, key string, e TimerEvent) {
 	if err := r.store.LogTimer(ctx, key, e); err != nil {
 		r.log.Warn("could not record what a timer did", "timer", key, "error", err)
 	}
+}
+
+// settleParallel looks at every run a parallel step started. When all are
+// done, the step's answer is their answers as a JSON list, in branch order.
+// When one failed, the others are stopped and the step fails.
+func (r *Runner) settleParallel(ctx context.Context, row *RunStep) (bool, string, bool, error) {
+	ids := row.ChildRuns()
+	answers := make([]string, len(ids))
+	finishedAll := true
+	for i, id := range ids {
+		child, rows, err := r.store.GetRun(ctx, id)
+		if err != nil {
+			return false, "", false, err
+		}
+		switch child.State {
+		case RunCompleted:
+			answers[i] = result(rows)
+		case RunFailed, RunCancelled:
+			for _, other := range ids {
+				if other == id {
+					continue
+				}
+				if err := r.store.FailRun(ctx, other, "another branch of the parallel step ended"); err != nil && !errors.Is(err, ErrConflict) {
+					return false, "", false, err
+				}
+			}
+			return false, fmt.Sprintf("branch %d ended %s: %s", i+1, child.State, child.Error), false, nil
+		default:
+			finishedAll = false
+		}
+	}
+	if !finishedAll {
+		return false, "", false, nil
+	}
+	out, err := json.Marshal(answers)
+	if err != nil {
+		return false, "", false, err
+	}
+	row.Output = string(out)
+	return true, "", false, nil
 }

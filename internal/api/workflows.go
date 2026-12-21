@@ -506,7 +506,8 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 				step.Options = def.Options
 			}
 		}
-		if st.State == workflow.StepRunning && st.ChildRunID != "" {
+		// A parallel step's runs are opened one by one; it has no one state.
+		if st.State == workflow.StepRunning && st.ChildRunID != "" && st.Type != workflow.StepParallel {
 			child, _, err := h.store.GetRun(r.Context(), st.ChildRunID)
 			if err != nil {
 				h.error(w, err)

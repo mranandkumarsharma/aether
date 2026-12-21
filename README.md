@@ -310,6 +310,8 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
+-   A **parallel** step runs several saved workflows at once and waits for
+    all of them; if one fails, the others are stopped.
 -   A **code** step (Run code, admins only) runs a short Python program on its
     input in a sandbox: no network, no file changes, and it reads only the
     folders its agent may read.

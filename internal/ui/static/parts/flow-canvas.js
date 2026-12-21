@@ -48,6 +48,10 @@ export function summary(step) {
       const kinds = step.options.split("\n").map((o) => o.trim()).filter(Boolean);
       return step.agent && kinds.length ? step.agent + " sorts into " + short(kinds.join(" / "), 40) : "";
     }
+    case "parallel": {
+      const named = step.branches.map((b) => b.workflow).filter(Boolean);
+      return named.length ? "runs " + short(named.join(" + "), 50) + " at once" : "";
+    }
     case "extract": return step.agent && step.fields.trim() ? step.agent + " takes out " + short(step.fields, 40) : "";
     case "workflow": return step.workflow ? "runs " + step.workflow + (step.input ? " with " + short(step.input, 30) : "") : "";
     case "set_variable": return step.name ? step.name + " = " + short(step.value, 40) : "";

@@ -8,6 +8,7 @@ export const FIELDS = {
   tool: ["agent", "tool", "arguments", "retry"],
   classify: ["agent", "input", "options", "name", "retry"],
   extract: ["agent", "input", "fields", "retry"],
+  parallel: ["branches"],
   workflow: ["workflow", "input", "with", "returns"],
   approval: ["message"],
   ask: ["message", "options", "name"],
@@ -30,7 +31,7 @@ export const COMPARISONS = [
 export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
 
 const WORDS = {
-  agent: "task", tool: "tool", classify: "classify", extract: "extract", workflow: "subflow", approval: "approval", ask: "ask", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
+  agent: "task", tool: "tool", classify: "classify", extract: "extract", parallel: "parallel", workflow: "subflow", approval: "approval", ask: "ask", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
   while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
 };
 
@@ -50,6 +51,7 @@ export function newStep(type, id) {
     body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
     cases: type === "switch" ? [{ match: "", steps: [] }, { match: "", steps: [] }] : [], ignore_case: false,
     options: type === "classify" ? "bug\nquestion\nother" : "", fields: type === "extract" ? "name, email" : "",
+    branches: type === "parallel" ? [{ workflow: "", input: "{{input}}" }, { workflow: "", input: "{{input}}" }] : [],
     retry_max: 0, retry_wait: "",
   };
   if (type === "ask") step.name = "answer";
@@ -98,6 +100,7 @@ export function fromDefinition(s) {
   if (s.ignore_case) step.ignore_case = true;
   if (s.options) step.options = s.options.join("\n");
   if (s.fields) step.fields = s.fields.join(", ");
+  if (s.branches) step.branches = s.branches.map((b) => ({ workflow: b.workflow || "", input: b.input || "" }));
   if (s.condition) {
     step.mode = s.condition.any && s.condition.any.length ? "any" : "all";
     step.rows = (s.condition[step.mode] || []).map((c) => ({ ...blankRow(), ...c }));
@@ -151,6 +154,8 @@ export function toDefinition(step) {
     } else if (field === "returns") {
       const names = names_(step.returns);
       if (names.length) out.returns = names;
+    } else if (field === "branches") {
+      out.branches = step.branches.map((b) => ({ workflow: b.workflow, input: b.input }));
     } else if (field === "fields") {
       const names = names_(step.fields);
       if (names.length) out.fields = names;
@@ -225,6 +230,8 @@ export function problem(step) {
     case "tool": return !step.agent ? "Choose an agent" : !step.tool ? "Choose a tool" : "";
     case "classify": return !step.agent ? "Choose an agent" : !step.input.trim() ? "Say what to classify"
       : step.options.split("\n").filter((o) => o.trim()).length < 2 ? "List at least two kinds" : "";
+    case "parallel": return step.branches.length < 2 ? "Add at least two branches"
+      : step.branches.some((b) => !b.workflow) ? "Choose a workflow for each branch" : step.branches.some((b) => !b.input.trim()) ? "Give each branch an input" : "";
     case "extract": return !step.agent ? "Choose an agent" : !step.input.trim() ? "Say what to read" : !names_(step.fields).length ? "Name the fields" : "";
     case "workflow": return step.workflow ? "" : "Choose a workflow";
     case "set_variable": return step.name.trim() ? "" : "Name the variable";
@@ -261,7 +268,7 @@ export function scopes(root, params = []) {
       visit(s.else, locals);
       visit(s.body, [...locals, ...loop]);
       for (const c of s.cases || []) visit(c.steps, locals);
-      if (["agent", "tool", "workflow", "classify", "extract"].includes(s.type)) outputs.push(s.id);
+      if (["agent", "tool", "workflow", "classify", "extract", "parallel"].includes(s.type)) outputs.push(s.id);
       if (["set_variable", "ask", "classify"].includes(s.type) && s.name && !variables.includes(s.name)) variables.push(s.name);
       if (s.type === "extract") for (const f of names_(s.fields)) if (!variables.includes(f)) variables.push(f);
       if (s.type === "workflow") {

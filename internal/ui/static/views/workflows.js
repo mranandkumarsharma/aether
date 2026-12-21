@@ -489,7 +489,9 @@ async function showWorkflowRun(id, sub) {
           step.block && el("span", { class: "muted" }, step.block),
           pill(asking ? "NEEDS_ANSWER" : step.execution_state || step.child_state || step.state), el("span", { class: "grow" }),
           step.execution_id && el("a", { href: "#runs/" + step.execution_id }, "Details"),
-          step.child_run_id && el("a", { href: "#workflows/" + step.child_run_id }, "Open its run")),
+          step.child_run_id && step.type !== "parallel" && el("a", { href: "#workflows/" + step.child_run_id }, "Open its run"),
+          step.type === "parallel" && step.child_run_id && step.child_run_id.split(",").map((id, i) =>
+            el("a", { href: "#workflows/" + id, class: "branchlink" }, "Branch " + (i + 1)))),
         step.state === "SLEEPING" && step.wake_at && el("p", { class: "muted" }, "Sleeping until " + new Date(step.wake_at).toLocaleString()),
         step.error && el("p", { class: "muted" }, step.error),
         (step.type === "approval" || step.type === "ask") && step.prompt && el("pre", {}, step.prompt),
@@ -503,6 +505,7 @@ async function showWorkflowRun(id, sub) {
         step.type === "agent" && step.output && markdown(step.output),
         step.type === "classify" && step.output && el("p", {}, "Kind: ", el("strong", {}, step.output)),
         step.type === "extract" && step.output && el("pre", {}, step.output),
+        step.type === "parallel" && step.output && el("ol", { class: "branches" }, JSON.parse(step.output).map((a) => el("li", {}, markdown(a)))),
         (step.type === "tool" || step.type === "workflow") && step.output && el("pre", {}, step.output));
     })),
     variables.length ? folding(run.id + "-variables", { class: "more" }, "Variables",

@@ -236,7 +236,7 @@ secret, `409` while it is switched off, `413` over 256 KiB, `400` if not text, a
 `429` with `Retry-After` while the last run it started is still going.
 
 A folder trigger is `{id, type: "folder", folder, pattern?, enabled?}`. `folder`
-is a full path, which need not exist yet; `pattern`, such as `*.pdf`, matches
+is a full path (one starting `~/` is taken from the home folder when saved), which need not exist yet; `pattern`, such as `*.pdf`, matches
 names ignoring capitals. About every 5 seconds it starts a run for each new file,
 with the file's full path as the input, at most 5 at a look. Folders, links,
 hidden files, and partial downloads (`.crdownload`, `.download`, `.part`,

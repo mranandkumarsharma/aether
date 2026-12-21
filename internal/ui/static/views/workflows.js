@@ -9,6 +9,7 @@ import { api, canBuild, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, forget, refresh, route } from "../core/page.js";
 import { ago, finished, pill } from "../parts/words.js";
 import { agents } from "../parts/agents.js";
+import { TEMPLATES } from "../parts/templates.js";
 import { answerBox, approvalCard } from "../parts/approvals.js";
 import { editorContext, newTrigger, stepFields, triggerActivity, triggerEditor, tryPanel } from "../parts/step-editor.js";
 import { describeChanges, versionsPanel } from "../parts/versions.js";
@@ -608,10 +609,25 @@ function runsTable(runs, withWorkflow) {
 
 // Every workflow, as rows to scan: what it does, what starts it, how it went.
 // Its runs are in History, under Workflow runs.
+// Templates as cards; one opens in the builder, with the first agent in it.
+function templateCards(agentList) {
+  return el("section", { class: "templates" },
+    el("h3", {}, "Start from a template"),
+    el("div", { class: "tgrid" }, TEMPLATES.map((t) => {
+      const card = button("", { class: "tcard", "data-template": t.key });
+      card.append(el("span", { class: "tint workflow" }, icon(t.icon, 16)),
+        el("span", { class: "words" }, el("strong", {}, t.title), el("span", { class: "muted" }, t.about)));
+      card.addEventListener("click", () => openAsNew(t.make(agentList[0] ? agentList[0].name : ""),
+        "From the template “" + t.title + "”. Check each step's agent and words, then save." +
+        (t.make("").triggers.length ? " Its trigger is off until you switch it on." : "")));
+      return card;
+    })));
+}
+
 async function workflowIndex(workflows) {
-  const [{ runs }, stats] = await Promise.all([api("GET", "/v1/workflow-runs?summary=true&limit=100"), api("GET", "/v1/stats")]);
+  const [{ runs }, stats, agentList] = await Promise.all([api("GET", "/v1/workflow-runs?summary=true&limit=100"), api("GET", "/v1/stats"), agents()]);
   if (route().view !== "workflows" || route().id) return;
-  draw(detail, ["wf-index", workflows.map((w) => [w.id, w.version, w.triggers.filter((t) => t.enabled).length]),
+  draw(detail, ["wf-index", agentList.map((a) => a.name), workflows.map((w) => [w.id, w.version, w.triggers.filter((t) => t.enabled).length]),
     runs.map((r) => [r.id, r.state, ago(r.created_at)]), stats.workflows], () => {
     const head = pageTitle("workflow", "workflow", "Workflows", [fact(workflows.length, workflows.length === 1 ? "workflow" : "workflows"),
       fact(workflows.reduce((n, w) => n + w.triggers.filter((t) => t.enabled).length, 0), "triggers on"),
@@ -623,7 +639,7 @@ async function workflowIndex(workflows) {
         el("h2", {}, "No workflows yet"),
         el("p", {}, "Chain agents into steps, branch, repeat, wait, and stop for your approval wherever you like."),
         el("div", { class: "actions" }, el("a", { class: "button", href: "#workflows/new" }, "Build a workflow"),
-          runs.length > 0 && el("a", { class: "button quiet", href: "#runs/workflows" }, "Earlier runs"))));
+          runs.length > 0 && el("a", { class: "button quiet", href: "#runs/workflows" }, "Earlier runs"))), templateCards(agentList));
     }
     return el("div", { class: "page" }, head,
       el("section", { class: "card flush wflist" }, workflows.map((w) => {
@@ -640,7 +656,7 @@ async function workflowIndex(workflows) {
               on.map((t) => el("span", { class: "chip" }, icon(triggerLook(t)[0], 12), capital(describeTrigger(t)))))),
           el("div", { class: "lastrun" }, last ? [pill(last.state), el("span", { class: "muted" }, ago(last.created_at))] : el("span", { class: "muted" }, "Not run yet"),
             s && el("div", { class: "usage" }, strip(s.recent), el("span", { class: "muted" }, s.runs + (s.runs === 1 ? " run" : " runs") + ", 30 days"))));
-      })));
+      })), templateCards(agentList));
   });
 }
 

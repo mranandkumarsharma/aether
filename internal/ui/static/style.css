@@ -781,3 +781,10 @@ kbd { font:11px ui-monospace, Menlo, monospace; padding:1px 6px; border-radius:5
 ul.memories { margin:0; padding-left:18px; } ul.memories li { margin:4px 0; }
 .agentcard .actions .quiet { box-shadow:none; }
 .showmore { display:flex; justify-content:center; padding:12px; border-top:1px solid var(--line); }
+.templates { margin-top:26px; }
+.tgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:10px; }
+.tcard { display:flex; align-items:flex-start; gap:12px; padding:14px; text-align:left; justify-content:flex-start; border-radius:12px; height:auto; white-space:normal; background:var(--panel); }
+.tcard:hover:not(:disabled) { border-color:var(--accent); background:var(--panel); }
+.tcard .tint { display:inline-grid; place-items:center; width:32px; height:32px; border-radius:9px; flex:none; }
+.tcard .words { display:flex; flex-direction:column; gap:3px; font-weight:400; }
+.tcard .words .muted { font-size:12.5px; line-height:1.4; }

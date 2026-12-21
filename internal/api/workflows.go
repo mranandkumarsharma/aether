@@ -257,6 +257,12 @@ func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
+	// A folder may be written from the home folder, as ~/Downloads.
+	for i := range req.Triggers {
+		if req.Triggers[i].Folder != "" {
+			req.Triggers[i].Folder = expandHome(req.Triggers[i].Folder)
+		}
+	}
 	if err := h.memberMayTrigger(r.Context(), callerOf(r), req.Triggers); err != nil {
 		h.fail(w, http.StatusForbidden, "forbidden", err.Error())
 		return

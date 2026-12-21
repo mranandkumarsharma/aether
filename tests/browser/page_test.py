@@ -480,6 +480,25 @@ def section_12(t):
     expect(page.get_by_role("link", name="Build a workflow")).to_be_visible()
 
 
+
+@section("every workflow template opens in the builder and saves")
+def templates(t):
+    t.agents("echoer")
+    page, base = t.page, t.base
+    for i in range(6):
+        page.goto(base + "#workflows")
+        cards = page.locator(".tcard")
+        expect(cards).to_have_count(6)
+        cards.nth(i).click()
+        expect(page.get_by_text("From the template")).to_be_visible()
+        page.get_by_role("button", name="Save workflow").click()
+        expect(page.get_by_text("Saved, version 1")).to_be_visible()
+        saved = t.api("/v1/workflows")["workflows"]
+        assert len(saved) == 1 and all(s.get("agent") in (None, "echoer") for s in saved[0]["steps"]), saved
+        assert not any(tr.get("enabled") for tr in saved[0]["triggers"]), saved
+        page.get_by_role("button", name="Delete", exact=True).click()
+        expect(page).to_have_url(base + "#workflows")
+
 @section("branch, loop, and approval built on the canvas and run")
 def section_13(t):
     t.agents("echoer")

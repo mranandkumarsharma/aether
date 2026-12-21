@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -376,5 +378,21 @@ func TestEveryVersionOfAWorkflowCanBeListed(t *testing.T) {
 	}
 	if rec := call(h, "GET", "/v1/workflows/none/versions", "secret", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("a missing workflow = %d", rec.Code)
+	}
+}
+
+func TestAFolderTriggerMayStartAtHome(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`)
+	flow := decodeAs[Workflow](t, call(h, "PUT", "/v1/workflows", "secret",
+		`{"name":"f","steps":[{"id":"do","type":"agent","agent":"e","input":"{{input}}"}],
+		  "triggers":[{"id":"folder1","type":"folder","folder":"~/Documents/new_folder"}]}`), http.StatusOK)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := flow.Triggers[0].Folder, filepath.Join(home, "Documents", "new_folder"); got != want {
+		t.Errorf("folder = %q, want %q", got, want)
 	}
 }

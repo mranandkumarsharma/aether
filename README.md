@@ -492,12 +492,27 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
 
 ## Current limitations
 
--   Each execution starts a new session; earlier runs are not carried over.
--   Model replies arrive whole; only execution events are streamed.
--   `run` still polls; use `execution watch` to follow events.
--   No built-in tool can delete files or run commands you did not write.
--   macOS only. Not security reviewed, there is no installer, and the database
-    is not encrypted.
--   Approvals do not expire.
--   Agents cannot be updated or deleted, and history is never pruned.
--   The agent list and the execution queue are not paginated or capped.
+-   macOS only: the sandbox (`sandbox-exec`), the Keychain, and notifications
+    are macOS features. Apple marks `sandbox-exec` deprecated; if it goes away,
+    commands, Python tools, MCP servers, and code steps are refused rather than
+    run without it.
+-   Sandboxed programs still run as you. They cannot touch Aether's data or
+    where credentials are kept, and write only where allowed, but commands,
+    Python tools, and MCP servers may read your other files. Network access for
+    MCP servers, and for Python tools whose agent may use web sites, cannot be
+    narrowed to particular sites.
+-   No independent security review by a person has been done; two AI reviews
+    have. The database is not encrypted; its folder is readable only by you.
+-   Two-step sign-in guards password sign-ins. `aether ui` on this Mac, and the
+    command line through the local socket, sign the owner in without it.
+-   Approvals do not expire. `notify` needs no approval, by design, so that
+    unattended workflows can use it.
+-   Timers and folder triggers run only while Aether does, and do not catch up
+    on times missed.
+-   Workflows are blocks, not a graph: conditions are comparisons, never code,
+    and a parallel step runs whole saved workflows side by side, not steps
+    inside one run.
+-   Lists give at most 5,000 items at a time; History asks for more as you go.
+-   There is no installer: build from source; `aether service install` keeps
+    the daemon running.
+-   `aether eval` has not yet been run against real models.

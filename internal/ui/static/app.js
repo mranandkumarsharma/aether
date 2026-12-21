@@ -13,6 +13,7 @@ import { showAudit } from "./views/audit.js";
 import { showChat, showChatList } from "./views/chat.js";
 import { showInbox } from "./views/inbox.js";
 import { updateNav } from "./views/nav.js";
+import { installPalette } from "./views/palette.js";
 
 const views = {
   home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections,
@@ -55,4 +56,5 @@ document.getElementById("signout").addEventListener("click", async () => {
   refresh();
 });
 
+installPalette();
 signIn().then(() => start(showCurrent));

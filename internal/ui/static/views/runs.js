@@ -11,6 +11,7 @@ import { approvalCard } from "../parts/approvals.js";
 import { applyFilter, filterTabs, nothingMatches } from "../parts/filter.js";
 import { cleanupCard } from "../parts/cleanup.js";
 import { icon } from "../parts/icons.js";
+import { historySearch } from "../parts/search.js";
 import { compact, duration, fact, idWithCopy, pageTitle, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
 // Where a run came from: a chat, a workflow run, or on its own. A run that is
@@ -27,17 +28,16 @@ const hrefOf = (x) => (fromOf(x) ? fromOf(x).href(x.source) : "#runs/" + x.id);
 // it to one kind; one search box asks the daemon, which looks in every message
 // of a chat, every step of a workflow run, and a run's task, answer, and agent.
 const KINDS = [["all", "All"], ["chats", "Chats"], ["workflows", "Workflow runs"], ["direct", "Single runs"]];
-let search = "";
 // Whether the chats shown are the archived ones in place of the others.
 let archived = false;
 let typing;
 
 function searchBox() {
   const box = el("input", { type: "search", class: "search", placeholder: "Search chats, runs, answers…", "aria-label": "Search history", autocomplete: "off" });
-  box.value = search;
+  box.value = historySearch.text;
   box.addEventListener("input", () => {
     clearTimeout(typing);
-    typing = setTimeout(() => { search = box.value.trim(); refresh(); }, 250);
+    typing = setTimeout(() => { historySearch.text = box.value.trim(); refresh(); }, 250);
   });
   return box;
 }
@@ -95,6 +95,7 @@ export async function showRuns(id) {
   const all = await agents();
   const kind = KINDS.some(([key]) => key === id) ? id : id ? "" : "all";
   if (!kind) return showRun(id, all);
+  const search = historySearch.text;
   const q = search ? "q=" + enc(search) + "&" : "";
   const [chats, flowRuns, direct] = await Promise.all([
     api("GET", "/v1/chats?" + q + (archived ? "archived=true" : "")).then((r) => r.chats),

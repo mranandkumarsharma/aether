@@ -358,6 +358,42 @@ def needs_you(t):
     expect(count).to_be_hidden()
     assert open(work + "/inbox.txt").read() == "approved from Needs you"
 
+
+@section("⌘K goes to an agent or a chat, or searches History")
+def palette(t):
+    t.agents("rememberer", "echoer")
+    t.chat_recall("my name is Ana")
+    page, base = t.page, t.base
+    page.goto(base + "#home")
+    box = page.get_by_label("Search Aether")
+    rows = page.locator(".pal-row")
+    page.keyboard.press("Control+k")
+    page.keyboard.type("echo")
+    expect(rows.first).to_contain_text("echoer")
+    expect(rows.first).to_contain_text("Agent")
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(re.compile(r"#agents/"))
+    expect(box).to_have_count(0)
+    # The button in the sidebar opens it too; Escape closes it.
+    page.get_by_role("button", name=re.compile(r"^Search")).click()
+    expect(box).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(box).to_have_count(0)
+    page.keyboard.press("Control+k")
+    page.keyboard.type("Ana")
+    expect(rows.filter(has_text="my name is Ana")).to_contain_text("Chat")
+    page.keyboard.press("Enter")
+    expect(page.locator(".chathead h1")).to_contain_text("my name is Ana")
+    # Words nothing is named after search History, which opens searching.
+    page.keyboard.press("Control+k")
+    page.keyboard.type("heard")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("Search History")
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(re.compile(r"#runs$"))
+    expect(page.get_by_label("Search history")).to_have_value("heard")
+    expect(page.locator(".timeline a.hrow")).to_have_count(1)
+
 @section("quiet when finished or hidden")
 def section_11(t):
     t.agents("echoer")

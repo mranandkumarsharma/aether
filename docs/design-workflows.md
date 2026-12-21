@@ -438,7 +438,8 @@ trigger, the parent run and its depth),
 
 ## 11. Left out
 
-`go_back`, and parallel branches of steps inside one run. (Webhook and folder
-triggers, web requests and notifications as tool steps, classify, extract, and
-code steps, and parallel runs of whole workflows were added later.) Each can be added on this design; none is
-needed for it to work.
+`go_back`, and parallel branches of steps inside one run. Each could be added
+on this design; none is needed for it to work. (Added later: webhook and
+folder triggers, after triggers, web requests and notifications as tool steps,
+classify, extract, code, data and file-wait steps, and parallel runs of whole
+workflows.)

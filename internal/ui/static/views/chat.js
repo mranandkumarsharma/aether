@@ -164,16 +164,16 @@ function turnView(x, more, agentName) {
 // server, so that what you type survives an answer arriving meanwhile.
 const opened = new Set();
 const panels = new Map();
-function settingsPanel(chat, agent, offered) {
-  const key = [chat.id, chat.model, chat.notes, chat.title, offered.map((m) => m.id + m.ready)].join("\n");
+function settingsPanel(chat, agent) {
+  const key = [chat.id, chat.model, chat.notes, chat.title].join("\n");
   const known = panels.get(chat.id);
   if (known && known.key === key) return known.node;
-  const node = buildPanel(chat, agent, offered);
+  const node = buildPanel(chat, agent);
   panels.set(chat.id, { key, node });
   return node;
 }
 
-function buildPanel(chat, agent, offered) {
+function buildPanel(chat, agent) {
   const notes = filled(area(4, "Answer in short bullet points. Reply in Hindi. You are reviewing my resume…"), chat.notes || "");
   notes.setAttribute("aria-label", "Instructions for this chat");
   const title = filled(textBox("Title"), chat.title);
@@ -279,8 +279,6 @@ export async function showChat(id) {
     refresh();
   }, busy);
   const showing = opened.has(chat.id);
-  // The models are asked for only while the settings are open.
-  const offered = showing ? await models() : [];
   const sliders = button("", { class: "iconbtn" + (showing ? " on" : ""), "aria-label": "Customise this chat", title: "Customise this chat", "aria-expanded": String(showing) });
   sliders.append(icon("sliders", 17));
   sliders.addEventListener("click", () => {
@@ -317,7 +315,7 @@ export async function showChat(id) {
       throw error;
     }
   });
-  const signature = [chat, busy, turns.map((x) => [x.id, x.state, (x.output || "").length]), more.map((m) => [m.calls.length, m.approvals.length]), showing, offered.map((m) => m.id + m.ready)];
+  const signature = [chat, busy, turns.map((x) => [x.id, x.state, (x.output || "").length]), more.map((m) => [m.calls.length, m.approvals.length]), showing];
   draw(detail, ["chat", signature], () => el("div", { class: "chat" },
     el("div", { class: "chathead" },
       avatar(name, true),
@@ -326,7 +324,7 @@ export async function showChat(id) {
           chat.notes ? el("span", { class: "chip" }, "custom instructions") : null,
           chat.archived ? el("span", { class: "chip" }, "archived") : null)),
       shelve, remove, sliders),
-    showing && settingsPanel(chat, agent, offered),
+    showing && settingsPanel(chat, agent),
     el("div", { class: "chatscroll" }, el("div", { class: "turns" }, turns.map((x, i) => turnView(x, more[i], name)))),
     box));
   stickToEnd();

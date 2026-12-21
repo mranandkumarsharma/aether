@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -82,5 +83,26 @@ func TestDeletingAChatCanForgetWhatItSaved(t *testing.T) {
 	}
 	if err := s.DeleteChat(ctx, forgotten, true); !errors.Is(err, execution.ErrNotFound) {
 		t.Errorf("second delete = %v", err)
+	}
+}
+
+func TestOldChatsKeepTheModelTheyBeganWith(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "aether.db"))
+	a, x := seed(t, s)
+	// A chat from before models were fixed: no model of its own.
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET chat = 1, model = '' WHERE id = ?`, x.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	sql, err := os.ReadFile("../../../migrations/0023_chat_model_fixed.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetSession(ctx, x.SessionID)
+	if err != nil || got.Model != a.Model {
+		t.Errorf("model = %q, want %q (%v)", got.Model, a.Model, err)
 	}
 }

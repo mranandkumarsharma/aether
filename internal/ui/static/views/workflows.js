@@ -273,6 +273,8 @@ function stepPanel(context, step) {
   });
   const handler = el("input", { type: "checkbox", checked: step.handler, "aria-label": "Handle a failure" });
   handler.addEventListener("change", () => mutate(() => { step.handler = handler.checked; }));
+  const undo = el("input", { type: "checkbox", checked: step.undoing, "aria-label": "Undo if the run fails later" });
+  undo.addEventListener("change", () => mutate(() => { step.undoing = undo.checked; }));
   const at = locate(draft.steps, step.uid);
   return el("div", { class: "panel step " + kind.category + " " + step.type },
     panelHead(kind.category, kind.icon, kind.name, kind.description),
@@ -280,6 +282,8 @@ function stepPanel(context, step) {
     stepFields(context, step),
     (step.type === "agent" || step.type === "tool") && tryPanel(context, step),
     el("label", { class: "inline handler" }, handler, "If this step fails, run other steps instead (the error is {{vars.error}})"),
+    ["agent", "tool", "workflow"].includes(step.type) && el("label", { class: "inline handler" }, undo,
+      "If the run fails after this step, undo it with other steps (such as deleting what it made); undo steps run the latest first"),
     el("div", { class: "actions stepactions" },
       button([icon("copy", 14), " Duplicate step"], { onclick: () => duplicate(step.uid), title: "Duplicate (⌘D)" }),
       button([icon("up", 14), " Up"], { onclick: () => shift(step.uid, -1), disabled: at.index === 0, title: "Move up" }),
@@ -523,7 +527,7 @@ async function showWorkflowRun(id, sub) {
         el("div", { class: "stephead" }, el("span", { class: "number" }, String(i + 1)), el("strong", {}, step.id),
           step.block && el("span", { class: "muted" }, step.block),
           pill(asking ? "NEEDS_ANSWER" : step.execution_state || step.child_state || step.state), el("span", { class: "grow" }),
-          step.started_at && el("span", { class: "muted steptime", title: "Started " + new Date(step.started_at).toLocaleString() },
+          step.started_at && el("span", { class: "steptime", title: "Started " + new Date(step.started_at).toLocaleString() },
             step.finished_at ? duration(new Date(step.finished_at) - new Date(step.started_at)) : tookOrGoing(step.started_at, null, false)),
           step.execution_id && el("a", { href: "#runs/" + step.execution_id }, "Details"),
           step.child_run_id && step.type !== "parallel" && el("a", { href: "#workflows/" + step.child_run_id }, "Open its run"),
@@ -707,7 +711,7 @@ async function workflowIndex(workflows) {
 
 // The steps of a workflow as an outline, after its trigger: what it does,
 // without the editor around it.
-const BRANCHES = [["then", "If yes"], ["else", "If no"], ["body", "Each time"], ["on_error", "If it fails"]];
+const BRANCHES = [["then", "If yes"], ["else", "If no"], ["body", "Each time"], ["on_error", "If it fails"], ["undo", "Undo, if the run fails later"]];
 // An approval's else block runs when it is denied.
 const branchLabel = (s, key, label) => (s.type === "approval" && key === "else" ? "If denied" : label);
 

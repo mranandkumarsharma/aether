@@ -1,8 +1,13 @@
-"""Drives every screen of the web page in Chrome against a throwaway daemon.
+"""Drives every screen of the web page in Chrome against throwaway daemons.
 
-It uses the test models, so it needs no API key and makes no model calls. Run:
+It uses the test models, so it needs no API key and makes no model calls. Each
+section starts its own daemon and its own Chrome, and makes what it needs
+through the API, so any section can run alone. Run:
 
-    uv run --no-project --python 3.12 --with playwright==1.66.0 python tests/browser/page_test.py
+    uv run --no-project --python 3.12 --with playwright==1.66.0 python tests/browser/page_test.py [--list] [section ...]
+
+A section is picked by its number or by part of its name: `page_test.py 7 chat`.
+With none named, every section runs.
 """
 
 import json
@@ -15,12 +20,887 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+# Agents with test models, so that runs need no network. A function of the
+# work folder, which some of them may read or change.
+AGENTS = {
+    "assistant": lambda work: {"model": "fake:echo", "tools": ["read_file"], "allowed_paths": [work]},
+    "writer": lambda work: {"model": "fake:call-write_file", "tools": ["write_file"], "write_paths": [work]},
+    "echoer": lambda work: {"model": "fake:echo", "tools": []},
+    "typist": lambda work: {"model": "fake:stream-4s", "tools": []},
+    "rememberer": lambda work: {"model": "fake:recall", "tools": []},
+    "noter": lambda work: {"model": "fake:call-remember", "tools": ["remember"]},
+}
+
+SECTIONS = []
+
+
+def section(name):
+    def add(fn):
+        SECTIONS.append((name, fn))
+        return fn
+    return add
+
+
+class Test:
+    """What a section works with: the page, its addresses, and helpers."""
+
+    def __init__(self, page, url, work):
+        self.page, self.url, self.work = page, url, work
+        self.base = url.split("#")[0]
+
+    def call(self, method, path, body=None):
+        """Calls the API with the page's session."""
+        return self.page.evaluate("""async ([method, path, body]) => {
+            const r = await fetch(path, { method, body: body === null ? undefined : JSON.stringify(body),
+                headers: { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } });
+            if (!r.ok) throw new Error(method + " " + path + ": " + r.status + " " + await r.text());
+            return r.status === 204 ? null : r.json();
+        }""", [method, path, body])
+
+    def api(self, path):
+        return self.call("GET", path)
+
+    def agents(self, *names):
+        for name in names:
+            self.call("PUT", "/v1/agents", {"name": name, "instructions": "x", **AGENTS[name](self.work)})
+
+    def run(self, agent, text):
+        """Starts a run on its own, as the API or the command line would, and opens its page."""
+        found = next(a for a in self.api("/v1/agents")["agents"] if a["name"] == agent)
+        made = self.call("POST", "/v1/agents/" + found["id"] + "/executions", {"input": text})
+        self.page.goto(self.base + "#runs/" + made["id"])
+
+    def chat_recall(self, *messages):
+        """Starts a chat with rememberer, which repeats every message so far."""
+        page = self.page
+        page.goto(self.base + "#chat")
+        expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+        pick = page.get_by_label("Agent to chat with")
+        pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
+        for i, text in enumerate(messages):
+            page.get_by_label("Message").fill(text)
+            page.keyboard.press("Enter")
+            expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: " + " | ".join(messages[:i + 1]))
+
+    def note(self):
+        """The file the tool steps read."""
+        pathlib.Path(self.work, "note.txt").write_text("from the page")
+
+    def tooled(self):
+        """A workflow that reads the note with a tool step and passes it on."""
+        self.call("PUT", "/v1/workflows", {"name": "tooled", "steps": [
+            {"id": "task1", "type": "agent", "agent": "echoer", "input": "warm up"},
+            {"id": "tool1", "type": "tool", "agent": "assistant", "tool": "read_file", "arguments": {"path": "work/note.txt"}},
+            {"id": "task2", "type": "agent", "agent": "echoer", "input": "it says: {{steps.tool1.output}}"}]})
+
+    def accounts(self):
+        """An admin, ana, and a member, bo."""
+        self.call("POST", "/v1/users", {"name": "ana", "password": "ana has a long password", "role": "admin"})
+        self.call("POST", "/v1/users", {"name": "bo", "password": "bo has a long password", "role": "member"})
+
+    def add_step(self, key, lane="Steps", at=-1):
+        """Opens a + on the canvas, in the lane with that name, and picks a kind of step."""
+        page = self.page
+        shown = page.locator(".inspector").get_attribute("data-selected")
+        page.get_by_role("group", name=lane, exact=True).locator(":scope > .slot .plus").nth(at).click()
+        page.locator(f'.picker-pop .option[data-key="{key}"]').click()
+        # The new step's settings replace what was shown before.
+        expect(page.locator(".inspector")).not_to_have_attribute("data-selected", shown)
+
+    def run_it(self, text):
+        """Opens the workflow's own settings, where it is run, and runs it."""
+        page = self.page
+        page.get_by_role("button", name="Run", exact=True).click()
+        page.get_by_placeholder("Input for this run").fill(text)
+        page.get_by_role("button", name="Run workflow").click()
+
+
+@section("signed in; empty Home screen")
+def section_1(t):
+    page = t.page
+    # The page opens on Home, which with no agents asks for one.
+    expect(page).to_have_url(re.compile(r"#home$"))
+    expect(page.get_by_role("heading", name="No agents yet")).to_be_visible()
+
+
+@section("created an agent with the form; a chat with it is ready")
+def section_2(t):
+    page, work = t.page, t.work
+
+    # Create an agent with the form, then edit it.
+    page.get_by_role("link", name="Create an agent").click()
+    # Only models with a key can be chosen; under test that is the stand-in.
+    model = page.get_by_label("Model", exact=True)
+    expect(model.locator("option:checked")).to_have_text("Test · echo")
+    expect(model.locator("option", has_text="Groq")).to_be_disabled()
+    expect(model.locator("option", has_text="Groq")).to_contain_text("no key")
+    page.locator(".field:has-text('Folder it works in') textarea").fill(work)
+    page.get_by_text("Read web pages").click()
+    expect(page.get_by_text("Web sites it may use")).to_be_visible()
+    page.get_by_text("Read web pages").click()
+    expect(page.get_by_text("Web sites it may use")).to_be_hidden()
+    page.get_by_role("button", name="Create agent").click()
+    expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+    expect(page.get_by_label("Agent to chat with").locator("option:checked")).to_contain_text("assistant")
+
+
+@section("agent details, edit, and its versions")
+def section_3(t):
+    t.agents("assistant")
+    page, base = t.page, t.base
+    page.goto(base + "#agents")
+    page.get_by_role("link", name="Details").first.click()
+    expect(page.get_by_role("heading", name="May read")).to_be_visible()
+    page.get_by_role("link", name="Edit", exact=True).click()
+    page.get_by_text("More options").click()
+    page.locator(".field:has-text('Instructions') textarea").fill("Be brief.")
+    page.get_by_role("button", name="Save changes").click()
+    # The edit is a new version; the agent's page lists both.
+    expect(page.locator("table.data tr", has_text="current")).to_contain_text("v2")
+    expect(page.locator("table.data tbody tr")).to_have_count(2)
+
+
+@section("a run, formatted answer, events; HTML stays text")
+def section_4(t):
+    t.agents("echoer")
+    page, run = t.page, t.run
+    run("echoer", "hi\n\n## Title\n\n- **bold** and `code`\n\n| a | b |\n|---|---|\n| 1 | <img src=x> |")
+    expect(page.locator(".md strong")).to_have_text("bold")
+    expect(page.locator(".md table td").nth(1)).to_have_text("<img src=x>")
+    assert page.locator("#detail img").count() == 0
+    page.get_by_text("Technical details").click()
+    expect(page.locator("table.events tr").first).to_be_visible()
+
+
+@section("a chat remembers earlier turns and has settings of its own")
+def section_5(t):
+    t.agents("rememberer")
+    page, base = t.page, t.base
+    # Chat: talk with an agent turn by turn. It hears what was said
+    # before, and the sliders change this chat only.
+    page.goto(base + "#chat")
+    expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+    pick = page.get_by_label("Agent to chat with")
+    pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
+    page.get_by_label("Message").fill("my name is Ana")
+    page.keyboard.press("Enter")
+    expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: my name is Ana")
+    page.get_by_label("Message").fill("what is my name?")
+    page.keyboard.press("Enter")
+    expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: my name is Ana | what is my name?")
+    expect(page.locator("#list .item.on")).to_contain_text("my name is Ana")
+    page.get_by_role("button", name="Customise this chat").click()
+    page.get_by_label("Instructions for this chat").fill("Answer in French.")
+    page.get_by_role("button", name="Save").click()
+    expect(page.locator(".chathead .chip")).to_have_text("custom instructions")
+    # The chat's own model and notes are used, and the agent stays as it
+    # is. A test model that repeats its instructions shows both; no real
+    # model is ever asked.
+    page.evaluate("""async () => {
+        const id = location.hash.split("/")[1];
+        const r = await fetch("/v1/chats/" + id, { method: "PATCH", body: JSON.stringify({ model: "fake:instructions" }),
+            headers: { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } });
+        if (!r.ok) throw new Error(await r.text());
+    }""")
+    page.get_by_label("Message").fill("bonjour")
+    page.keyboard.press("Enter")
+    expect(page.locator(".msg.theirs .bubble").last).to_contain_text("Answer in French.")
+
+
+@section("a chat turn asks for approval in the chat")
+def section_6(t):
+    t.agents("noter")
+    page, base = t.page, t.base
+    # A turn that needs approval asks in the chat, and goes on once approved.
+    page.goto(base + "#chat")
+    pick = page.get_by_label("Agent to chat with")
+    pick.select_option(pick.locator("option", has_text="noter").get_attribute("value"))
+    page.get_by_label("Message").fill('{"fact": "the user is Ana"}')
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("heading", name=re.compile(r"^Allow this\?"))).to_be_visible()
+    expect(page.locator(".card.attention pre")).to_contain_text("the user is Ana")
+    # Approve works only after it has been on screen for a moment.
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Approve").click()
+    expect(page.locator(".msg.theirs .bubble").last).to_be_visible()
+    expect(page.get_by_role("button", name="Approve")).to_have_count(0)
+
+
+@section("History: a tab for each kind, each with its own search")
+def section_7(t):
+    t.agents("rememberer", "echoer")
+    t.chat_recall("my name is Ana", "what is my name?")
+    t.run("echoer", "a run on its own")
+    page, base = t.page, t.base
+    # History keeps a tab for each kind: chats, workflow runs, runs on their
+    # own. A tab searches only its own kind, inside every message.
+    page.goto(base + "#runs")
+    expect(page.get_by_role("heading", name="History")).to_be_visible()
+    expect(page.locator(".pagetab.on")).to_contain_text("Chats")
+    rows = page.locator("table.data tbody tr")
+    expect(rows.filter(has_text="my name is Ana")).to_have_count(1)
+    page.get_by_label("Search chats").fill("what is my")
+    expect(rows).to_have_count(1)
+    expect(rows.first.locator(".snippet")).to_contain_text("what is my name")
+    page.get_by_label("Search chats").fill("zzz-no-chat-has-this")
+    expect(page.get_by_text("No chat has that.")).to_be_visible()
+    page.get_by_label("Search chats").fill("what is my")
+    rows.first.click()
+    expect(page.locator(".chathead h1")).to_contain_text("my name is Ana")
+    page.goto(base + "#runs/direct")
+    expect(page.locator(".runtable a.item").first).to_have_attribute("href", re.compile(r"^#runs/exec_"))
+    expect(page.locator(".runtable")).not_to_contain_text("my name is Ana")
+
+
+@section("a chat can be archived, brought back, and deleted")
+def section_8(t):
+    t.agents("rememberer")
+    t.chat_recall("my name is Ana")
+    page, base = t.page, t.base
+    # A chat can be archived, found again in History, brought back, and
+    # deleted with its messages.
+    page.goto(base + "#chat")
+    expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+    pick = page.get_by_label("Agent to chat with")
+    pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
+    page.get_by_label("Message").fill("a chat to put away")
+    page.keyboard.press("Enter")
+    expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: a chat to put away")
+    page.get_by_role("button", name="Archive this chat").click()
+    expect(page.locator(".chathead .chip", has_text="archived")).to_be_visible()
+    expect(page.locator("#list .item", has_text="a chat to put away")).to_have_count(0)
+    page.goto(base + "#runs")
+    expect(page.get_by_role("heading", name="History")).to_be_visible()
+    page.get_by_label("Search chats").fill("")
+    rows = page.locator("table.data tbody tr")
+    expect(rows.filter(has_text="my name is Ana")).to_have_count(1)
+    expect(rows.filter(has_text="a chat to put away")).to_have_count(0)
+    page.get_by_role("button", name="Archived").click()
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("a chat to put away")
+    rows.first.click()
+    expect(page.locator(".chathead h1")).to_contain_text("a chat to put away")
+    page.get_by_role("button", name="Unarchive this chat").click()
+    expect(page.locator("#list .item", has_text="a chat to put away")).to_have_count(1)
+    page.get_by_role("button", name="Delete this chat").click()
+    expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+    expect(page.locator("#list .item", has_text="a chat to put away")).to_have_count(0)
+    expect(page.locator("#list .item", has_text="my name is Ana")).to_have_count(1)
+    page.goto(base + "#runs")
+    expect(page.get_by_text("No archived chats.")).to_be_visible()
+    page.get_by_role("button", name="Archived").click()
+    expect(rows.filter(has_text="my name is Ana")).to_have_count(1)
+
+
+@section("the answer appears as it is written")
+def section_9(t):
+    t.agents("typist")
+    page, run = t.page, t.run
+    # An answer appears while it is still being written.
+    run("typist", "one two three four five six seven eight")
+    answer = page.locator("#partial .md")
+    expect(answer).to_contain_text("one")
+    assert "eight" not in answer.inner_text()
+    expect(page.locator(".pagehead .pill")).to_have_text("Thinking")
+    expect(page.locator(".pagehead .pill")).to_have_text("Done", timeout=15000)
+    expect(page.locator(".md")).to_have_text("echo: one two three four five six seven eight")
+    expect(page.locator("#partial")).to_have_count(0)
+
+
+@section("approval, file written, tool details")
+def section_10(t):
+    t.agents("writer")
+    page, work, run = t.page, t.work, t.run
+    run("writer", json.dumps({"path": "work/note.txt", "content": "from the page"}))
+    expect(page.get_by_text("Allow this? Write a file")).to_be_visible()
+    # Buttons that answer a question work only after a moment on screen.
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Approve").click()
+    expect(page.locator(".pagehead .pill")).to_have_text("Done")
+    assert open(work + "/note.txt").read() == "from the page"
+    page.locator("details.tool summary").click()
+    expect(page.locator("details.tool pre")).to_contain_text("Request:")
+
+
+@section("quiet when finished or hidden")
+def section_11(t):
+    t.agents("echoer")
+    t.run("echoer", "hi")
+    expect(t.page.locator(".pagehead .pill")).to_have_text("Done")
+    page = t.page
+
+    # A finished run is read once; with nothing changing the page waits to
+    # hear of a change rather than asking again; and a tab that cannot be
+    # seen asks for nothing.
+    asked = []
+    note = lambda request: asked.append(request.url)
+    page.on("request", note)
+    page.wait_for_timeout(3500)
+    assert not [u for u in asked if "/v1/executions/exec_" in u], asked
+    page.evaluate('Object.defineProperty(document, "hidden", { configurable: true, get: () => true })')
+    page.wait_for_timeout(500)
+    asked.clear()
+    page.wait_for_timeout(3500)
+    assert not asked, asked
+    page.evaluate("delete document.hidden")
+    page.remove_listener("request", note)
+
+
+@section("workflow built, run, approved, deleted")
+def section_12(t):
+    t.agents("echoer")
+    page, base, run_it = t.page, t.base, t.run_it
+    # Workflows: build one with an approval step, run it, approve.
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="Build a workflow").click()
+    page.get_by_placeholder("my-workflow").fill("check-flow")
+    # A new workflow opens on its first step, an agent step.
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Insert a value").first.select_option(label="workflow input")
+    # Steps are added with the + between them, from a menu that can be searched.
+    page.get_by_role("group", name="Steps", exact=True).locator(":scope > .slot .plus").last.click()
+    page.get_by_placeholder("Search steps").fill("ask for")
+    expect(page.locator(".picker-pop .option")).to_have_count(1)
+    page.keyboard.press("Enter")
+    page.get_by_label("Question for you").fill("Continue? ")
+    page.locator(".inspector").get_by_label("Insert a value").select_option(label="answer of task1")
+    expect(page.locator(".node.approval .summary")).to_contain_text("Continue?")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    run_it("flow input")
+    expect(page.locator(".step.approval pre")).to_contain_text("flow input")
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Approve").click()
+    expect(page.locator(".pagehead .pill")).to_have_text("Done")
+    page.get_by_role("link", name="Open the workflow").click()
+    page.get_by_role("link", name="Edit", exact=True).click()
+    page.get_by_role("button", name="Delete", exact=True).click()
+    expect(page.get_by_role("link", name="Build a workflow")).to_be_visible()
+
+
+@section("branch, loop, and approval built on the canvas and run")
+def section_13(t):
+    t.agents("echoer")
+    page, base, work, api, add_step, run_it = t.page, t.base, t.work, t.api, t.add_step, t.run_it
+    # A workflow with a branch, a loop, and an approval, built on the canvas.
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("tour")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("urgent red\ngreen\nblue")
+    add_step("if_else")
+    page.get_by_label("Value to test").fill("{{steps.task1.output}}")
+    page.get_by_label("Compared with").fill("urgent")
+    page.get_by_label("Comparison").select_option("contains")
+    expect(page.locator(".node.if_else .summary")).to_have_text("if {{steps.task1.output}} contains urgent")
+    add_step("agent", "If yes, in if1")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("escalate")
+    add_step("for_each")
+    page.get_by_label("List", exact=True).fill("{{steps.task1.output}}")
+    add_step("agent", "Repeat, in each1")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("paint {{vars.item}} number {{vars.item_index}}")
+    add_step("approval")
+    page.get_by_label("Question for you").fill("Painted. Last: {{steps.task3.output}}")
+    # Undo and redo work on what was added.
+    page.get_by_role("button", name="Undo").click()
+    expect(page.locator(".node.approval .summary")).not_to_contain_text("Painted")
+    page.get_by_role("button", name="Redo").click()
+    expect(page.locator(".node.approval .summary")).to_contain_text("Painted")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    # What was saved holds the blocks inside the steps.
+    saved = api("/v1/workflows")["workflows"][0]["steps"]
+    assert [s["type"] for s in saved] == ["agent", "if_else", "for_each", "approval"], saved
+    assert saved[1]["then"][0]["input"] == "escalate" and saved[1]["condition"]["all"][0]["op"] == "contains", saved
+    assert saved[2]["body"][0]["agent"] == "echoer" and "else" not in saved[1], saved
+    run_it("go")
+    expect(page.locator(".step.approval pre")).to_contain_text("Painted. Last: echo: paint blue number 2")
+    names = page.locator(".flow .stephead strong").all_inner_texts()
+    assert names == ["task1", "task2", "task3", "task3", "task3", "approval1"], names
+    expect(page.locator(".flow .stephead .muted").first).to_have_text("if1 then")
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Approve").click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done")
+    page.get_by_text("Variables").click()
+    expect(page.locator("table.events")).to_contain_text("item_index")
+    page.get_by_role("link", name="Open the workflow").click()
+    page.get_by_role("link", name="Edit", exact=True).click()
+    page.get_by_role("button", name="Delete", exact=True).click()
+
+
+@section("a switch sends the run down the matching case")
+def section_14(t):
+    t.agents("echoer")
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    # A switch: one lane on the canvas for each case, and one for Otherwise.
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("router")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    add_step("switch")
+    page.get_by_label("Value to compare, such as an answer").fill("{{steps.task1.output}}")
+    page.get_by_label("Case 1 matches").fill("echo: bug")
+    page.get_by_label("Case 2 matches").fill("echo: question")
+    page.get_by_label("Ignore capitals").check()
+    add_step("agent", "Case 1, in switch1")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("fix it")
+    expect(page.get_by_role("group", name="Otherwise, in switch1", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    router = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "router")
+    assert router["steps"][1] == {"id": "switch1", "type": "switch", "value": "{{steps.task1.output}}", "ignore_case": True,
+                                  "cases": [{"match": "echo: bug", "steps": [{"id": "task2", "type": "agent", "agent": "echoer", "input": "fix it"}]},
+                                            {"match": "echo: question"}]}, router
+    run_it("BUG")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    expect(page.locator(".flow .stephead .muted").first).to_have_text('switch1 = "echo: bug"')
+    page.get_by_role("link", name="Open the workflow").click()
+    page.get_by_role("link", name="Edit", exact=True).click()
+    page.get_by_role("button", name="Delete", exact=True).click()
+
+
+@section("an ask step waits for an answer that later steps use")
+def section_15(t):
+    t.agents("echoer")
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    # Asking a person: the run waits, the answer becomes a variable.
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("asker")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    add_step("ask")
+    page.get_by_label("Question", exact=True).fill("Ship {{steps.task1.output}}?")
+    page.get_by_label("Answers to choose from").fill("yes\nno")
+    add_step("agent")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("they said {{vars.answer}}")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    asker = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "asker")
+    assert asker["steps"][1] == {"id": "ask1", "type": "ask", "message": "Ship {{steps.task1.output}}?",
+                                 "options": ["yes", "no"], "name": "answer"}, asker
+    run_it("v2")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Needs your answer")
+    expect(page.locator(".step.ask pre")).to_have_text("Ship echo: v2?")
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="yes", exact=True).click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: they said yes")
+    page.get_by_role("link", name="Open the workflow").click()
+    page.get_by_role("link", name="Edit", exact=True).click()
+    page.get_by_role("button", name="Delete", exact=True).click()
+
+
+@section("a webhook call and a new file in a folder start runs")
+def section_16(t):
+    t.agents("echoer")
+    page, base, url, api = t.page, t.base, t.url, t.api
+    # A webhook and a folder watch: a program on this Mac, and a new file, start runs.
+    inbox = pathlib.Path(tempfile.mkdtemp(prefix="aether-inbox-"))
+    (inbox / "already-there.txt").write_text("x")
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("hooked")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_role("button", name="Trigger: when it starts").click()
+    page.get_by_role("button", name="+ Add a webhook").click()
+    page.locator(".triggers .webhook").get_by_label("Switched on").check()
+    page.get_by_role("button", name="+ Add a folder watch").click()
+    folder = page.locator(".triggers .folder")
+    folder.get_by_label("Folder to watch").fill(str(inbox))
+    folder.get_by_label("Only names like").fill("*.txt")
+    folder.get_by_label("Switched on").check()
+    expect(page.locator(".node.trigger .summary")).to_have_text(f"By hand · A webhook call · New files in {inbox.name} (*.txt)")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    hooked = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "hooked")
+    assert hooked["triggers"] == [{"id": "hook1", "type": "webhook", "enabled": True},
+                                  {"id": "folder1", "type": "folder", "folder": str(inbox), "pattern": "*.txt", "enabled": True}], hooked
+    page.get_by_role("button", name="Trigger: when it starts").click()
+    expect(page.locator(".hookbox")).to_contain_text("It has no secret yet.")
+    page.get_by_role("button", name="Make a secret").click()
+    shown = page.locator(".hookbox .secret pre")
+    expect(shown).to_contain_text("X-Aether-Secret: whs_")
+    secret = re.search(r"whs_[\w-]+", shown.inner_text()).group()
+    hook_url = re.search(r"http://\S+/v1/hooks/hooked/hook1", shown.inner_text()).group()
+    # The secret stays shown through the page's refreshes, until hidden.
+    page.wait_for_timeout(2000)
+    expect(shown).to_be_visible()
+    call = urllib.request.Request(hook_url, data=b"from a script", method="POST", headers={"X-Aether-Secret": secret})
+    with urllib.request.urlopen(call, timeout=10) as answer:
+        assert answer.status == 202, answer.status
+        hook_run = json.loads(answer.read())["run_id"]
+    try:
+        urllib.request.urlopen(urllib.request.Request(hook_url, data=b"x", method="POST", headers={"X-Aether-Secret": "whs_wrong"}), timeout=10)
+        raise AssertionError("a wrong secret was taken")
+    except urllib.error.HTTPError as refused:
+        assert refused.code == 401, refused.code
+    # A folder trigger looks every 5 s; files there at its first look are left alone.
+    activity = page.locator(".timeractivity")
+    expect(activity).to_contain_text("folder1: watching " + str(inbox))
+    expect(activity).to_contain_text("began watching, leaving alone the 1 matching file already there", timeout=10000)
+    (inbox / "new.txt").write_text("hello")
+    (inbox / "skip.pdf").write_text("x")
+    old = time.time() - 60
+    for name in ("new.txt", "skip.pdf"):
+        os.utime(inbox / name, (old, old))
+    expect(activity).to_contain_text("started a run: new.txt", timeout=15000)
+    expect(activity).to_contain_text("turned a call away")
+    page.get_by_role("button", name="Hide it").click()
+    expect(shown).to_have_count(0)
+    expect(page.locator(".hookbox")).to_contain_text("Its secret was made")
+    page.goto(url.split("#")[0] + "#workflows/" + hook_run)
+    expect(page.locator(".runmeta")).to_contain_text("Webhook")
+    page.locator(".pagetabs").get_by_role("link", name="Trigger").click()
+    expect(page.locator("dl.factlist")).to_contain_text("hook1")
+    expect(page.locator("dl.factlist")).to_contain_text("A webhook call")
+    expect(page.get_by_role("heading", name="What the call sent")).to_be_visible()
+    page.locator(".pagetabs").get_by_role("link", name="Steps").click()
+    expect(page.locator(".flow .step").first).to_contain_text("echo: from a script", timeout=10000)
+    runs = [r for r in api("/v1/workflow-runs")["runs"] if r["name"] == "hooked"]
+    assert sorted(r["input"] for r in runs) == sorted(["from a script", str(inbox / "new.txt")]), runs
+    page.get_by_role("link", name="Open the workflow").click()
+    page.get_by_role("link", name="Edit", exact=True).click()
+    page.get_by_role("button", name="Delete", exact=True).click()
+    shutil.rmtree(inbox)
+
+
+@section("a tool step reads a file with no model")
+def section_17(t):
+    t.agents("echoer", "assistant")
+    t.note()
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    # A step that runs one tool of an agent, with no model.
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("tooled")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("warm up")
+    add_step("tool")
+    tool = page.locator(".inspector")
+    tool.get_by_label("Agent", exact=True).select_option("assistant")
+    tool.get_by_label("Tool", exact=True).select_option("read_file")
+    tool.locator("textarea").fill('{"path": "work/note.txt"}')
+    # Trying the step alone starts an ordinary run and saves nothing.
+    tool.get_by_role("button", name="Try this step").click()
+    tool.get_by_role("button", name="Run this step").click()
+    expect(tool.get_by_text("Started. Open the run")).to_be_visible()
+    tried = len([x for x in api("/v1/executions")["executions"] if x["input"] == "Run the tool read_file"])
+    assert tried == 1, tried
+    tool.get_by_role("button", name="Try this step").click()
+    tool.get_by_label("Tries again", exact=True).fill("2")
+    tool.get_by_label("Pause between tries", exact=True).fill("5s")
+    add_step("agent")
+    expect(page.locator(".node.agent")).to_have_count(2)
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("it says: {{steps.tool1.output}}")
+    page.get_by_role("button", name="Trigger: when it starts").click()
+    page.get_by_role("button", name="+ Add a timer").click()
+    timer = page.locator(".triggers .timer")
+    timer.locator("input[type=text]").first.fill("45m")
+    timer.get_by_label("Switched on").check()
+    page.get_by_role("button", name="+ Add a timer").click()
+    second = page.locator(".triggers .timer").nth(1)
+    second.get_by_label("How often").select_option("cron")
+    second.get_by_placeholder("0 9 * * MON-FRI").fill("0 9 * * MON-FRI")
+    second.get_by_placeholder("this Mac's zone").fill("UTC")
+    expect(page.locator(".node.trigger .summary")).to_have_text("By hand · Every 45m · At 0 9 * * MON-FRI (off)")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    triggers = api("/v1/workflows")["workflows"][0]["triggers"]
+    assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True},
+                        {"id": "timer2", "type": "timer", "cron": "0 9 * * MON-FRI", "zone": "UTC"}], triggers
+    retry = [s.get("retry") for s in api("/v1/workflows")["workflows"][0]["steps"]]
+    assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
+    expect(page.get_by_role("button", name="Trigger: when it starts")).to_contain_text("Every 45m")
+    page.get_by_role("button", name="Trigger: when it starts").click()
+    # Timers are looked at every 5 s, and the page refreshes every 1.5 s.
+    expect(page.locator(".timeractivity")).to_contain_text("timer1: next at", timeout=10000)
+    expect(page.locator(".timeractivity")).to_contain_text("timer2: switched off")
+    expect(page.locator(".timeractivity")).to_contain_text("No trigger has done anything yet.")
+    run_it("go")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done")
+    expect(page.locator(".flow .step").nth(1)).to_contain_text("from the page")
+    expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: it says: from the page")
+
+
+@section("a workflow step runs another workflow and shows its run")
+def section_18(t):
+    t.agents("echoer", "assistant")
+    t.note()
+    t.tooled()
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    # A step that runs that workflow as a run of its own, and takes its answer.
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("wrapper")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    # Clicking the empty canvas opens the workflow's own settings.
+    page.locator(".canvas").click(position={"x": 8, "y": 8})
+    page.get_by_placeholder("who, topic").fill("who, topic")
+    page.get_by_label("Minutes limit").fill("90")
+    page.get_by_label("Tokens limit").fill("50000")
+    add_step("workflow")
+    page.get_by_label("Workflow to run", exact=True).select_option("tooled")
+    page.get_by_label("Input for it").fill("{{input}}")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    wrapper = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "wrapper")
+    assert wrapper["params"] == ["who", "topic"], wrapper
+    assert wrapper["limits"] == {"max_minutes": 90, "max_tokens": 50000}, wrapper
+    run_it("wrapped")
+    # It waits for a whole run of another workflow, so give it longer.
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=20000)
+    expect(page.locator(".flow .step").nth(1)).to_contain_text("echo: it says: from the page")
+    page.get_by_role("link", name="Open its run").click()
+    expect(page.locator(".pagehead h1")).to_have_text("tooled")
+    expect(page.locator(".runmeta")).to_contain_text("A step of another run")
+    page.go_back()
+    page.get_by_role("link", name="Open the workflow").click()
+    page.get_by_role("link", name="Edit", exact=True).click()
+
+    # An earlier version can be read about and loaded back into the editor.
+    page.get_by_role("button", name="Run a workflow subflow1").click()
+    page.get_by_label("Input for it").fill("{{input}} again")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 2")).to_be_visible()
+    page.get_by_text("Versions (2)").click()
+    expect(page.locator(".versions")).to_contain_text("Changed subflow1 (input)")
+    expect(page.locator(".versions")).to_contain_text("The first version.")
+    page.get_by_role("button", name="Load into the editor").click()
+    expect(page.get_by_text("Loaded version 1")).to_be_visible()
+    page.get_by_role("button", name="Run a workflow subflow1").click()
+    expect(page.get_by_label("Input for it")).to_have_value("{{input}}")
+
+    # A workflow can be exported, duplicated, and imported. Timers come in off.
+    with page.expect_download() as download:
+        page.get_by_role("button", name="Export").click()
+    exported = pathlib.Path(tempfile.mkdtemp()) / download.value.suggested_filename
+    download.value.save_as(exported)
+    data = json.loads(exported.read_text())
+    assert download.value.suggested_filename == "wrapper.json" and data["name"] == "wrapper", data
+    assert data["params"] == ["who", "topic"] and data["steps"][1]["workflow"] == "tooled", data
+    assert all("enabled" not in t for t in data["triggers"]), data
+    page.get_by_role("button", name="Duplicate", exact=True).click()
+    expect(page.get_by_text("A copy of wrapper")).to_be_visible()
+    expect(page.get_by_placeholder("my-workflow")).to_have_value("wrapper-copy")
+    page.set_input_files("input[type=file]", str(exported))
+    expect(page.get_by_text("Imported wrapper.json")).to_be_visible()
+    expect(page.get_by_placeholder("my-workflow")).to_have_value("wrapper")
+    bad = exported.with_name("bad.json")
+    bad.write_text('{"name": "x"}')
+    page.set_input_files("input[type=file]", str(bad))
+    expect(page.get_by_text("That file is not a workflow Aether can read")).to_be_visible()
+    for name in ("wrapper", "tooled"):
+        page.goto(base + "#workflows")
+        page.locator("table.data").get_by_role("link", name=name, exact=True).click()
+        page.get_by_role("link", name="Edit", exact=True).click()
+        page.get_by_role("button", name="Delete", exact=True).click()
+        expect(page).to_have_url(base + "#workflows")
+
+
+@section("runs can be searched, filtered, and cleaned up")
+def section_19(t):
+    page, base = t.page, t.base
+    # Finding runs in the list, and cleaning up old ones.
+    # Runs on their own, so that this section has some whatever ran before.
+    page.evaluate("""async () => {
+        const headers = { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") };
+        const put = async (body) => (await fetch("/v1/agents", { method: "PUT", headers, body: JSON.stringify(body) })).json();
+        for (const [name, model] of [["solo", "fake:echo"], ["flaky", "fake:fail"]]) {
+            const a = await put({ name, model, instructions: "x", tools: [] });
+            await fetch("/v1/agents/" + a.id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: "on its own " + name }) });
+        }
+        const a = (await (await fetch("/v1/agents", { headers })).json()).agents.find((x) => x.name === "solo");
+        await fetch("/v1/agents/" + a.id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: "on its own again" }) });
+    }""")
+    page.goto(base + "#runs/direct")
+    expect(page.get_by_role("heading", name="History")).to_be_visible()
+    expect(page.locator(".runtable a.item[data-state]").first).to_be_visible()
+    expect(page.locator(".runtable a.item", has_text="on its own flaky")).to_contain_text("Failed")
+    total = page.locator(".runtable a.item[data-state]").count()
+    assert total >= 3, total
+    # The daemon searches answers too: only the echo answers say "echo:".
+    page.get_by_label("Search direct runs").fill("echo: on its own")
+    expect(page.locator(".runtable a.item[data-state]")).not_to_have_count(total)
+    expect(page.locator(".runtable a.item", has_text="on its own flaky")).to_have_count(0)
+    expect(page.locator(".runtable a.item", has_text="on its own solo")).to_have_count(1)
+    page.get_by_label("Search direct runs").fill("zzz-nothing-has-this-text")
+    expect(page.get_by_text("No direct run has that.")).to_be_visible()
+    page.get_by_label("Search direct runs").fill("")
+    expect(page.locator(".runtable a.item[data-state]:visible")).to_have_count(total)
+    expect(page.locator(".filtertabs .tab", has_text="All").locator(".n")).to_have_text(str(total))
+    page.locator(".filtertabs .tab", has_text="Failed").click()
+    shown = page.locator(".runtable a.item[data-state]:visible").count()
+    assert shown < total, (shown, total)
+    page.locator(".filtertabs .tab", has_text="All").click()
+    expect(page.locator(".runtable a.item[data-state]:visible")).to_have_count(total)
+    page.get_by_label("Days").fill("3650")
+    page.get_by_role("button", name="Delete them…").click()
+    expect(page.get_by_text("Nothing finished more than 3650 days ago.")).to_be_visible()
+
+
+@section("Home shows counts, a chart by day, and recent runs")
+def section_20(t):
+    t.agents("echoer")
+    t.run("echoer", "hi")
+    expect(t.page.locator(".pagehead .pill")).to_have_text("Done")
+    page, api = t.page, t.api
+    # Home sums up what has happened: counts, a chart by day, recent runs.
+    page.get_by_role("link", name="Home").click()
+    expect(page.get_by_role("heading", name="Home")).to_be_visible()
+    expect(page.locator(".tiles .tile")).to_have_count(4)
+    expect(page.locator(".tile", has_text="Runs today").locator(".value")).not_to_have_text("0")
+    expect(page.locator(".daychart .day")).to_have_count(14)
+    expect(page.locator(".card", has_text="Recent runs").locator(".row").first).to_be_visible()
+    stats = api("/v1/stats")
+    assert len(stats["days"]) == 14 and stats["days"][-1]["runs"]["done"] > 0, stats["days"][-1]
+
+
+@section("Connections keeps typed text across refreshes")
+def section_21(t):
+    page, base = t.page, t.base
+    # Opening a screen while another is still loading must not leave the wrong
+    # one: hold the Workflows data until Connections has been chosen.
+    page.goto(base + "#runs")
+    held = []
+    page.route("**/v1/workflow-runs", lambda route: held.append(route))
+    page.get_by_role("link", name="Workflows").click()
+    page.wait_for_timeout(500)
+    page.get_by_role("link", name="Connections").click()
+    page.wait_for_timeout(300)
+    for route in held:
+        route.continue_()
+    page.unroute("**/v1/workflow-runs")
+    expect(page.get_by_role("heading", name="Add an MCP server")).to_be_visible()
+    page.get_by_placeholder("files", exact=True).fill("kept")
+    page.wait_for_timeout(2000)
+    expect(page.get_by_placeholder("files", exact=True)).to_have_value("kept")
+
+
+@section("removed an agent")
+def section_22(t):
+    t.agents("echoer", "rememberer")
+    page, base = t.page, t.base
+    page.goto(base + "#agents")
+    page.locator(".card", has_text="echoer").get_by_role("link", name="Details").click()
+    page.get_by_role("button", name="Remove").click()
+    expect(page.get_by_role("heading", name="Agents")).to_be_visible()
+    expect(page.locator(".card h2", has_text="echoer")).to_have_count(0)
+
+
+@section("accounts: add one, sign out, sign in with a password")
+def section_23(t):
+    page, base = t.page, t.base
+    # Accounts: an admin adds one; signing out shows the sign-in page, which
+    # refuses a wrong password and takes the right one.
+    page.goto(base + "#users")
+    expect(page.get_by_role("heading", name="Accounts")).to_be_visible()
+    page.get_by_label("New account's name").fill("ana")
+    page.get_by_label("New account's password").fill("ana has a long password")
+    page.get_by_label("Role").select_option("admin")
+    page.get_by_role("button", name="Add account").click()
+    expect(page.locator(".userrow", has_text="ana")).to_be_visible()
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+    page.get_by_label("Name").fill("ana")
+    page.get_by_label("Password").fill("not the password")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.get_by_text("wrong name or password")).to_be_visible()
+    page.get_by_label("Password").fill("ana has a long password")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.locator("#who")).to_have_text("ana")
+    expect(page).to_have_url(re.compile(r"#home$"))
+
+
+@section("a member has an Aether of their own")
+def section_24(t):
+    page, base = t.page, t.base
+    # A member's Aether is their own, and starts empty; their agents reach
+    # nothing outside it until an admin allows more.
+    page.goto(base + "#users")
+    page.get_by_label("New account's name").fill("bo")
+    page.get_by_label("New account's password").fill("bo has a long password")
+    page.get_by_label("Role").select_option("member")
+    page.get_by_role("button", name="Add account").click()
+    expect(page.locator(".userrow", has_text="bo")).to_be_visible()
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+    page.get_by_label("Name").fill("bo")
+    page.get_by_label("Password").fill("bo has a long password")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.locator("#who")).to_have_text("bo")
+    expect(page.get_by_role("heading", name="No agents yet")).to_be_visible()
+    expect(page.locator("#users-link")).to_be_hidden()
+    expect(page.locator("#connections-link")).to_be_hidden()
+    page.get_by_role("link", name="Create an agent").click()
+    expect(page.locator("label.ability")).to_have_count(2)
+    expect(page.get_by_text("An admin can allow folders")).to_be_visible()
+
+
+@section("an admin grants a member a folder")
+def grants_a_folder(t):
+    t.accounts()
+    page, base, work = t.page, t.base, t.work
+    # An admin grants a member a folder; the member's agents may then read it.
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+    page.get_by_label("Name").fill("ana")
+    page.get_by_label("Password").fill("ana has a long password")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.locator("#who")).to_have_text("ana")
+    page.goto(base + "#users")
+    bo = page.locator(".userrow", has_text="bo")
+    bo.locator("details.access summary").click()
+    page.get_by_label("Folders they may read for bo").fill(work)
+    bo.get_by_role("button", name="Save access").click()
+    expect(bo.locator("details.access summary")).to_contain_text("reads 1 folder")
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+    page.get_by_label("Name").fill("bo")
+    page.get_by_label("Password").fill("bo has a long password")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.locator("#who")).to_have_text("bo")
+    page.goto(base + "#agents/new")
+    expect(page.locator("label.ability", has_text="Read files")).to_be_visible()
+    expect(page.locator(".field:has-text('Folder it works in') textarea")).to_have_value(work)
+
+
+@section("the audit log shows who did what")
+def section_26(t):
+    grants_a_folder(t)
+    page, base = t.page, t.base
+    # The audit log is for admins: a member has no link to it, and the
+    # page tells them so. An admin sees every account's and checks the
+    # chain of hashes.
+    expect(page.locator("#audit-link")).to_be_hidden()
+    page.goto(base + "#audit")
+    expect(page.get_by_role("heading", name="For admins only")).to_be_visible()
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+    page.get_by_label("Name").fill("ana")
+    page.get_by_label("Password").fill("ana has a long password")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.locator("#who")).to_have_text("ana")
+    page.goto(base + "#audit")
+    log = page.locator("table.audit")
+    expect(log.locator("tr", has_text="Access changed").first).to_contain_text("ana")
+    expect(log.locator("tr", has_text="Signed in").filter(has_text="bo").first).to_be_visible()
+    page.get_by_label("Kind of entry").select_option("account_added")
+    expect(page.locator("table.audit tbody tr")).to_have_count(2)
+    page.get_by_role("button", name="Check the chain").click()
+    expect(page.get_by_text("The chain is intact")).to_be_visible()
 
 
 def free_port():
@@ -29,10 +909,14 @@ def free_port():
         return s.getsockname()[1]
 
 
-def start(base):
-    """Builds Aether, starts a daemon in base, and returns it with a page address."""
+def build(base):
     binaries = base / "bin"
     subprocess.run(["go", "build", "-o", str(binaries) + os.sep, "./cmd/..."], cwd=ROOT, check=True)
+    return binaries
+
+
+def start(binaries, base):
+    """Starts a daemon in base, and returns it with a page address."""
     # Nothing of the user's is used: its own data folder, port, and no keys.
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
     env.update(AETHER_HOME=str(base / "home"), AETHER_ADDR=f"127.0.0.1:{free_port()}", AETHER_TEST_MODELS="1")
@@ -48,770 +932,85 @@ def start(base):
     return daemon, re.search(r"http://\S+", printed.stdout).group()
 
 
-def check(url, work):
-    """Walks through the page; work is a folder the agents may change."""
+def show_test_models(route):
+    # The page hides test models; rename them so that these runs can be
+    # seen, and back again in what the page sends.
+    sent = route.request.post_data
+    if sent and '"test:' in sent:
+        response = route.fetch(post_data=sent.replace('"test:', '"fake:'))
+    else:
+        response = route.fetch()
+    route.fulfill(response=response, body=response.text().replace('"fake:', '"test:'))
+
+
+def check(p, url, work, name, fn):
+    """Runs one section in a Chrome of its own; returns what the page reported."""
     problems = []
-
-    def show_test_models(route):
-        # The page hides test models; rename them so that these runs can be
-        # seen, and back again in what the page sends.
-        sent = route.request.post_data
-        if sent and '"test:' in sent:
-            response = route.fetch(post_data=sent.replace('"test:', '"fake:'))
-        else:
-            response = route.fetch()
-        route.fulfill(response=response, body=response.text().replace('"fake:', '"test:'))
-
-    passed = ["none yet"]
-
-    def step(name):
-        print("ok:", name)
-        passed[0] = name
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(channel="chrome")
+    browser = p.chromium.launch(channel="chrome")
+    try:
         page = browser.new_page(viewport={"width": 1280, "height": 800})
-        # Which section was going, and where in the page's code, say what to fix.
-        page.on("pageerror", lambda e: problems.append(f"page error after '{passed[0]}': {e}\n{e.stack}"))
+        # Which section, and where in the page's code, say what to fix.
+        page.on("pageerror", lambda e: problems.append(f"page error in '{name}': {e}\n{e.stack}"))
         # A refused sign-in is meant to fail, and the browser logs it as an error.
         expected = lambda m: "Failed to load resource" in m.text and m.location.get("url", "").endswith("/v1/login")
-        page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console: {m.text} {m.location.get('url')}"))
+        page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console in '{name}': {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
         page.route(re.compile(r".*/v1/(agents|executions|models|chats).*"), show_test_models)
-        base = url.split("#")[0]
         page.goto(url)
-
-        # The page opens on Home, which with no agents asks for one.
+        # The page opens on Home once signed in.
         expect(page).to_have_url(re.compile(r"#home$"))
-        expect(page.get_by_role("heading", name="No agents yet")).to_be_visible()
-        step("signed in; empty Home screen")
-
-        # Create an agent with the form, then edit it.
-        page.get_by_role("link", name="Create an agent").click()
-        # Only models with a key can be chosen; under test that is the stand-in.
-        model = page.get_by_label("Model", exact=True)
-        expect(model.locator("option:checked")).to_have_text("Test · echo")
-        expect(model.locator("option", has_text="Groq")).to_be_disabled()
-        expect(model.locator("option", has_text="Groq")).to_contain_text("no key")
-        page.locator(".field:has-text('Folder it works in') textarea").fill(work)
-        page.get_by_text("Read web pages").click()
-        expect(page.get_by_text("Web sites it may use")).to_be_visible()
-        page.get_by_text("Read web pages").click()
-        expect(page.get_by_text("Web sites it may use")).to_be_hidden()
-        page.get_by_role("button", name="Create agent").click()
-        expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
-        expect(page.get_by_label("Agent to chat with").locator("option:checked")).to_contain_text("assistant")
-        step("created an agent with the form; a chat with it is ready")
-        page.goto(base + "#agents")
-        page.get_by_role("link", name="Details").first.click()
-        expect(page.get_by_role("heading", name="May read")).to_be_visible()
-        page.get_by_role("link", name="Edit", exact=True).click()
-        page.get_by_text("More options").click()
-        page.locator(".field:has-text('Instructions') textarea").fill("Be brief.")
-        page.get_by_role("button", name="Save changes").click()
-        # The edit is a new version; the agent's page lists both.
-        expect(page.locator("table.data tr", has_text="current")).to_contain_text("v2")
-        expect(page.locator("table.data tbody tr")).to_have_count(2)
-        step("agent details, edit, and its versions")
-
-        # Agents with test models, so that runs need no network.
-        page.evaluate("""async (work) => {
-            const put = (body) => fetch("/v1/agents", { method: "PUT", body: JSON.stringify(body),
-                headers: { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })
-                .then(async (r) => { if (!r.ok) throw new Error(await r.text()); });
-            await put({ name: "writer", model: "fake:call-write_file", instructions: "x", tools: ["write_file"], write_paths: [work] });
-            await put({ name: "echoer", model: "fake:echo", instructions: "x", tools: [] });
-            await put({ name: "typist", model: "fake:stream-4s", instructions: "x", tools: [] });
-            await put({ name: "rememberer", model: "fake:recall", instructions: "x", tools: [] });
-            await put({ name: "noter", model: "fake:call-remember", instructions: "x", tools: ["remember"] });
-        }""", work)
-
-        def run(agent, text):
-            """Starts a run on its own, as the API or the command line would, and opens its page."""
-            made = page.evaluate("""async ([agent, text]) => {
-                const headers = { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") };
-                const { agents } = await (await fetch("/v1/agents", { headers })).json();
-                const id = agents.find((a) => a.name === agent).id;
-                const r = await fetch("/v1/agents/" + id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: text }) });
-                if (!r.ok) throw new Error(await r.text());
-                return r.json();
-            }""", [agent, text])
-            page.goto(base + "#runs/" + made["id"])
-
-        run("echoer", "hi\n\n## Title\n\n- **bold** and `code`\n\n| a | b |\n|---|---|\n| 1 | <img src=x> |")
-        expect(page.locator(".md strong")).to_have_text("bold")
-        expect(page.locator(".md table td").nth(1)).to_have_text("<img src=x>")
-        assert page.locator("#detail img").count() == 0
-        page.get_by_text("Technical details").click()
-        expect(page.locator("table.events tr").first).to_be_visible()
-        step("a run, formatted answer, events; HTML stays text")
-
-        # Chat: talk with an agent turn by turn. It hears what was said
-        # before, and the sliders change this chat only.
-        page.goto(base + "#chat")
-        expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
-        pick = page.get_by_label("Agent to chat with")
-        pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
-        page.get_by_label("Message").fill("my name is Ana")
-        page.keyboard.press("Enter")
-        expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: my name is Ana")
-        page.get_by_label("Message").fill("what is my name?")
-        page.keyboard.press("Enter")
-        expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: my name is Ana | what is my name?")
-        expect(page.locator("#list .item.on")).to_contain_text("my name is Ana")
-        page.get_by_role("button", name="Customise this chat").click()
-        page.get_by_label("Instructions for this chat").fill("Answer in French.")
-        page.get_by_role("button", name="Save").click()
-        expect(page.locator(".chathead .chip")).to_have_text("custom instructions")
-        # The chat's own model and notes are used, and the agent stays as it
-        # is. A test model that repeats its instructions shows both; no real
-        # model is ever asked.
-        page.evaluate("""async () => {
-            const id = location.hash.split("/")[1];
-            const r = await fetch("/v1/chats/" + id, { method: "PATCH", body: JSON.stringify({ model: "fake:instructions" }),
-                headers: { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } });
-            if (!r.ok) throw new Error(await r.text());
-        }""")
-        page.get_by_label("Message").fill("bonjour")
-        page.keyboard.press("Enter")
-        expect(page.locator(".msg.theirs .bubble").last).to_contain_text("Answer in French.")
-        step("a chat remembers earlier turns and has settings of its own")
-
-        # A turn that needs approval asks in the chat, and goes on once approved.
-        page.goto(base + "#chat")
-        pick = page.get_by_label("Agent to chat with")
-        pick.select_option(pick.locator("option", has_text="noter").get_attribute("value"))
-        page.get_by_label("Message").fill('{"fact": "the user is Ana"}')
-        page.keyboard.press("Enter")
-        expect(page.get_by_role("heading", name=re.compile(r"^Allow this\?"))).to_be_visible()
-        expect(page.locator(".card.attention pre")).to_contain_text("the user is Ana")
-        # Approve works only after it has been on screen for a moment.
-        page.wait_for_timeout(1000)
-        page.get_by_role("button", name="Approve").click()
-        expect(page.locator(".msg.theirs .bubble").last).to_be_visible()
-        expect(page.get_by_role("button", name="Approve")).to_have_count(0)
-        step("a chat turn asks for approval in the chat")
-
-        # History keeps a tab for each kind: chats, workflow runs, runs on their
-        # own. A tab searches only its own kind, inside every message.
-        page.goto(base + "#runs")
-        expect(page.get_by_role("heading", name="History")).to_be_visible()
-        expect(page.locator(".pagetab.on")).to_contain_text("Chats")
-        rows = page.locator("table.data tbody tr")
-        expect(rows.filter(has_text="my name is Ana")).to_have_count(1)
-        page.get_by_label("Search chats").fill("what is my")
-        expect(rows).to_have_count(1)
-        expect(rows.first.locator(".snippet")).to_contain_text("what is my name")
-        page.get_by_label("Search chats").fill("zzz-no-chat-has-this")
-        expect(page.get_by_text("No chat has that.")).to_be_visible()
-        page.get_by_label("Search chats").fill("what is my")
-        rows.first.click()
-        expect(page.locator(".chathead h1")).to_contain_text("my name is Ana")
-        page.goto(base + "#runs/direct")
-        expect(page.locator(".runtable a.item").first).to_have_attribute("href", re.compile(r"^#runs/exec_"))
-        expect(page.locator(".runtable")).not_to_contain_text("my name is Ana")
-        step("History: a tab for each kind, each with its own search")
-
-        # A chat can be archived, found again in History, brought back, and
-        # deleted with its messages.
-        page.goto(base + "#chat")
-        expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
-        pick = page.get_by_label("Agent to chat with")
-        pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
-        page.get_by_label("Message").fill("a chat to put away")
-        page.keyboard.press("Enter")
-        expect(page.locator(".msg.theirs .bubble").last).to_have_text("heard: a chat to put away")
-        page.get_by_role("button", name="Archive this chat").click()
-        expect(page.locator(".chathead .chip", has_text="archived")).to_be_visible()
-        expect(page.locator("#list .item", has_text="a chat to put away")).to_have_count(0)
-        page.goto(base + "#runs")
-        expect(page.get_by_role("heading", name="History")).to_be_visible()
-        page.get_by_label("Search chats").fill("")
-        rows = page.locator("table.data tbody tr")
-        expect(rows.filter(has_text="my name is Ana")).to_have_count(1)
-        expect(rows.filter(has_text="a chat to put away")).to_have_count(0)
-        page.get_by_role("button", name="Archived").click()
-        expect(rows).to_have_count(1)
-        expect(rows.first).to_contain_text("a chat to put away")
-        rows.first.click()
-        expect(page.locator(".chathead h1")).to_contain_text("a chat to put away")
-        page.get_by_role("button", name="Unarchive this chat").click()
-        expect(page.locator("#list .item", has_text="a chat to put away")).to_have_count(1)
-        page.get_by_role("button", name="Delete this chat").click()
-        expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
-        expect(page.locator("#list .item", has_text="a chat to put away")).to_have_count(0)
-        expect(page.locator("#list .item", has_text="my name is Ana")).to_have_count(1)
-        page.goto(base + "#runs")
-        expect(page.get_by_text("No archived chats.")).to_be_visible()
-        page.get_by_role("button", name="Archived").click()
-        expect(rows.filter(has_text="my name is Ana")).to_have_count(1)
-        step("a chat can be archived, brought back, and deleted")
-
-        # An answer appears while it is still being written.
-        run("typist", "one two three four five six seven eight")
-        answer = page.locator("#partial .md")
-        expect(answer).to_contain_text("one")
-        assert "eight" not in answer.inner_text()
-        expect(page.locator(".pagehead .pill")).to_have_text("Thinking")
-        expect(page.locator(".pagehead .pill")).to_have_text("Done", timeout=15000)
-        expect(page.locator(".md")).to_have_text("echo: one two three four five six seven eight")
-        expect(page.locator("#partial")).to_have_count(0)
-        step("the answer appears as it is written")
-
-        run("writer", json.dumps({"path": "work/note.txt", "content": "from the page"}))
-        expect(page.get_by_text("Allow this? Write a file")).to_be_visible()
-        # Buttons that answer a question work only after a moment on screen.
-        page.wait_for_timeout(1000)
-        page.get_by_role("button", name="Approve").click()
-        expect(page.locator(".pagehead .pill")).to_have_text("Done")
-        assert open(work + "/note.txt").read() == "from the page"
-        page.locator("details.tool summary").click()
-        expect(page.locator("details.tool pre")).to_contain_text("Request:")
-        step("approval, file written, tool details")
-
-        # A finished run is read once; with nothing changing the page waits to
-        # hear of a change rather than asking again; and a tab that cannot be
-        # seen asks for nothing.
-        asked = []
-        note = lambda request: asked.append(request.url)
-        page.on("request", note)
-        page.wait_for_timeout(3500)
-        assert not [u for u in asked if "/v1/executions/exec_" in u], asked
-        page.evaluate('Object.defineProperty(document, "hidden", { configurable: true, get: () => true })')
-        page.wait_for_timeout(500)
-        asked.clear()
-        page.wait_for_timeout(3500)
-        assert not asked, asked
-        page.evaluate("delete document.hidden")
-        page.remove_listener("request", note)
-        step("quiet when finished or hidden")
-
-        # Workflows: build one with an approval step, run it, approve.
-        page.goto(base + "#workflows")
-        api = lambda path: page.evaluate("""async (path) => (await (await fetch(path, { headers: {
-            Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } })).json())""", path)
-
-        def add_step(key, lane="Steps", at=-1):
-            """Opens a + on the canvas, in the lane with that name, and picks a kind of step."""
-            shown = page.locator(".inspector").get_attribute("data-selected")
-            page.get_by_role("group", name=lane, exact=True).locator(":scope > .slot .plus").nth(at).click()
-            page.locator(f'.picker-pop .option[data-key="{key}"]').click()
-            # The new step's settings replace what was shown before.
-            expect(page.locator(".inspector")).not_to_have_attribute("data-selected", shown)
-
-        def run_it(text):
-            """Opens the workflow's own settings, where it is run, and runs it."""
-            page.get_by_role("button", name="Run", exact=True).click()
-            page.get_by_placeholder("Input for this run").fill(text)
-            page.get_by_role("button", name="Run workflow").click()
-
-        page.get_by_role("link", name="Build a workflow").click()
-        page.get_by_placeholder("my-workflow").fill("check-flow")
-        # A new workflow opens on its first step, an agent step.
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Insert a value").first.select_option(label="workflow input")
-        # Steps are added with the + between them, from a menu that can be searched.
-        page.get_by_role("group", name="Steps", exact=True).locator(":scope > .slot .plus").last.click()
-        page.get_by_placeholder("Search steps").fill("ask for")
-        expect(page.locator(".picker-pop .option")).to_have_count(1)
-        page.keyboard.press("Enter")
-        page.get_by_label("Question for you").fill("Continue? ")
-        page.locator(".inspector").get_by_label("Insert a value").select_option(label="answer of task1")
-        expect(page.locator(".node.approval .summary")).to_contain_text("Continue?")
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        run_it("flow input")
-        expect(page.locator(".step.approval pre")).to_contain_text("flow input")
-        page.wait_for_timeout(1000)
-        page.get_by_role("button", name="Approve").click()
-        expect(page.locator(".pagehead .pill")).to_have_text("Done")
-        page.get_by_role("link", name="Open the workflow").click()
-        page.get_by_role("link", name="Edit", exact=True).click()
-        page.get_by_role("button", name="Delete", exact=True).click()
-        expect(page.get_by_role("link", name="Build a workflow")).to_be_visible()
-        step("workflow built, run, approved, deleted")
-
-        # A workflow with a branch, a loop, and an approval, built on the canvas.
-        page.goto(base + "#workflows")
-        page.get_by_role("link", name="New workflow").click()
-        page.get_by_placeholder("my-workflow").fill("tour")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Instruction").fill("urgent red\ngreen\nblue")
-        add_step("if_else")
-        page.get_by_label("Value to test").fill("{{steps.task1.output}}")
-        page.get_by_label("Compared with").fill("urgent")
-        page.get_by_label("Comparison").select_option("contains")
-        expect(page.locator(".node.if_else .summary")).to_have_text("if {{steps.task1.output}} contains urgent")
-        add_step("agent", "If yes, in if1")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Instruction").fill("escalate")
-        add_step("for_each")
-        page.get_by_label("List", exact=True).fill("{{steps.task1.output}}")
-        add_step("agent", "Repeat, in each1")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Instruction").fill("paint {{vars.item}} number {{vars.item_index}}")
-        add_step("approval")
-        page.get_by_label("Question for you").fill("Painted. Last: {{steps.task3.output}}")
-        # Undo and redo work on what was added.
-        page.get_by_role("button", name="Undo").click()
-        expect(page.locator(".node.approval .summary")).not_to_contain_text("Painted")
-        page.get_by_role("button", name="Redo").click()
-        expect(page.locator(".node.approval .summary")).to_contain_text("Painted")
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        # What was saved holds the blocks inside the steps.
-        saved = api("/v1/workflows")["workflows"][0]["steps"]
-        assert [s["type"] for s in saved] == ["agent", "if_else", "for_each", "approval"], saved
-        assert saved[1]["then"][0]["input"] == "escalate" and saved[1]["condition"]["all"][0]["op"] == "contains", saved
-        assert saved[2]["body"][0]["agent"] == "echoer" and "else" not in saved[1], saved
-        run_it("go")
-        expect(page.locator(".step.approval pre")).to_contain_text("Painted. Last: echo: paint blue number 2")
-        names = page.locator(".flow .stephead strong").all_inner_texts()
-        assert names == ["task1", "task2", "task3", "task3", "task3", "approval1"], names
-        expect(page.locator(".flow .stephead .muted").first).to_have_text("if1 then")
-        page.wait_for_timeout(1000)
-        page.get_by_role("button", name="Approve").click()
-        expect(page.locator(".pagehead .pill").first).to_have_text("Done")
-        page.get_by_text("Variables").click()
-        expect(page.locator("table.events")).to_contain_text("item_index")
-        page.get_by_role("link", name="Open the workflow").click()
-        page.get_by_role("link", name="Edit", exact=True).click()
-        page.get_by_role("button", name="Delete", exact=True).click()
-        step("branch, loop, and approval built on the canvas and run")
-
-        # A switch: one lane on the canvas for each case, and one for Otherwise.
-        page.goto(base + "#workflows")
-        page.get_by_role("link", name="New workflow").click()
-        page.get_by_placeholder("my-workflow").fill("router")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        add_step("switch")
-        page.get_by_label("Value to compare, such as an answer").fill("{{steps.task1.output}}")
-        page.get_by_label("Case 1 matches").fill("echo: bug")
-        page.get_by_label("Case 2 matches").fill("echo: question")
-        page.get_by_label("Ignore capitals").check()
-        add_step("agent", "Case 1, in switch1")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Instruction").fill("fix it")
-        expect(page.get_by_role("group", name="Otherwise, in switch1", exact=True)).to_be_visible()
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        router = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "router")
-        assert router["steps"][1] == {"id": "switch1", "type": "switch", "value": "{{steps.task1.output}}", "ignore_case": True,
-                                      "cases": [{"match": "echo: bug", "steps": [{"id": "task2", "type": "agent", "agent": "echoer", "input": "fix it"}]},
-                                                {"match": "echo: question"}]}, router
-        run_it("BUG")
-        expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
-        expect(page.locator(".flow .stephead .muted").first).to_have_text('switch1 = "echo: bug"')
-        page.get_by_role("link", name="Open the workflow").click()
-        page.get_by_role("link", name="Edit", exact=True).click()
-        page.get_by_role("button", name="Delete", exact=True).click()
-        step("a switch sends the run down the matching case")
-
-        # Asking a person: the run waits, the answer becomes a variable.
-        page.goto(base + "#workflows")
-        page.get_by_role("link", name="New workflow").click()
-        page.get_by_placeholder("my-workflow").fill("asker")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        add_step("ask")
-        page.get_by_label("Question", exact=True).fill("Ship {{steps.task1.output}}?")
-        page.get_by_label("Answers to choose from").fill("yes\nno")
-        add_step("agent")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Instruction").fill("they said {{vars.answer}}")
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        asker = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "asker")
-        assert asker["steps"][1] == {"id": "ask1", "type": "ask", "message": "Ship {{steps.task1.output}}?",
-                                     "options": ["yes", "no"], "name": "answer"}, asker
-        run_it("v2")
-        expect(page.locator(".pagehead .pill").first).to_have_text("Needs your answer")
-        expect(page.locator(".step.ask pre")).to_have_text("Ship echo: v2?")
-        page.wait_for_timeout(1000)
-        page.get_by_role("button", name="yes", exact=True).click()
-        expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
-        expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: they said yes")
-        page.get_by_role("link", name="Open the workflow").click()
-        page.get_by_role("link", name="Edit", exact=True).click()
-        page.get_by_role("button", name="Delete", exact=True).click()
-        step("an ask step waits for an answer that later steps use")
-
-        # A webhook and a folder watch: a program on this Mac, and a new file, start runs.
-        inbox = pathlib.Path(tempfile.mkdtemp(prefix="aether-inbox-"))
-        (inbox / "already-there.txt").write_text("x")
-        page.goto(base + "#workflows")
-        page.get_by_role("link", name="New workflow").click()
-        page.get_by_placeholder("my-workflow").fill("hooked")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_role("button", name="Trigger: when it starts").click()
-        page.get_by_role("button", name="+ Add a webhook").click()
-        page.locator(".triggers .webhook").get_by_label("Switched on").check()
-        page.get_by_role("button", name="+ Add a folder watch").click()
-        folder = page.locator(".triggers .folder")
-        folder.get_by_label("Folder to watch").fill(str(inbox))
-        folder.get_by_label("Only names like").fill("*.txt")
-        folder.get_by_label("Switched on").check()
-        expect(page.locator(".node.trigger .summary")).to_have_text(f"By hand · A webhook call · New files in {inbox.name} (*.txt)")
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        hooked = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "hooked")
-        assert hooked["triggers"] == [{"id": "hook1", "type": "webhook", "enabled": True},
-                                      {"id": "folder1", "type": "folder", "folder": str(inbox), "pattern": "*.txt", "enabled": True}], hooked
-        page.get_by_role("button", name="Trigger: when it starts").click()
-        expect(page.locator(".hookbox")).to_contain_text("It has no secret yet.")
-        page.get_by_role("button", name="Make a secret").click()
-        shown = page.locator(".hookbox .secret pre")
-        expect(shown).to_contain_text("X-Aether-Secret: whs_")
-        secret = re.search(r"whs_[\w-]+", shown.inner_text()).group()
-        hook_url = re.search(r"http://\S+/v1/hooks/hooked/hook1", shown.inner_text()).group()
-        # The secret stays shown through the page's refreshes, until hidden.
-        page.wait_for_timeout(2000)
-        expect(shown).to_be_visible()
-        call = urllib.request.Request(hook_url, data=b"from a script", method="POST", headers={"X-Aether-Secret": secret})
-        with urllib.request.urlopen(call, timeout=10) as answer:
-            assert answer.status == 202, answer.status
-            hook_run = json.loads(answer.read())["run_id"]
-        try:
-            urllib.request.urlopen(urllib.request.Request(hook_url, data=b"x", method="POST", headers={"X-Aether-Secret": "whs_wrong"}), timeout=10)
-            raise AssertionError("a wrong secret was taken")
-        except urllib.error.HTTPError as refused:
-            assert refused.code == 401, refused.code
-        # A folder trigger looks every 5 s; files there at its first look are left alone.
-        activity = page.locator(".timeractivity")
-        expect(activity).to_contain_text("folder1: watching " + str(inbox))
-        expect(activity).to_contain_text("began watching, leaving alone the 1 matching file already there", timeout=10000)
-        (inbox / "new.txt").write_text("hello")
-        (inbox / "skip.pdf").write_text("x")
-        old = time.time() - 60
-        for name in ("new.txt", "skip.pdf"):
-            os.utime(inbox / name, (old, old))
-        expect(activity).to_contain_text("started a run: new.txt", timeout=15000)
-        expect(activity).to_contain_text("turned a call away")
-        page.get_by_role("button", name="Hide it").click()
-        expect(shown).to_have_count(0)
-        expect(page.locator(".hookbox")).to_contain_text("Its secret was made")
-        page.goto(url.split("#")[0] + "#workflows/" + hook_run)
-        expect(page.locator(".runmeta")).to_contain_text("Webhook")
-        page.locator(".pagetabs").get_by_role("link", name="Trigger").click()
-        expect(page.locator("dl.factlist")).to_contain_text("hook1")
-        expect(page.locator("dl.factlist")).to_contain_text("A webhook call")
-        expect(page.get_by_role("heading", name="What the call sent")).to_be_visible()
-        page.locator(".pagetabs").get_by_role("link", name="Steps").click()
-        expect(page.locator(".flow .step").first).to_contain_text("echo: from a script", timeout=10000)
-        runs = [r for r in api("/v1/workflow-runs")["runs"] if r["name"] == "hooked"]
-        assert sorted(r["input"] for r in runs) == sorted(["from a script", str(inbox / "new.txt")]), runs
-        page.get_by_role("link", name="Open the workflow").click()
-        page.get_by_role("link", name="Edit", exact=True).click()
-        page.get_by_role("button", name="Delete", exact=True).click()
-        shutil.rmtree(inbox)
-        step("a webhook call and a new file in a folder start runs")
-
-        # A step that runs one tool of an agent, with no model.
-        page.goto(base + "#workflows")
-        page.get_by_role("link", name="New workflow").click()
-        page.get_by_placeholder("my-workflow").fill("tooled")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Instruction").fill("warm up")
-        add_step("tool")
-        tool = page.locator(".inspector")
-        tool.get_by_label("Agent", exact=True).select_option("assistant")
-        tool.get_by_label("Tool", exact=True).select_option("read_file")
-        tool.locator("textarea").fill('{"path": "work/note.txt"}')
-        # Trying the step alone starts an ordinary run and saves nothing.
-        tool.get_by_role("button", name="Try this step").click()
-        tool.get_by_role("button", name="Run this step").click()
-        expect(tool.get_by_text("Started. Open the run")).to_be_visible()
-        tried = len([x for x in api("/v1/executions")["executions"] if x["input"] == "Run the tool read_file"])
-        assert tried == 1, tried
-        tool.get_by_role("button", name="Try this step").click()
-        tool.get_by_label("Tries again", exact=True).fill("2")
-        tool.get_by_label("Pause between tries", exact=True).fill("5s")
-        add_step("agent")
-        expect(page.locator(".node.agent")).to_have_count(2)
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        page.get_by_label("Instruction").fill("it says: {{steps.tool1.output}}")
-        page.get_by_role("button", name="Trigger: when it starts").click()
-        page.get_by_role("button", name="+ Add a timer").click()
-        timer = page.locator(".triggers .timer")
-        timer.locator("input[type=text]").first.fill("45m")
-        timer.get_by_label("Switched on").check()
-        page.get_by_role("button", name="+ Add a timer").click()
-        second = page.locator(".triggers .timer").nth(1)
-        second.get_by_label("How often").select_option("cron")
-        second.get_by_placeholder("0 9 * * MON-FRI").fill("0 9 * * MON-FRI")
-        second.get_by_placeholder("this Mac's zone").fill("UTC")
-        expect(page.locator(".node.trigger .summary")).to_have_text("By hand · Every 45m · At 0 9 * * MON-FRI (off)")
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        triggers = api("/v1/workflows")["workflows"][0]["triggers"]
-        assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True},
-                            {"id": "timer2", "type": "timer", "cron": "0 9 * * MON-FRI", "zone": "UTC"}], triggers
-        retry = [s.get("retry") for s in api("/v1/workflows")["workflows"][0]["steps"]]
-        assert retry == [None, {"max": 2, "wait": "5s"}, None], retry
-        expect(page.get_by_role("button", name="Trigger: when it starts")).to_contain_text("Every 45m")
-        page.get_by_role("button", name="Trigger: when it starts").click()
-        # Timers are looked at every 5 s, and the page refreshes every 1.5 s.
-        expect(page.locator(".timeractivity")).to_contain_text("timer1: next at", timeout=10000)
-        expect(page.locator(".timeractivity")).to_contain_text("timer2: switched off")
-        expect(page.locator(".timeractivity")).to_contain_text("No trigger has done anything yet.")
-        run_it("go")
-        expect(page.locator(".pagehead .pill").first).to_have_text("Done")
-        expect(page.locator(".flow .step").nth(1)).to_contain_text("from the page")
-        expect(page.locator(".flow .step").nth(2)).to_contain_text("echo: it says: from the page")
-        step("a tool step reads a file with no model")
-
-        # A step that runs that workflow as a run of its own, and takes its answer.
-        page.goto(base + "#workflows")
-        page.get_by_role("link", name="New workflow").click()
-        page.get_by_placeholder("my-workflow").fill("wrapper")
-        page.get_by_label("Agent", exact=True).select_option("echoer")
-        # Clicking the empty canvas opens the workflow's own settings.
-        page.locator(".canvas").click(position={"x": 8, "y": 8})
-        page.get_by_placeholder("who, topic").fill("who, topic")
-        page.get_by_label("Minutes limit").fill("90")
-        page.get_by_label("Tokens limit").fill("50000")
-        add_step("workflow")
-        page.get_by_label("Workflow to run", exact=True).select_option("tooled")
-        page.get_by_label("Input for it").fill("{{input}}")
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 1")).to_be_visible()
-        wrapper = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "wrapper")
-        assert wrapper["params"] == ["who", "topic"], wrapper
-        assert wrapper["limits"] == {"max_minutes": 90, "max_tokens": 50000}, wrapper
-        run_it("wrapped")
-        # It waits for a whole run of another workflow, so give it longer.
-        expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=20000)
-        expect(page.locator(".flow .step").nth(1)).to_contain_text("echo: it says: from the page")
-        page.get_by_role("link", name="Open its run").click()
-        expect(page.locator(".pagehead h1")).to_have_text("tooled")
-        expect(page.locator(".runmeta")).to_contain_text("A step of another run")
-        page.go_back()
-        page.get_by_role("link", name="Open the workflow").click()
-        page.get_by_role("link", name="Edit", exact=True).click()
-
-        # An earlier version can be read about and loaded back into the editor.
-        page.get_by_role("button", name="Run a workflow subflow1").click()
-        page.get_by_label("Input for it").fill("{{input}} again")
-        page.get_by_role("button", name="Save workflow").click()
-        expect(page.get_by_text("Saved, version 2")).to_be_visible()
-        page.get_by_text("Versions (2)").click()
-        expect(page.locator(".versions")).to_contain_text("Changed subflow1 (input)")
-        expect(page.locator(".versions")).to_contain_text("The first version.")
-        page.get_by_role("button", name="Load into the editor").click()
-        expect(page.get_by_text("Loaded version 1")).to_be_visible()
-        page.get_by_role("button", name="Run a workflow subflow1").click()
-        expect(page.get_by_label("Input for it")).to_have_value("{{input}}")
-
-        # A workflow can be exported, duplicated, and imported. Timers come in off.
-        with page.expect_download() as download:
-            page.get_by_role("button", name="Export").click()
-        exported = pathlib.Path(tempfile.mkdtemp()) / download.value.suggested_filename
-        download.value.save_as(exported)
-        data = json.loads(exported.read_text())
-        assert download.value.suggested_filename == "wrapper.json" and data["name"] == "wrapper", data
-        assert data["params"] == ["who", "topic"] and data["steps"][1]["workflow"] == "tooled", data
-        assert all("enabled" not in t for t in data["triggers"]), data
-        page.get_by_role("button", name="Duplicate", exact=True).click()
-        expect(page.get_by_text("A copy of wrapper")).to_be_visible()
-        expect(page.get_by_placeholder("my-workflow")).to_have_value("wrapper-copy")
-        page.set_input_files("input[type=file]", str(exported))
-        expect(page.get_by_text("Imported wrapper.json")).to_be_visible()
-        expect(page.get_by_placeholder("my-workflow")).to_have_value("wrapper")
-        bad = exported.with_name("bad.json")
-        bad.write_text('{"name": "x"}')
-        page.set_input_files("input[type=file]", str(bad))
-        expect(page.get_by_text("That file is not a workflow Aether can read")).to_be_visible()
-        for name in ("wrapper", "tooled"):
-            page.goto(base + "#workflows")
-            page.locator("table.data").get_by_role("link", name=name, exact=True).click()
-            page.get_by_role("link", name="Edit", exact=True).click()
-            page.get_by_role("button", name="Delete", exact=True).click()
-            expect(page).to_have_url(base + "#workflows")
-        step("a workflow step runs another workflow and shows its run")
-
-        # Finding runs in the list, and cleaning up old ones.
-        expect(page).to_have_url(base + "#workflows")
-        # Runs on their own, so that this section has some whatever ran before.
-        page.evaluate("""async () => {
-            const headers = { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") };
-            const put = async (body) => (await fetch("/v1/agents", { method: "PUT", headers, body: JSON.stringify(body) })).json();
-            for (const [name, model] of [["solo", "fake:echo"], ["flaky", "fake:fail"]]) {
-                const a = await put({ name, model, instructions: "x", tools: [] });
-                await fetch("/v1/agents/" + a.id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: "on its own " + name }) });
-            }
-            const a = (await (await fetch("/v1/agents", { headers })).json()).agents.find((x) => x.name === "solo");
-            await fetch("/v1/agents/" + a.id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: "on its own again" }) });
-        }""")
-        page.goto(base + "#runs/direct")
-        expect(page.get_by_role("heading", name="History")).to_be_visible()
-        expect(page.locator(".runtable a.item[data-state]").first).to_be_visible()
-        expect(page.locator(".runtable a.item", has_text="on its own flaky")).to_contain_text("Failed")
-        total = page.locator(".runtable a.item[data-state]").count()
-        assert total >= 3, total
-        # The daemon searches answers too: only the echo answers say "echo:".
-        page.get_by_label("Search direct runs").fill("echo: on its own")
-        expect(page.locator(".runtable a.item[data-state]")).not_to_have_count(total)
-        expect(page.locator(".runtable a.item", has_text="on its own flaky")).to_have_count(0)
-        expect(page.locator(".runtable a.item", has_text="on its own solo")).to_have_count(1)
-        page.get_by_label("Search direct runs").fill("zzz-nothing-has-this-text")
-        expect(page.get_by_text("No direct run has that.")).to_be_visible()
-        page.get_by_label("Search direct runs").fill("")
-        expect(page.locator(".runtable a.item[data-state]:visible")).to_have_count(total)
-        expect(page.locator(".filtertabs .tab", has_text="All").locator(".n")).to_have_text(str(total))
-        page.locator(".filtertabs .tab", has_text="Failed").click()
-        shown = page.locator(".runtable a.item[data-state]:visible").count()
-        assert shown < total, (shown, total)
-        page.locator(".filtertabs .tab", has_text="All").click()
-        expect(page.locator(".runtable a.item[data-state]:visible")).to_have_count(total)
-        page.get_by_label("Days").fill("3650")
-        page.get_by_role("button", name="Delete them…").click()
-        expect(page.get_by_text("Nothing finished more than 3650 days ago.")).to_be_visible()
-        step("runs can be searched, filtered, and cleaned up")
-
-        # Home sums up what has happened: counts, a chart by day, recent runs.
-        page.get_by_role("link", name="Home").click()
-        expect(page.get_by_role("heading", name="Home")).to_be_visible()
-        expect(page.locator(".tiles .tile")).to_have_count(4)
-        expect(page.locator(".tile", has_text="Runs today").locator(".value")).not_to_have_text("0")
-        expect(page.locator(".daychart .day")).to_have_count(14)
-        expect(page.locator(".card", has_text="Recent runs").locator(".row").first).to_be_visible()
-        stats = api("/v1/stats")
-        assert len(stats["days"]) == 14 and stats["days"][-1]["runs"]["done"] > 0, stats["days"][-1]
-        step("Home shows counts, a chart by day, and recent runs")
-
-        # Opening a screen while another is still loading must not leave the wrong
-        # one: hold the Workflows data until Connections has been chosen.
-        page.goto(base + "#runs")
-        held = []
-        page.route("**/v1/workflow-runs", lambda route: held.append(route))
-        page.get_by_role("link", name="Workflows").click()
-        page.wait_for_timeout(500)
-        page.get_by_role("link", name="Connections").click()
-        page.wait_for_timeout(300)
-        for route in held:
-            route.continue_()
-        page.unroute("**/v1/workflow-runs")
-        expect(page.get_by_role("heading", name="Add an MCP server")).to_be_visible()
-        page.get_by_placeholder("files", exact=True).fill("kept")
-        page.wait_for_timeout(2000)
-        expect(page.get_by_placeholder("files", exact=True)).to_have_value("kept")
-        step("Connections keeps typed text across refreshes")
-
-        page.goto(base + "#agents")
-        page.locator(".card", has_text="echoer").get_by_role("link", name="Details").click()
-        page.get_by_role("button", name="Remove").click()
-        expect(page.get_by_role("heading", name="Agents")).to_be_visible()
-        expect(page.locator(".card h2", has_text="echoer")).to_have_count(0)
-        step("removed an agent")
-
-        # Accounts: an admin adds one; signing out shows the sign-in page, which
-        # refuses a wrong password and takes the right one.
-        page.goto(base + "#users")
-        expect(page.get_by_role("heading", name="Accounts")).to_be_visible()
-        page.get_by_label("New account's name").fill("ana")
-        page.get_by_label("New account's password").fill("ana has a long password")
-        page.get_by_label("Role").select_option("admin")
-        page.get_by_role("button", name="Add account").click()
-        expect(page.locator(".userrow", has_text="ana")).to_be_visible()
-        page.get_by_role("button", name="Sign out").click()
-        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
-        page.get_by_label("Name").fill("ana")
-        page.get_by_label("Password").fill("not the password")
-        page.get_by_role("button", name="Sign in").click()
-        expect(page.get_by_text("wrong name or password")).to_be_visible()
-        page.get_by_label("Password").fill("ana has a long password")
-        page.get_by_role("button", name="Sign in").click()
-        expect(page.locator("#who")).to_have_text("ana")
-        expect(page).to_have_url(re.compile(r"#home$"))
-        step("accounts: add one, sign out, sign in with a password")
-
-        # A member's Aether is their own, and starts empty; their agents reach
-        # nothing outside it until an admin allows more.
-        page.goto(base + "#users")
-        page.get_by_label("New account's name").fill("bo")
-        page.get_by_label("New account's password").fill("bo has a long password")
-        page.get_by_label("Role").select_option("member")
-        page.get_by_role("button", name="Add account").click()
-        expect(page.locator(".userrow", has_text="bo")).to_be_visible()
-        page.get_by_role("button", name="Sign out").click()
-        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
-        page.get_by_label("Name").fill("bo")
-        page.get_by_label("Password").fill("bo has a long password")
-        page.get_by_role("button", name="Sign in").click()
-        expect(page.locator("#who")).to_have_text("bo")
-        expect(page.get_by_role("heading", name="No agents yet")).to_be_visible()
-        expect(page.locator("#users-link")).to_be_hidden()
-        expect(page.locator("#connections-link")).to_be_hidden()
-        page.get_by_role("link", name="Create an agent").click()
-        expect(page.locator("label.ability")).to_have_count(2)
-        expect(page.get_by_text("An admin can allow folders")).to_be_visible()
-        step("a member has an Aether of their own")
-
-        # An admin grants a member a folder; the member's agents may then read it.
-        page.get_by_role("button", name="Sign out").click()
-        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
-        page.get_by_label("Name").fill("ana")
-        page.get_by_label("Password").fill("ana has a long password")
-        page.get_by_role("button", name="Sign in").click()
-        expect(page.locator("#who")).to_have_text("ana")
-        page.goto(base + "#users")
-        bo = page.locator(".userrow", has_text="bo")
-        bo.locator("details.access summary").click()
-        page.get_by_label("Folders they may read for bo").fill(work)
-        bo.get_by_role("button", name="Save access").click()
-        expect(bo.locator("details.access summary")).to_contain_text("reads 1 folder")
-        page.get_by_role("button", name="Sign out").click()
-        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
-        page.get_by_label("Name").fill("bo")
-        page.get_by_label("Password").fill("bo has a long password")
-        page.get_by_role("button", name="Sign in").click()
-        expect(page.locator("#who")).to_have_text("bo")
-        page.goto(base + "#agents/new")
-        expect(page.locator("label.ability", has_text="Read files")).to_be_visible()
-        expect(page.locator(".field:has-text('Folder it works in') textarea")).to_have_value(work)
-        step("an admin grants a member a folder")
-
-        # The audit log is for admins: a member has no link to it, and the
-        # page tells them so. An admin sees every account's and checks the
-        # chain of hashes.
-        expect(page.locator("#audit-link")).to_be_hidden()
-        page.goto(base + "#audit")
-        expect(page.get_by_role("heading", name="For admins only")).to_be_visible()
-        page.get_by_role("button", name="Sign out").click()
-        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
-        page.get_by_label("Name").fill("ana")
-        page.get_by_label("Password").fill("ana has a long password")
-        page.get_by_role("button", name="Sign in").click()
-        expect(page.locator("#who")).to_have_text("ana")
-        page.goto(base + "#audit")
-        log = page.locator("table.audit")
-        expect(log.locator("tr", has_text="Access changed").first).to_contain_text("ana")
-        expect(log.locator("tr", has_text="Signed in").filter(has_text="bo").first).to_be_visible()
-        page.get_by_label("Kind of entry").select_option("account_added")
-        expect(page.locator("table.audit tbody tr")).to_have_count(2)
-        page.get_by_role("button", name="Check the chain").click()
-        expect(page.get_by_text("The chain is intact")).to_be_visible()
-        step("the audit log shows who did what")
+        fn(Test(page, url, work))
+    finally:
         browser.close()
     return problems
 
 
+def chosen(args):
+    if not args:
+        return list(enumerate(SECTIONS, 1))
+    picked = []
+    for arg in args:
+        found = [(i, s) for i, s in enumerate(SECTIONS, 1)
+                 if (arg.isdigit() and int(arg) == i) or (not arg.isdigit() and arg.lower() in s[0].lower())]
+        if not found:
+            sys.exit(f"no section matches {arg!r}; see --list")
+        picked += [f for f in found if f not in picked]
+    return picked
+
+
 def main():
+    args = sys.argv[1:]
+    if args == ["--list"]:
+        for i, (name, _) in enumerate(SECTIONS, 1):
+            print(f"{i:3}  {name}")
+        return
+    picked = chosen(args)
     # A short path: the socket inside it has a length limit.
-    base = pathlib.Path(tempfile.mkdtemp(prefix="ae.", dir="/tmp")).resolve()
-    daemon = None
+    top = pathlib.Path(tempfile.mkdtemp(prefix="ae.", dir="/tmp")).resolve()
+    problems, failed = [], []
     try:
-        for name in ("home", "work"):
-            (base / name).mkdir(mode=0o700)
-        daemon, url = start(base)
-        problems = check(url, str(base / "work"))
+        binaries = build(top)
+        with sync_playwright() as p:
+            for i, (name, fn) in picked:
+                base = top / str(i)
+                for sub in ("home", "work"):
+                    (base / sub).mkdir(mode=0o700, parents=True)
+                began = time.time()
+                daemon, url = start(binaries, base)
+                try:
+                    problems += check(p, url, str(base / "work"), name, fn)
+                    print(f"ok {i}: {name} ({time.time() - began:.1f} s)", flush=True)
+                except Exception:
+                    failed.append(f"{i}: {name}")
+                    print(f"FAILED {i}: {name} ({time.time() - began:.1f} s)\n{traceback.format_exc()}", flush=True)
+                finally:
+                    daemon.terminate()
+                    daemon.wait(timeout=30)
     finally:
-        if daemon is not None:
-            daemon.terminate()
-            daemon.wait(timeout=30)
-        shutil.rmtree(base, ignore_errors=True)
-    if problems:
-        sys.exit("the page reported errors:\n" + "\n".join(problems))
-    print("every screen works")
+        shutil.rmtree(top, ignore_errors=True)
+    if failed or problems:
+        sys.exit("\n".join(["failed sections:"] + failed if failed else []) + ("\nthe page reported errors:\n" + "\n".join(problems) if problems else ""))
+    print("every chosen section works" if args else "every screen works")
 
 
 if __name__ == "__main__":

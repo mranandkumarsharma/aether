@@ -40,6 +40,8 @@ var kinds = []Kind{
 	{StepSwitch, CategoryControl, "Switch", "Run the steps of the case that matches a value, such as an answer's first word; otherwise run the default steps."},
 	{StepForEach, CategoryControl, "For each", "Repeat steps for every item of a list."},
 	{StepWhile, CategoryControl, "While", "Repeat steps while a condition holds, up to a limit."},
+	{StepBreak, CategoryControl, "Leave the loop", "Inside a For each or While: stop repeating and go on after the loop."},
+	{StepContinue, CategoryControl, "Next pass", "Inside a For each or While: skip the rest of this pass and go on with the next item."},
 	{StepFail, CategoryControl, "Fail", "Stop the run with a message, unless an error handler catches it."},
 	{StepStop, CategoryControl, "Stop", "End the run successfully now."},
 	{StepApproval, CategoryBlocking, "Ask for approval", "Stop until a person approves or denies. Its answer is {{steps.ID.output}}, approved or denied; give it If denied steps to go on differently when denied, or the run stops."},

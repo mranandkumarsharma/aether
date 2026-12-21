@@ -56,7 +56,11 @@ const (
 	StepForEach StepType = "for_each"
 	StepWhile   StepType = "while"
 	StepFail    StepType = "fail"
-	StepStop    StepType = "stop"
+	// StepBreak leaves the innermost loop; StepContinue goes on to its next
+	// pass. Both only inside a for_each or while.
+	StepBreak    StepType = "break"
+	StepContinue StepType = "continue"
+	StepStop     StepType = "stop"
 	// Waiting steps keep a run asleep until a time.
 	StepSleepFor   StepType = "sleep_for"
 	StepSleepUntil StepType = "sleep_until"

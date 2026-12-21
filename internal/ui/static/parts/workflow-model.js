@@ -24,6 +24,8 @@ export const FIELDS = {
   while: ["condition", "max_iterations", "body"],
   fail: ["message"],
   stop: [],
+  break: [],
+  continue: [],
   sleep_for: ["duration"],
   sleep_until: ["until"],
 };
@@ -38,7 +40,7 @@ export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
 const WORDS = {
   agent: "task", tool: "tool", classify: "classify", extract: "extract", parallel: "parallel", workflow: "subflow", approval: "approval", ask: "ask", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
   while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
-  pick: "pick", split: "split", join: "join", append: "add", wait_file: "file",
+  pick: "pick", split: "split", join: "join", append: "add", wait_file: "file", break: "leave", continue: "next",
 };
 
 const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false });

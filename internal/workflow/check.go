@@ -39,6 +39,8 @@ type scope struct {
 	locals []string
 	ids    map[string]bool
 	count  int
+	// loops is how many loop bodies the step being read is inside.
+	loops int
 }
 
 func (sc *scope) hasVariable(n string) bool { return sc.vars[n] || slices.Contains(sc.locals, n) }
@@ -85,6 +87,8 @@ var fields = map[StepType][]string{
 	StepWhile:       {"condition", "max_iterations", "body"},
 	StepFail:        {"message"},
 	StepStop:        {},
+	StepBreak:       {},
+	StepContinue:    {},
 	StepSleepFor:    {"duration"},
 	StepSleepUntil:  {"until"},
 	StepWaitFile:    {"path", "duration"},
@@ -231,6 +235,9 @@ func (sc *scope) step(s *Step, depth int) error {
 		if d, err := time.ParseDuration(s.Duration); err != nil || d < time.Minute || d > maxSleep {
 			return fail("duration, the longest it waits for a person, is from 1m to 168h, such as 2h")
 		}
+	}
+	if (s.Type == StepBreak || s.Type == StepContinue) && sc.loops == 0 {
+		return fail("a %s step goes only inside the steps of a For each or While", s.Type)
 	}
 	switch s.Type {
 	case StepAgent:
@@ -475,18 +482,25 @@ func (sc *scope) step(s *Step, depth int) error {
 	type inner struct {
 		steps  []Step
 		locals []string
+		loop   bool
 	}
-	blocks := []inner{{s.Then, nil}}
+	blocks := []inner{{s.Then, nil, false}}
 	for _, c := range s.Cases {
-		blocks = append(blocks, inner{c.Steps, nil})
+		blocks = append(blocks, inner{c.Steps, nil, false})
 	}
-	blocks = append(blocks, inner{s.Else, nil}, inner{s.Body, s.loopNames()})
+	blocks = append(blocks, inner{s.Else, nil, false}, inner{s.Body, s.loopNames(), true})
 	for _, b := range blocks {
 		if len(b.steps) == 0 {
 			continue
 		}
 		restore := local(b.locals...)
+		if b.loop {
+			sc.loops++
+		}
 		err := sc.block(b.steps, depth+1)
+		if b.loop {
+			sc.loops--
+		}
 		restore()
 		if err != nil {
 			return err

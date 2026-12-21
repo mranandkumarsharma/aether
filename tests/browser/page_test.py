@@ -653,6 +653,32 @@ def one_at_a_time(t):
     page.goto(base + "#workflows/" + second["id"])
     expect(page.locator(".step.approval pre")).to_have_text("Go on?", timeout=10000)
 
+
+@section("leaving a loop early with a break step")
+def break_step(t):
+    t.agents("echoer")
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("first-only")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    add_step("for_each")
+    page.get_by_label("List", exact=True).fill("{{input}}")
+    add_step("agent", "Repeat, in each1")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("work on {{vars.item}}")
+    add_step("break", "Repeat, in each1")
+    expect(page.locator(".node.break .summary")).to_have_text("leaves the loop it is in")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    body = api("/v1/workflows")["workflows"][0]["steps"][1]["body"]
+    assert [s["type"] for s in body] == ["agent", "break"], body
+    run_it("red\ngreen\nblue")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    names = page.locator(".flow .stephead strong").all_inner_texts()
+    assert names == ["task1", "task2"], names
+    expect(page.locator(".flow .step").last).to_contain_text("echo: work on red")
+
 @section("a switch sends the run down the matching case")
 def section_14(t):
     t.agents("echoer")

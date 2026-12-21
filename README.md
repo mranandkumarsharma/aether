@@ -320,6 +320,8 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
+-   **Leave the loop** and **Next pass** steps stop a loop early or skip an
+    item.
 -   **Data steps** shape values without a model: pick a value out of JSON
     (such as a web reply's `customer.email`), split text into a list, join a list
     into text, and add to a list (to gather each pass of a loop).

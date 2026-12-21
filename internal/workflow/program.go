@@ -412,6 +412,23 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		// It waits for a person as an approval does; the answer comes through Answer.
 		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text, Until: waitLimit(s, env.Now)}, nil
 
+	case StepBreak, StepContinue:
+		// Back to the innermost loop's own steps: leave it, or end this pass.
+		i := len(st.Stack) - 1
+		for i >= 0 && st.Stack[i].Loop == nil {
+			i--
+		}
+		if i < 0 {
+			return nil, fmt.Errorf("%s outside a loop", s.Type)
+		}
+		if s.Type == StepBreak {
+			st.Stack = st.Stack[:i]
+		} else {
+			st.Stack = st.Stack[:i+1]
+			st.Stack[i].At = len(p.blocks[st.Stack[i].Block])
+		}
+		return nil, nil
+
 	case StepSleepFor:
 		d, err := time.ParseDuration(s.Duration)
 		if err != nil {

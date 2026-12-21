@@ -70,6 +70,8 @@ export function summary(step) {
       const options = step.options.split("\n").map((o) => o.trim()).filter(Boolean);
       return step.message.trim() ? short(step.message, 40) + (options.length ? " · " + short(options.join(" / "), 30) : " · any answer") : "";
     }
+    case "break": return "leaves the loop it is in";
+    case "continue": return "goes on with the loop's next item";
     case "sleep_for": return step.duration ? "for " + step.duration : "";
     case "sleep_until": return step.until ? "until " + step.until : "";
     default: return "ends the run here";

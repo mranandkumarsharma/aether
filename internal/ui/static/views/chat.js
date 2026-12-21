@@ -33,7 +33,7 @@ async function readTurn(x) {
 
 // The message box, kept per chat so that typing survives redraws.
 const boxes = new Map();
-function composer(key, send, busy) {
+function composer(key, send, busy, extra = null) {
   let box = boxes.get(key);
   if (!box) {
     const input = area(1, "Message");
@@ -60,11 +60,15 @@ function composer(key, send, busy) {
       input.style.height = "";
       input.style.height = Math.min(input.scrollHeight, 220) + "px";
     });
-    box = { input, go, node: el("div", { class: "chatbox" }, el("div", { class: "chatfield" }, input, go),
-      el("div", { class: "muted hint" }, "Enter sends · Shift + Enter for a new line · it asks before changing anything")) };
+    // Under the text: a place for a choice, such as the agent, and Send.
+    const slot = el("div", { class: "chatslot" });
+    box = { input, go, slot, node: el("div", { class: "chatbox" },
+      el("div", { class: "chatfield" }, input, el("div", { class: "chatbar" }, slot, go)),
+      el("div", { class: "muted hint" }, "Enter to send · Shift + Enter for a new line · it asks before changing anything")) };
     boxes.set(key, box);
   }
   box.send = send;
+  if (box.slot.firstChild !== extra) box.slot.replaceChildren(...(extra ? [extra] : []));
   box.go.disabled = busy;
   box.go.title = busy ? "Wait for the answer" : "Send (Enter)";
   return box.node;
@@ -125,6 +129,17 @@ function stickToEnd() {
   scroller.scrollTop = pinned ? scroller.scrollHeight : readingAt;
 }
 
+function copyButton(text) {
+  const copy = button("", { title: "Copy the answer" });
+  copy.append(icon("copy", 13), "Copy");
+  copy.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(text);
+    copy.lastChild.textContent = "Copied";
+    setTimeout(() => { copy.lastChild.textContent = "Copy"; }, 1500);
+  });
+  return copy;
+}
+
 function turnView(x, more, agentName) {
   const thinking = BUSY.includes(x.state);
   const words = thinking && partial.id === x.id && partial.text;
@@ -140,7 +155,9 @@ function turnView(x, more, agentName) {
         x.state === "RECOVERY_REQUIRED" && el("p", { class: "muted" }, "A tool's outcome is unknown. ", el("a", { href: "#runs/" + x.id }, "Check it")),
         x.error && el("div", { class: "bubble failed" }, el("b", {}, "No answer. "), x.error),
         x.state === "CANCELLED" && el("p", { class: "muted" }, "Stopped."),
-        finished(x.state) && el("a", { class: "turnid", href: "#runs/" + x.id, title: "This answer's run, with its tool calls and events" }, x.id))));
+        finished(x.state) && el("div", { class: "turntools" },
+          x.output && copyButton(x.output),
+          el("a", { href: "#runs/" + x.id, title: "This answer's run, with its tool calls and events: " + x.id }, icon("runs", 13), "Run details")))));
 }
 
 // The settings of one chat, built again only when they change on the
@@ -170,7 +187,8 @@ function buildPanel(chat, agent, offered) {
   return el("section", { class: "card chatsettings" },
     el("div", { class: "cardhead" }, el("h2", {}, "This chat"), el("span", { class: "muted" }, "The agent itself stays as it is")),
     field("Model", model), field("Instructions for this chat", notes), field("Title", title),
-    el("div", { class: "actions" }, save, el("span", { class: "muted" }, "Used from the next answer on.")));
+    el("div", { class: "actions" }, save, el("span", { class: "muted" }, "Used from the next answer on.")),
+    el("div", { class: "muted idline" }, "Chat ", idWithCopy(chat.id)));
 }
 
 function chatList(chats, id) {
@@ -185,6 +203,10 @@ function chatList(chats, id) {
 }
 
 let chosenAgent = "";
+function choose(id) {
+  chosenAgent = id;
+  for (const b of detail.querySelectorAll(".chatagents button")) b.classList.toggle("on", b.dataset.agent === id);
+}
 function newChat(all) {
   if (!all.length) {
     return draw(detail, ["chat-none"], () => el("div", { class: "page" },
@@ -197,21 +219,34 @@ function newChat(all) {
     picked.agent = "";
   }
   if (!all.some((a) => a.id === chosenAgent)) chosenAgent = all[0].id;
-  const pick = el("select", { "aria-label": "Agent to chat with" }, all.map((a) => el("option", { value: a.id }, a.name + " — " + modelName(a.model))));
+  const pick = el("select", { "aria-label": "Agent to chat with", title: "Agent to chat with" }, all.map((a) => el("option", { value: a.id }, a.name + " · " + modelName(a.model))));
   pick.value = chosenAgent;
-  pick.addEventListener("change", () => { chosenAgent = pick.value; });
+  const choices = all.slice(0, 6).map((a) => {
+    const b = button("", { type: "button", "data-agent": a.id, title: "Chat with " + a.name });
+    b.append(avatar(a.name, true), a.name, el("span", { class: "muted" }, modelName(a.model)));
+    // The select and these buttons may come from different draws: go by the page.
+    b.addEventListener("click", () => {
+      const box = boxes.get("new");
+      box.slot.querySelector("select").value = a.id;
+      choose(a.id);
+      box.input.focus();
+    });
+    return b;
+  });
+  pick.addEventListener("change", () => choose(pick.value));
   const box = composer("new", async (text) => {
     const made = await api("POST", "/v1/chats", { agent_id: pick.value, message: text });
     pinned = true;
     location.hash = "chat/" + made.chat.id;
-  }, false);
+  }, false, pick);
   draw(detail, ["chat-new", all.map((a) => a.id)], () => el("div", { class: "chat" },
     el("div", { class: "chatscroll" }, el("div", { class: "chatstart" },
       el("span", { class: "tint agent", "aria-hidden": "true" }, icon("ask", 26)),
       el("h1", {}, "What can I help with?"),
       el("p", { class: "muted" }, "Pick an agent and write. It remembers the conversation, and asks before it changes anything."),
-      field("Agent", pick))),
+      all.length > 1 && el("div", { class: "chatagents" }, choices))),
     box));
+  choose(chosenAgent);
 }
 
 export async function showChat(id) {
@@ -273,8 +308,7 @@ export async function showChat(id) {
       el("div", { class: "words" }, el("h1", {}, chat.title || "Chat"),
         el("div", { class: "sub" }, name, " · ", modelName(chat.model || (agent ? agent.model : "")),
           chat.notes ? el("span", { class: "chip" }, "custom instructions") : null,
-        chat.archived ? el("span", { class: "chip" }, "archived") : null,
-          el("span", { class: "idline" }, "· Chat ", idWithCopy(chat.id)))),
+          chat.archived ? el("span", { class: "chip" }, "archived") : null)),
       shelve, remove, sliders),
     showing && settingsPanel(chat, agent, offered),
     el("div", { class: "chatscroll" }, el("div", { class: "turns" }, turns.map((x, i) => turnView(x, more[i], name)))),

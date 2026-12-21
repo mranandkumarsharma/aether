@@ -10,7 +10,7 @@ export const FIELDS = {
   extract: ["agent", "input", "fields", "retry"],
   parallel: ["branches"],
   workflow: ["workflow", "input", "with", "returns"],
-  approval: ["message"],
+  approval: ["message", "else"],
   ask: ["message", "options", "name"],
   set_variable: ["name", "value", "value_type"],
   pick: ["name", "value", "path"],
@@ -280,7 +280,7 @@ export function scopes(root, params = []) {
       visit(s.else, locals);
       visit(s.body, [...locals, ...loop]);
       for (const c of s.cases || []) visit(c.steps, locals);
-      if (["agent", "tool", "workflow", "classify", "extract", "parallel", "wait_file"].includes(s.type)) outputs.push(s.id);
+      if (["agent", "tool", "workflow", "classify", "extract", "parallel", "wait_file", "approval"].includes(s.type)) outputs.push(s.id);
       if (["set_variable", "ask", "classify", "pick", "split", "join", "append"].includes(s.type) && s.name && !variables.includes(s.name)) variables.push(s.name);
       if (s.type === "extract") for (const f of names_(s.fields)) if (!variables.includes(f)) variables.push(f);
       if (s.type === "workflow") {

@@ -663,6 +663,9 @@ func Decide(ctx context.Context, store Store, runID, stepID string, approve bool
 		if approve {
 			row.State, row.Output = StepDone, "approved"
 			p.Settle(&st, stepID, row.Position)
+		} else if p.Denied(&st, stepID, row.Position) {
+			// Its "if denied" steps run, and the run goes on.
+			row.State, row.Output = StepDone, "denied"
 		} else {
 			row.State, row.Error = StepFailed, "not approved"
 			// A handler, if any, takes over. Without one, a person said no.

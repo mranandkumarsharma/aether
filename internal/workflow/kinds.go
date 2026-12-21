@@ -42,7 +42,7 @@ var kinds = []Kind{
 	{StepWhile, CategoryControl, "While", "Repeat steps while a condition holds, up to a limit."},
 	{StepFail, CategoryControl, "Fail", "Stop the run with a message, unless an error handler catches it."},
 	{StepStop, CategoryControl, "Stop", "End the run successfully now."},
-	{StepApproval, CategoryBlocking, "Ask for approval", "Stop until a person approves or denies."},
+	{StepApproval, CategoryBlocking, "Ask for approval", "Stop until a person approves or denies. Its answer is {{steps.ID.output}}, approved or denied; give it If denied steps to go on differently when denied, or the run stops."},
 	{StepAsk, CategoryBlocking, "Ask a person", "Stop until a person answers a question, in their own words or by picking an answer. The answer is {{vars.NAME}}."},
 	{StepSleepFor, CategoryBlocking, "Wait for a time", "Sleep for a duration, such as 30m."},
 	{StepWaitFile, CategoryBlocking, "Wait for a file", "Sleep until a file appears at a path, such as a download or an export, looking every few seconds, for up to a time you set. The path is {{steps.ID.output}}."},

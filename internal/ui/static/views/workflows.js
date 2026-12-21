@@ -675,12 +675,14 @@ async function workflowIndex(workflows) {
 // The steps of a workflow as an outline, after its trigger: what it does,
 // without the editor around it.
 const BRANCHES = [["then", "If yes"], ["else", "If no"], ["body", "Each time"], ["on_error", "If it fails"]];
+// An approval's else block runs when it is denied.
+const branchLabel = (s, key, label) => (s.type === "approval" && key === "else" ? "If denied" : label);
 
 function stepOutline(ctx, steps) {
   return el("ol", { class: "osteps" }, steps.map((s) => {
     const k = kindOf(ctx, s);
     const branches = [
-      ...BRANCHES.filter(([key]) => (s[key] || []).length).map(([key, label]) => [label, s[key]]),
+      ...BRANCHES.filter(([key]) => (s[key] || []).length).map(([key, label]) => [branchLabel(s, key, label), s[key]]),
       ...(s.cases || []).filter((c) => (c.steps || []).length).map((c) => ["When " + (c.match || "nothing else matches"), c.steps]),
     ];
     return el("li", {},

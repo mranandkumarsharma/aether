@@ -72,7 +72,7 @@ var fields = map[StepType][]string{
 	StepExtract:     {"agent", "input", "fields", "retry"},
 	StepParallel:    {"branches"},
 	StepWorkflow:    {"workflow", "input", "with", "returns"},
-	StepApproval:    {"message"},
+	StepApproval:    {"message", "else"},
 	StepAsk:         {"message", "options", "name"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepPick:        {"name", "value", "path"},
@@ -484,7 +484,7 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	// What the step produces is not there for its own templates.
 	switch s.Type {
-	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract, StepParallel, StepWaitFile:
+	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract, StepParallel, StepWaitFile, StepApproval:
 		sc.outputs[s.ID] = true
 		if s.Type == StepClassify && s.Name != "" {
 			sc.vars[s.Name] = true

@@ -570,6 +570,31 @@ def section_13(t):
     page.get_by_role("button", name="Delete", exact=True).click()
 
 
+
+@section("a denied approval goes down its If denied steps")
+def denied_branch(t):
+    t.agents("echoer")
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("gatekeeper")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    add_step("approval")
+    page.get_by_label("Question for you").fill("Send it?")
+    add_step("agent", "If denied, in approval1")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("keep it as a draft")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    gate = api("/v1/workflows")["workflows"][0]["steps"][1]
+    assert gate["type"] == "approval" and gate["else"][0]["input"] == "keep it as a draft", gate
+    run_it("go")
+    expect(page.locator(".step.approval pre")).to_have_text("Send it?")
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Deny").click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    expect(page.locator(".flow .step").last).to_contain_text("echo: keep it as a draft")
+
 @section("a switch sends the run down the matching case")
 def section_14(t):
     t.agents("echoer")

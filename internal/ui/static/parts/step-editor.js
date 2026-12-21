@@ -268,7 +268,9 @@ function fieldsFor(ctx, step) {
         el("p", { class: "muted" }, "Each branch is a run of its own, which you can open. This step waits for all of them; their last answers, as a JSON list, are {{steps." + step.id + ".output}}. If one fails, the others are stopped.")];
     }
     case "approval":
-      return [text(ctx, step, step, "message", "Question for you", 3)];
+      return [text(ctx, step, step, "message", "Question for you", 3),
+        el("p", { class: "muted" }, "Its answer is {{steps." + step.id + ".output}}: approved or denied. " +
+          (step.else.length ? "If denied, its If denied steps run and the workflow goes on." : "If denied, the run stops; add steps under If denied on the canvas to go on another way instead."))];
     case "ask": {
       const options = bound(area(4, "yes\nno"), step, "options");
       options.setAttribute("aria-label", "Answers to choose from");

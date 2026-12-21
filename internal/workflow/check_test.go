@@ -11,7 +11,6 @@ import (
 func TestDefinitionsAreChecked(t *testing.T) {
 	a := agentStep("first", "{{input}}")
 	cond := when("equals", "a", "b")
-	approval := Step{ID: "check", Type: StepApproval, Message: "ok? {{steps.first.output}}"}
 	body := []Step{agentStep("b", "x")}
 
 	deep := agentStep("deep", "x")
@@ -28,7 +27,6 @@ func TestDefinitionsAreChecked(t *testing.T) {
 		"repeated id":           {a, a},
 		"repeated id inside":    {a, {ID: "if", Type: StepIfElse, Condition: cond, Then: []Step{a}}},
 		"later reference":       {agentStep("x", "{{steps.first.output}}"), a},
-		"approval reference":    {a, approval, agentStep("z", "{{steps.check.output}}")},
 		"unknown placeholder":   {agentStep("x", "{{env.HOME}}")},
 		"unknown type":          {{ID: "x", Type: "shell", Input: "ls"}},
 		"agent without name":    {{ID: "x", Type: StepAgent, Input: "a"}},

@@ -495,7 +495,7 @@ func (p *Program) leave(st *State, env Env) (failed string, err error) {
 // Settle records that the step record at position finished well.
 func (p *Program) Settle(st *State, stepID string, position int) {
 	st.Open, st.Retries = nil, 0
-	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract || t == StepParallel || t == StepWaitFile {
+	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract || t == StepParallel || t == StepWaitFile || t == StepApproval {
 		if st.Outputs == nil {
 			st.Outputs = map[string]int{}
 		}
@@ -866,4 +866,17 @@ func expandHome(path string) string {
 		}
 	}
 	return path
+}
+
+// Denied settles an approval step a person said no to. With an else block
+// ("if denied") it runs that block and the run carries on, with "denied" as
+// the step's output; it reports false when the step has none.
+func (p *Program) Denied(st *State, stepID string, position int) bool {
+	s := p.steps[stepID]
+	if s == nil || len(s.Else) == 0 {
+		return false
+	}
+	p.Settle(st, stepID, position)
+	st.Stack = append(st.Stack, Frame{Block: stepID + "/else"})
+	return true
 }

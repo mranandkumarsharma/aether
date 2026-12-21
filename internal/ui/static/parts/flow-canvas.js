@@ -166,6 +166,9 @@ function stepBlock(ctx, step) {
     parts.push(el("div", { class: "split" },
       step.cases.map((c, i) => lane(ctx, c.steps, "Case " + (i + 1) + ", in " + step.id, c.match.trim() ? "= " + short(c.match, 24) : "Case " + (i + 1))),
       lane(ctx, step.else, "Otherwise, in " + step.id, "Otherwise")));
+  } else if (step.type === "approval") {
+    // Steps here run only when the answer is no; the run then goes on.
+    parts.push(el("div", { class: "split denied" }, lane(ctx, step.else, "If denied, in " + step.id, "If denied")));
   } else if (step.type === "for_each" || step.type === "while") {
     parts.push(el("div", { class: "loopbody" },
       lane(ctx, step.body, "Repeat, in " + step.id, step.type === "for_each" ? "For each " + (step.as || "item") : "While it holds")));

@@ -71,10 +71,10 @@ class Chat:
         """Sends a message and waits for the answer, a Result."""
         return self.send(message).wait(timeout=timeout, on_approval=on_approval)
 
-    def update(self, *, title=None, model=None, notes=None, archived=None):
-        """Changes the chat's title, model, notes, or whether it is archived.
-        An empty model or notes goes back to the agent's own."""
-        body = {k: v for k, v in {"title": title, "model": model, "notes": notes, "archived": archived}.items() if v is not None}
+    def update(self, *, title=None, notes=None, archived=None):
+        """Changes the chat's title, notes, or whether it is archived. Its
+        model is fixed when it starts: start a new chat to use another."""
+        body = {k: v for k, v in {"title": title, "notes": notes, "archived": archived}.items() if v is not None}
         return self._client.request("PATCH", self._path, body)
 
     def memories(self):

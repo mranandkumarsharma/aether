@@ -344,13 +344,16 @@ to the agent's instructions, at most 4,000 characters).
     left out; `archived=true` lists only them. Each chat has `archived: true`
     when it is.
 -   `POST /v1/chats` `{agent_id, message, model?, notes?}`: starts a chat;
-    `202` with `{chat, turn}`. Its title is the message's first line.
+    `202` with `{chat, turn}`. Its title is the message's first line. Its model
+    is `model`, or the agent's model at that moment; it never changes after.
+    `400` for a model Aether cannot use.
 -   `GET /v1/chats/{id}`: `{chat, turns}`, turns oldest first.
 -   `POST /v1/chats/{id}/messages` `{message}`: the next turn, `202`; `409`
     while the last answer is unfinished. It brings an archived chat back.
--   `PATCH /v1/chats/{id}` `{title?, model?, notes?, archived?}`: changes the
-    settings for later turns, or archives the chat (`false` brings it back);
-    `400` for a model Aether cannot use.
+-   `PATCH /v1/chats/{id}` `{title?, notes?, archived?}`: changes the title and
+    notes for later turns, or archives the chat (`false` brings it back). A
+    chat's model is fixed when it starts: `model` other than its own is `409`
+    `model_fixed`.
 -   `DELETE /v1/chats/{id}`: deletes the chat and every turn, with their
     events, tool calls, and approvals; `200` `{status: "deleted"}`. `409` while
     a turn is unfinished or waiting for a person (stop it or answer it first).

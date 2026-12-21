@@ -252,8 +252,10 @@ func (h *chatAPI) change(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.Model != nil {
-		s.Model = *req.Model
+	// A chat's model is fixed once it starts; another model is a new chat.
+	if req.Model != nil && *req.Model != s.Model {
+		h.fail(w, http.StatusConflict, "model_fixed", "a chat keeps the model it started with; start a new chat to use another")
+		return
 	}
 	if req.Notes != nil {
 		s.Notes = *req.Notes

@@ -174,19 +174,20 @@ function settingsPanel(chat, agent, offered) {
 }
 
 function buildPanel(chat, agent, offered) {
-  const model = modelPicker(offered, chat.model, ["", "The agent's own" + (agent ? " — " + modelName(agent.model) : "")]);
-  model.setAttribute("aria-label", "Model for this chat");
   const notes = filled(area(4, "Answer in short bullet points. Reply in Hindi. You are reviewing my resume…"), chat.notes || "");
   notes.setAttribute("aria-label", "Instructions for this chat");
   const title = filled(textBox("Title"), chat.title);
   title.setAttribute("aria-label", "Chat title");
   const save = act(button("Save", { class: "primary" }), async () => {
-    await api("PATCH", "/v1/chats/" + enc(chat.id), { model: model.value, notes: notes.value, title: title.value });
+    await api("PATCH", "/v1/chats/" + enc(chat.id), { notes: notes.value, title: title.value });
     refresh();
   });
   return el("section", { class: "card chatsettings" },
     el("div", { class: "cardhead" }, el("h2", {}, "This chat"), el("span", { class: "muted" }, "The agent itself stays as it is")),
-    field("Model", model), field("Instructions for this chat", notes), field("Title", title),
+    el("div", { class: "field" }, el("span", { class: "label" }, "Model"),
+      el("p", { class: "fixedmodel" }, modelName(chat.model || (agent ? agent.model : "")),
+        el("span", { class: "muted" }, " · fixed for this chat; start a new chat to use another"))),
+    field("Instructions for this chat", notes), field("Title", title),
     el("div", { class: "actions" }, save, el("span", { class: "muted" }, "Used from the next answer on.")),
     el("div", { class: "muted idline" }, "Chat ", idWithCopy(chat.id)));
 }
@@ -206,11 +207,13 @@ export async function showChatList(id) {
 }
 
 let chosenAgent = "";
+// The model chosen for the next new chat; empty is the agent's own.
+let chosenModel = "";
 function choose(id) {
   chosenAgent = id;
   for (const b of detail.querySelectorAll(".chatagents button")) b.classList.toggle("on", b.dataset.agent === id);
 }
-function newChat(all) {
+function newChat(all, offered) {
   if (!all.length) {
     return draw(detail, ["chat-none"], () => el("div", { class: "page" },
       empty("No agents yet", "Chat with an agent once you have made one.",
@@ -237,11 +240,17 @@ function newChat(all) {
     return b;
   });
   pick.addEventListener("change", () => choose(pick.value));
+  // The model is chosen now, and stays the chat's for good.
+  const model = modelPicker(offered, chosenModel, ["", "The agent's own model"]);
+  model.setAttribute("aria-label", "Model for this chat");
+  model.title = "The model this chat uses, fixed once it starts";
+  model.addEventListener("change", () => { chosenModel = model.value; });
   const box = composer("new", async (text) => {
-    const made = await api("POST", "/v1/chats", { agent_id: pick.value, message: text });
+    const made = await api("POST", "/v1/chats", model.value ? { agent_id: pick.value, message: text, model: model.value } : { agent_id: pick.value, message: text });
+    chosenModel = "";
     pinned = true;
     location.hash = "chat/" + made.chat.id;
-  }, false, pick);
+  }, false, el("div", { class: "chatpicks" }, pick, model));
   draw(detail, ["chat-new", all.map((a) => a.id)], () => el("div", { class: "chat" },
     el("div", { class: "chatscroll" }, el("div", { class: "chatstart" },
       el("span", { class: "tint agent", "aria-hidden": "true" }, icon("ask", 26)),
@@ -254,7 +263,7 @@ function newChat(all) {
 
 export async function showChat(id) {
   const all = await agents();
-  if (!id) return newChat(all);
+  if (!id) return newChat(all, await models());
 
   const { chat, turns } = await api("GET", "/v1/chats/" + enc(id));
   const more = await Promise.all(turns.map(readTurn));

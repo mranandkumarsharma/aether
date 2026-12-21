@@ -55,6 +55,15 @@ func (e *Engine) StartChat(ctx context.Context, agentID, message string, setting
 	if err != nil {
 		return Session{}, Execution{}, err
 	}
+	// The model is fixed when the chat starts: the one asked for, or the
+	// agent's own now, so that a later change to the agent leaves it as it is.
+	if settings.Model == "" {
+		a, err := e.store.GetAgent(ctx, agentID)
+		if err != nil {
+			return Session{}, Execution{}, err
+		}
+		settings.Model = a.Model
+	}
 	s.Chat, s.Title, s.Model, s.Notes, s.UpdatedAt = true, titleOf(message), settings.Model, settings.Notes, s.CreatedAt
 	if err := e.store.CreateExecution(ctx, s, x); err != nil {
 		return Session{}, Execution{}, fmt.Errorf("start chat: %w", err)

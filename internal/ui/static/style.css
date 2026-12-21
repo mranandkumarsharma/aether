@@ -793,3 +793,4 @@ pre.recovery { font:14px/1.7 ui-monospace, "SF Mono", Menlo, monospace; columns:
 code.totpkey { font-size:14px; letter-spacing:.04em; padding:3px 8px; user-select:all; }
 ol.steps { padding-left:20px; margin:8px 0 12px; } ol.steps li { margin:6px 0; }
 .branchlink { margin-left:10px; } ol.branches { margin:6px 0 0; padding-left:20px; }
+.chatpicks { display:flex; gap:6px; flex-wrap:wrap; } .fixedmodel { margin:2px 0 0; font-weight:500; }

@@ -16,7 +16,8 @@ func TestChattingWithAnAgent(t *testing.T) {
 	engine := s.Engine.(*execution.Engine)
 	ag := decodeAs[Agent](t, call(h, "POST", "/v1/agents", "secret", `{"name":"helper","model":"fake:recall","instructions":"x"}`), http.StatusCreated)
 	started := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"my name is Ana","notes":"be kind"}`), http.StatusAccepted)
-	if started.Chat.Title != "my name is Ana" || started.Chat.Notes != "be kind" {
+	// With no model asked for, the chat keeps the agent's, as it is now.
+	if started.Chat.Title != "my name is Ana" || started.Chat.Notes != "be kind" || started.Chat.Model != "fake:recall" {
 		t.Fatalf("chat = %+v", started.Chat)
 	}
 	id := started.Chat.ID
@@ -32,16 +33,26 @@ func TestChattingWithAnAgent(t *testing.T) {
 	if len(got.Turns) != 2 || got.Turns[1].Output != "heard: my name is Ana | what is my name?" {
 		t.Fatalf("turns = %+v", got.Turns)
 	}
-	// The chat's own settings change; the agent's do not.
-	changed := decodeAs[Chat](t, call(h, "PATCH", "/v1/chats/"+id, "secret", `{"model":"fake:echo","title":"Names"}`), http.StatusOK)
-	if changed.Model != "fake:echo" || changed.Title != "Names" || changed.Notes != "be kind" {
+	// The chat's title and notes change; its model is fixed once it starts.
+	changed := decodeAs[Chat](t, call(h, "PATCH", "/v1/chats/"+id, "secret", `{"title":"Names","notes":"be brief"}`), http.StatusOK)
+	if changed.Model != "fake:recall" || changed.Title != "Names" || changed.Notes != "be brief" {
 		t.Errorf("changed = %+v", changed)
 	}
-	if rec := call(h, "PATCH", "/v1/chats/"+id, "secret", `{"model":"nobody:model"}`); rec.Code != http.StatusBadRequest {
+	if rec := call(h, "PATCH", "/v1/chats/"+id, "secret", `{"model":"fake:echo"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "model_fixed") {
+		t.Errorf("changing the model: %d %s", rec.Code, rec.Body)
+	}
+	// Saving the same model again, as a settings form may, is fine.
+	decodeAs[Chat](t, call(h, "PATCH", "/v1/chats/"+id, "secret", `{"model":"fake:recall"}`), http.StatusOK)
+	// A model chosen at the start is the chat's, whatever the agent uses later.
+	own := decodeAs[ChatTurn](t, call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"hi","model":"fake:echo"}`), http.StatusAccepted)
+	if own.Chat.Model != "fake:echo" {
+		t.Errorf("chosen model = %q", own.Chat.Model)
+	}
+	if rec := call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"hi","model":"nobody:model"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("an unknown model: %d", rec.Code)
 	}
 	list := decodeAs[ChatList](t, call(h, "GET", "/v1/chats", "secret", ""), http.StatusOK)
-	if len(list.Chats) != 1 || list.Chats[0].Title != "Names" {
+	if len(list.Chats) != 2 || list.Chats[1].Title != "Names" {
 		t.Errorf("chats = %+v", list.Chats)
 	}
 	// A run that is not a chat is not one.

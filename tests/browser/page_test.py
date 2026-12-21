@@ -204,19 +204,35 @@ def section_5(t):
     page.get_by_label("Instructions for this chat").fill("Answer in French.")
     page.get_by_role("button", name="Save").click()
     expect(page.locator(".chathead .chip")).to_have_text("custom instructions")
-    # The chat's own model and notes are used, and the agent stays as it
-    # is. A test model that repeats its instructions shows both; no real
-    # model is ever asked.
-    page.evaluate("""async () => {
+    # The model is shown, fixed: it cannot be changed, here or through the API.
+    expect(page.get_by_label("Model for this chat")).to_have_count(0)
+    expect(page.locator(".fixedmodel")).to_contain_text("test:recall")
+    refused = page.evaluate("""async () => {
         const id = location.hash.split("/")[1];
-        const r = await fetch("/v1/chats/" + id, { method: "PATCH", body: JSON.stringify({ model: "fake:instructions" }),
+        const r = await fetch("/v1/chats/" + id, { method: "PATCH", body: JSON.stringify({ model: "fake:echo" }),
             headers: { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") } });
-        if (!r.ok) throw new Error(await r.text());
+        return r.status;
     }""")
+    assert refused == 409, refused
+
+    # A new chat may start with a model other than the agent's, and keeps it.
+    # A test model that repeats its instructions shows the chat's own notes
+    # reach it; no real model is ever asked.
+    page.get_by_role("link", name="New chat").click()
+    expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+    pick = page.get_by_label("Agent to chat with")
+    pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
+    page.get_by_label("Model for this chat").select_option(label="Test · instructions")
     page.get_by_label("Message").fill("bonjour")
     page.keyboard.press("Enter")
+    expect(page.locator(".msg.theirs .bubble").last).to_have_text("x")
+    expect(page.locator(".chathead .sub")).to_contain_text("test:instructions")
+    page.get_by_role("button", name="Customise this chat").click()
+    page.get_by_label("Instructions for this chat").fill("Answer in French.")
+    page.get_by_role("button", name="Save").click()
+    page.get_by_label("Message").fill("encore")
+    page.keyboard.press("Enter")
     expect(page.locator(".msg.theirs .bubble").last).to_contain_text("Answer in French.")
-
 
 @section("a chat turn asks for approval in the chat")
 def section_6(t):
@@ -1321,9 +1337,10 @@ def check(p, url, work, name, fn):
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         # Which section, and where in the page's code, say what to fix.
         page.on("pageerror", lambda e: problems.append(f"page error in '{name}': {e}\n{e.stack}"))
-        # A refused sign-in or two-step code is meant to fail, and the browser
-        # logs it as an error.
-        expected = lambda m: "Failed to load resource" in m.text and m.location.get("url", "").endswith(("/v1/login", "/v1/me/two-step/enable"))
+        # A refused sign-in, two-step code, or chat model change is meant to
+        # fail, and the browser logs it as an error.
+        expected = lambda m: "Failed to load resource" in m.text and (m.location.get("url", "").endswith(("/v1/login", "/v1/me/two-step/enable"))
+                                                                     or ("409" in m.text and "/v1/chats/" in m.location.get("url", "")))
         page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console in '{name}': {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
         page.route(re.compile(r".*/v1/(agents|executions|models|chats).*"), show_test_models)

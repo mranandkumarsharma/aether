@@ -17,6 +17,7 @@ var catalog = []api.Model{
 // testModels are offered only with AETHER_TEST_MODELS=1.
 var testModels = []api.Model{
 	{ID: "fake:echo", Label: "Test · echo"},
+	{ID: "fake:instructions", Label: "Test · instructions"},
 }
 
 // modelLister says, each time it is asked, which models have a key: a key

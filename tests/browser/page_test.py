@@ -53,8 +53,13 @@ def check(url, work):
     problems = []
 
     def show_test_models(route):
-        # The page hides test models; rename them so that these runs can be seen.
-        response = route.fetch()
+        # The page hides test models; rename them so that these runs can be
+        # seen, and back again in what the page sends.
+        sent = route.request.post_data
+        if sent and '"test:' in sent:
+            response = route.fetch(post_data=sent.replace('"test:', '"fake:'))
+        else:
+            response = route.fetch()
         route.fulfill(response=response, body=response.text().replace('"fake:', '"test:'))
 
     passed = ["none yet"]
@@ -72,7 +77,7 @@ def check(url, work):
         expected = lambda m: "Failed to load resource" in m.text and m.location.get("url", "").endswith("/v1/login")
         page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console: {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
-        page.route(re.compile(r".*/v1/(agents|executions).*"), show_test_models)
+        page.route(re.compile(r".*/v1/(agents|executions|models|chats).*"), show_test_models)
         base = url.split("#")[0]
         page.goto(url)
 
@@ -83,6 +88,11 @@ def check(url, work):
 
         # Create an agent with the form, then edit it.
         page.get_by_role("link", name="Create an agent").click()
+        # Only models with a key can be chosen; under test that is the stand-in.
+        model = page.get_by_label("Model", exact=True)
+        expect(model.locator("option:checked")).to_have_text("Test · echo")
+        expect(model.locator("option", has_text="Groq")).to_be_disabled()
+        expect(model.locator("option", has_text="Groq")).to_contain_text("no key")
         page.locator(".field:has-text('Folder it works in') textarea").fill(work)
         page.get_by_text("Read web pages").click()
         expect(page.get_by_text("Web sites it may use")).to_be_visible()

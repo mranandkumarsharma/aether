@@ -126,10 +126,15 @@ func run(log *slog.Logger) error {
 			}
 		}
 	}
-	providers := inference.Registry{
-		"groq":   groq.New(key("GROQ_API_KEY", "aether-groq")),
-		"gemini": gemini.New(key("GEMINI_API_KEY", "aether-gemini")),
+	keys := map[string]func(context.Context) (string, error){
+		"groq":   key("GROQ_API_KEY", "aether-groq"),
+		"gemini": key("GEMINI_API_KEY", "aether-gemini"),
 	}
+	providers := inference.Registry{
+		"groq":   groq.New(keys["groq"]),
+		"gemini": gemini.New(keys["gemini"]),
+	}
+	models := modelLister(keys, os.Getenv("AETHER_TEST_MODELS") == "1")
 	// A stand-in model that makes no network calls, for the automated tests
 	// only.
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {
@@ -170,12 +175,12 @@ func run(log *slog.Logger) error {
 	others := &tenants{
 		ctx: ctx, home: cfg.Home, people: people, providers: providers, limits: limits, most: *maxConcurrent, log: log,
 		sessions: sessions, address: listener.Addr().String(), byName: map[string]*tenant{},
-		publicURL: cfg.PublicURL, tls: cfg.TLSCert != "", trail: trail,
+		publicURL: cfg.PublicURL, tls: cfg.TLSCert != "", trail: trail, models: models,
 	}
 	defer others.close()
 	handlers := &api.Server{
 		Store: store, Engine: engine, Scheduler: sched,
-		Providers: providers, Tools: toolRuntime, Token: token, Log: log,
+		Providers: providers, Models: models, Tools: toolRuntime, Token: token, Log: log,
 		// Event streams end when shutdown begins.
 		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,

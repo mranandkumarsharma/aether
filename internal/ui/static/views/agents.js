@@ -3,7 +3,8 @@
 import { area, button, el, empty, field, filled, heading, lines, textBox } from "../core/dom.js";
 import { api, canBuild, enc, isMember } from "../core/api.js";
 import { act, detail, draw, folding, forget } from "../core/page.js";
-import { ago, modelName, pill, toolWords, MODELS } from "../parts/words.js";
+import { ago, modelName, pill, toolWords } from "../parts/words.js";
+import { modelPicker, models, noKeyNote } from "../parts/models.js";
 import { agents, avatar, picked } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
 import { fact, idWithCopy, pageTitle, share, strip } from "../parts/activity.js";
@@ -51,16 +52,13 @@ const abilitiesOf = (agent) => ABILITIES.filter((a) => has(agent, a));
 const withWww = (hosts) => [...new Set(hosts.flatMap((h) => (h.startsWith("www.") ? [h] : [h, "www." + h])))];
 
 // agentForm creates an agent, or a new version of an existing one.
-function agentForm(existing, grants) {
+function agentForm(existing, grants, choices) {
   const old = existing || {};
   const g = grants || {};
   const name = filled(textBox("name"), old.name || "assistant");
   if (existing) name.readOnly = true;
-  const model = el("select", {}, MODELS.map(([value, label]) => el("option", { value }, label)));
-  if (existing) {
-    if (![...model.options].some((o) => o.value === old.model)) model.append(el("option", { value: old.model }, modelName(old.model)));
-    model.value = old.model;
-  }
+  const model = modelPicker(choices, old.model);
+  model.setAttribute("aria-label", "Model");
   // A member's agents may do only what an admin granted.
   const member = isMember();
   const mine = memberAbilities(g);
@@ -141,7 +139,7 @@ function agentForm(existing, grants) {
   });
 
   return el("div", { class: "card" },
-    el("div", { class: "two" }, field("Name", name), field("Model", model)),
+    el("div", { class: "two" }, field("Name", name), field("Model", model)), noKeyNote(choices),
     el("label", {}, "What it can do"),
     el("div", { class: "abilities" }, offered.map((a) =>
       el("label", { class: "ability" }, boxes[a.key], el("span", {}, a.label, el("span", {}, a.hint))))),
@@ -192,11 +190,11 @@ export async function showAgents(id) {
   const all = await agents();
   if (id === "new" || id.startsWith("edit-")) {
     const target = all.find((a) => "edit-" + a.id === id);
-    const grants = isMember() ? (await api("GET", "/v1/me")).grants : null;
+    const [grants, choices] = await Promise.all([isMember() ? api("GET", "/v1/me").then((r) => r.grants) : null, models()]);
     // Built once, so that typing is never lost.
     return draw(detail, "form", () => el("div", { class: "page" },
       heading(target ? "Edit " + target.name : "New agent"),
-      canBuild() ? agentForm(target, grants) : empty("Not allowed here", "Open the page with ./scripts/start.sh to create agents.")));
+      canBuild() ? agentForm(target, grants, choices) : empty("Not allowed here", "Open the page with ./scripts/start.sh to create agents.")));
   }
 
   const agent = all.find((a) => a.id === id);

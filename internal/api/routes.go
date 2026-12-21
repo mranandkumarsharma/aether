@@ -43,8 +43,9 @@ func (s *Server) routes() []route {
 		}
 		trail := &auditAPI{replier: reply, log: s.Audit}
 		chats := &chatAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler}
+		models := &modelAPI{replier: reply, models: s.Models}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
-			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(), chats.routes(),
+			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(), chats.routes(), models.routes(),
 			[]route{{"POST /v1/ui/codes", s.newCode, false}})
 	})
 	return s.table

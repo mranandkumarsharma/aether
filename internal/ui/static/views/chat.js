@@ -6,7 +6,8 @@ import { area, button, el, empty, field, filled, textBox } from "../core/dom.js"
 import { markdown } from "../core/markdown.js";
 import { api, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, list, refresh, route } from "../core/page.js";
-import { ago, finished, modelName, stateOf, subject, toolWords, MODELS } from "../parts/words.js";
+import { ago, finished, modelName, stateOf, subject, toolWords } from "../parts/words.js";
+import { modelPicker, models } from "../parts/models.js";
 import { agentNames, agents, avatar, picked } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { icon } from "../parts/icons.js";
@@ -146,21 +147,18 @@ function turnView(x, more, agentName) {
 // server, so that what you type survives an answer arriving meanwhile.
 const opened = new Set();
 const panels = new Map();
-function settingsPanel(chat, agent) {
-  const key = chat.id + "\n" + chat.model + "\n" + chat.notes + "\n" + chat.title;
+function settingsPanel(chat, agent, offered) {
+  const key = [chat.id, chat.model, chat.notes, chat.title, offered.map((m) => m.id + m.ready)].join("\n");
   const known = panels.get(chat.id);
   if (known && known.key === key) return known.node;
-  const node = buildPanel(chat, agent);
+  const node = buildPanel(chat, agent, offered);
   panels.set(chat.id, { key, node });
   return node;
 }
 
-function buildPanel(chat, agent) {
-  const model = el("select", { "aria-label": "Model for this chat" },
-    el("option", { value: "" }, "The agent's own" + (agent ? " — " + modelName(agent.model) : "")),
-    MODELS.map(([value, label]) => el("option", { value }, label)));
-  if (chat.model && ![...model.options].some((o) => o.value === chat.model)) model.append(el("option", { value: chat.model }, modelName(chat.model)));
-  model.value = chat.model || "";
+function buildPanel(chat, agent, offered) {
+  const model = modelPicker(offered, chat.model, ["", "The agent's own" + (agent ? " — " + modelName(agent.model) : "")]);
+  model.setAttribute("aria-label", "Model for this chat");
   const notes = filled(area(4, "Answer in short bullet points. Reply in Hindi. You are reviewing my resume…"), chat.notes || "");
   notes.setAttribute("aria-label", "Instructions for this chat");
   const title = filled(textBox("Title"), chat.title);
@@ -236,6 +234,8 @@ export async function showChat(id) {
     refresh();
   }, busy);
   const showing = opened.has(chat.id);
+  // The models are asked for only while the settings are open.
+  const offered = showing ? await models() : [];
   const sliders = button("", { class: "iconbtn" + (showing ? " on" : ""), "aria-label": "Customise this chat", title: "Customise this chat", "aria-expanded": String(showing) });
   sliders.append(icon("sliders", 17));
   sliders.addEventListener("click", () => {
@@ -257,10 +257,16 @@ export async function showChat(id) {
   remove.disabled = busy;
   act(remove, async () => {
     if (!window.confirm("Delete the chat " + (chat.title || "Untitled") + " and all its messages? This cannot be undone.")) return;
-    await api("DELETE", "/v1/chats/" + enc(chat.id));
+    // Away first, so that a redraw the delete sets off never asks for it.
     location.hash = "chat";
+    try {
+      await api("DELETE", "/v1/chats/" + enc(chat.id));
+    } catch (error) {
+      location.hash = "chat/" + chat.id;
+      throw error;
+    }
   });
-  const signature = [chat, busy, turns.map((x) => [x.id, x.state, (x.output || "").length]), more.map((m) => [m.calls.length, m.approvals.length]), showing];
+  const signature = [chat, busy, turns.map((x) => [x.id, x.state, (x.output || "").length]), more.map((m) => [m.calls.length, m.approvals.length]), showing, offered.map((m) => m.id + m.ready)];
   draw(detail, ["chat", signature], () => el("div", { class: "chat" },
     el("div", { class: "chathead" },
       avatar(name, true),
@@ -270,7 +276,7 @@ export async function showChat(id) {
         chat.archived ? el("span", { class: "chip" }, "archived") : null,
           el("span", { class: "idline" }, "· Chat ", idWithCopy(chat.id)))),
       shelve, remove, sliders),
-    showing && settingsPanel(chat, agent),
+    showing && settingsPanel(chat, agent, offered),
     el("div", { class: "chatscroll" }, el("div", { class: "turns" }, turns.map((x, i) => turnView(x, more[i], name)))),
     box));
   stickToEnd();

@@ -44,9 +44,4 @@ export function ago(value) {
 }
 
 // The models an agent or a chat can be given.
-export const MODELS = [
-  ["groq:openai/gpt-oss-120b", "Groq · gpt-oss-120b"],
-  ["gemini:gemini-3.5-flash-lite", "Gemini · 3.5 flash-lite"],
-];
-
 export const modelName = (model) => model.replace(/^groq:(openai\/)?/, "Groq · ").replace(/^gemini:/, "Gemini · ");

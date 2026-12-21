@@ -63,9 +63,12 @@ type Server struct {
 	Engine    Engine
 	Scheduler Scheduler
 	Providers registry.Providers
-	Tools     ToolRuntime
-	Token     string
-	Log       *slog.Logger
+	// Models lists the models the page may offer, each saying whether its
+	// provider has a key.
+	Models func(context.Context) []Model
+	Tools  ToolRuntime
+	Token  string
+	Log    *slog.Logger
 	// Stop, when closed, ends open event streams.
 	Stop <-chan struct{}
 	// Workflows is woken when a run can advance.

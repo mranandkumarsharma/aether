@@ -33,6 +33,7 @@ type tenants struct {
 	home      string
 	people    *accounts.Store
 	providers inference.Registry
+	models    func(context.Context) []api.Model
 	limits    execution.Limits
 	most      int
 	log       *slog.Logger
@@ -115,7 +116,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	}
 	one := &tenant{store: store, runtime: runtime}
 	one.server = &api.Server{
-		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Tools: runtime, Log: log,
+		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Models: t.models, Tools: runtime, Log: log,
 		Stop: t.ctx.Done(), Workflows: flows, Address: t.address, Sessions: t.sessions, Accounts: t.people,
 		Account: name, PublicURL: t.publicURL, TLS: t.tls, Audit: t.trail,
 	}

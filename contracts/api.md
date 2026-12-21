@@ -345,6 +345,14 @@ to the agent's instructions, at most 4,000 characters).
 Follow a turn with `GET /v1/executions/{id}`, `/partial`, `/tool-invocations`
 and `/approvals`, as for any run.
 
+## Models
+
+`GET /v1/models`: `{models: [{id, label, ready, hint?}]}`, the models the page
+offers, in order. `ready` is false when the provider has no API key, and
+`hint` then says how to add one; neither ever holds a key. A key added to the
+Keychain counts at once. An agent may still name any other model of a known
+provider through the API or the command line.
+
 ## Changes
 
 `GET /v1/changes?since=VERSION` (any session) answers `{version}`, a name for

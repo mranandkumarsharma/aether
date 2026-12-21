@@ -227,3 +227,16 @@ func TestSnippetsCutAroundTheWords(t *testing.T) {
 		t.Errorf("short = %q", snippet("short\ntext", ""))
 	}
 }
+
+func TestModelsAreListedForThePage(t *testing.T) {
+	s := newServer(t)
+	if got := decodeAs[ModelList](t, call(s.Handler(), "GET", "/v1/models", "secret", ""), http.StatusOK).Models; got == nil || len(got) != 0 {
+		t.Errorf("models with no lister = %+v", got)
+	}
+	s = newServer(t)
+	s.Models = func(context.Context) []Model { return []Model{{ID: "groq:x", Label: "X", Hint: "no API key"}} }
+	got := decodeAs[ModelList](t, call(s.Handler(), "GET", "/v1/models", "secret", ""), http.StatusOK).Models
+	if len(got) != 1 || got[0].Ready || got[0].Hint != "no API key" {
+		t.Errorf("models = %+v", got)
+	}
+}

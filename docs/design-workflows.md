@@ -72,8 +72,8 @@ other steps, so a definition is a tree.
 | Control | `while` | Run `body` while a condition holds, up to `max_iterations` (at most 100). |
 | Control | `fail` | Stop with a message. |
 | Control | `stop` | End the run successfully. |
-| Blocking | `approval` | Wait for a person. The output is `approved` or `denied`. Denied: the steps in `else` ("If denied") run and the run goes on; with none, an enclosing `on_error` handler takes over, else the run is cancelled. |
-| Blocking | `ask` | Wait until a person answers `message`, choosing one of `options` (2 to 10) or, without them, in their own words. The answer is kept as the variable `name` and is the step's output. Answer with `POST /v1/workflow-runs/{id}/answer`. |
+| Blocking | `approval` | Wait for a person, for at most `duration` if given (then it counts as denied). The output is `approved` or `denied`. Denied: the steps in `else` ("If denied") run and the run goes on; with none, an enclosing `on_error` handler takes over, else the run is cancelled. |
+| Blocking | `ask` | Wait until a person answers `message`, choosing one of `options` (2 to 10) or, without them, in their own words. The answer is kept as the variable `name` and is the step's output. Answer with `POST /v1/workflow-runs/{id}/answer`. With `duration`, it waits at most that long, then takes `value` as the answer if given, or fails. |
 | Blocking | `sleep_for`, `sleep_until` | Wait for a time, up to 7 days. |
 
 Any step may have `on_error`, a list of steps that run if it fails, or if

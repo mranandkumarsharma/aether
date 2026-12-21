@@ -156,6 +156,13 @@ function argFields(ctx, step) {
   return [...rows, el("p", { class: "muted" }, "Text may use values, such as {{input}} or {{steps.task1.output}}. ", asJSON)];
 }
 
+// waitField is how long a step waits for a person; empty is for ever.
+function waitField(step, after) {
+  const box = bound(textBox("for ever"), step, "duration");
+  box.setAttribute("aria-label", "Wait at most");
+  return field("Wait at most, such as 30m or 2h (empty: for ever; then " + after + ")", box);
+}
+
 // codeFields edit a code step's program and input in place of its JSON.
 function codeFields(ctx, step) {
   let args = {};
@@ -268,7 +275,7 @@ function fieldsFor(ctx, step) {
         el("p", { class: "muted" }, "Each branch is a run of its own, which you can open. This step waits for all of them; their last answers, as a JSON list, are {{steps." + step.id + ".output}}. If one fails, the others are stopped.")];
     }
     case "approval":
-      return [text(ctx, step, step, "message", "Question for you", 3),
+      return [text(ctx, step, step, "message", "Question for you", 3), waitField(step, "no decision in time counts as denied"),
         el("p", { class: "muted" }, "Its answer is {{steps." + step.id + ".output}}: approved or denied. " +
           (step.else.length ? "If denied, its If denied steps run and the workflow goes on." : "If denied, the run stops; add steps under If denied on the canvas to go on another way instead."))];
     case "ask": {
@@ -276,8 +283,12 @@ function fieldsFor(ctx, step) {
       options.setAttribute("aria-label", "Answers to choose from");
       const name = bound(textBox("answer"), step, "name");
       name.setAttribute("aria-label", "Keep the answer as");
+      const fallback = bound(textBox("such as friendly"), step, "value");
+      fallback.setAttribute("aria-label", "Answer if no one answers in time");
       return [text(ctx, step, step, "message", "Question", 3),
         field("Answers to choose from, one per line (leave empty to let the person type an answer)", options),
+        waitField(step, "with no default answer, the step fails"),
+        step.duration.trim() && field("Answer if no one answers in time (empty: the step fails)", fallback),
         field("Keep the answer as the variable", name),
         el("p", { class: "muted" }, "The run waits until someone answers on the run's page. Later steps use the answer as {{vars." + (step.name || "answer") + "}}.")];
     }

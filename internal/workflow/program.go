@@ -396,7 +396,7 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		if len(text) > maxPrompt {
 			return nil, errors.New("the question is too long")
 		}
-		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text}, nil
+		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text, Until: waitLimit(s, env.Now)}, nil
 
 	case StepAsk:
 		text, err := sc.Render(s.Message)
@@ -407,7 +407,7 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 			return nil, errors.New("the question is too long")
 		}
 		// It waits for a person as an approval does; the answer comes through Answer.
-		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text}, nil
+		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text, Until: waitLimit(s, env.Now)}, nil
 
 	case StepSleepFor:
 		d, err := time.ParseDuration(s.Duration)
@@ -879,4 +879,16 @@ func (p *Program) Denied(st *State, stepID string, position int) bool {
 	p.Settle(st, stepID, position)
 	st.Stack = append(st.Stack, Frame{Block: stepID + "/else"})
 	return true
+}
+
+// waitLimit is when a step waiting for a person stops waiting: zero for never.
+func waitLimit(s *Step, now time.Time) time.Time {
+	if s.Duration == "" {
+		return time.Time{}
+	}
+	d, err := time.ParseDuration(s.Duration)
+	if err != nil {
+		return time.Time{}
+	}
+	return now.Add(d)
 }

@@ -72,8 +72,8 @@ var fields = map[StepType][]string{
 	StepExtract:     {"agent", "input", "fields", "retry"},
 	StepParallel:    {"branches"},
 	StepWorkflow:    {"workflow", "input", "with", "returns"},
-	StepApproval:    {"message", "else"},
-	StepAsk:         {"message", "options", "name"},
+	StepApproval:    {"message", "else", "duration"},
+	StepAsk:         {"message", "options", "name", "duration", "value"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepPick:        {"name", "value", "path"},
 	StepSplit:       {"name", "value", "separator"},
@@ -226,6 +226,12 @@ func (sc *scope) step(s *Step, depth int) error {
 		}
 	}
 
+	// How long an approval or a question waits for a person, if not for ever.
+	if (s.Type == StepApproval || s.Type == StepAsk) && s.Duration != "" {
+		if d, err := time.ParseDuration(s.Duration); err != nil || d < time.Minute || d > maxSleep {
+			return fail("duration, the longest it waits for a person, is from 1m to 168h, such as 2h")
+		}
+	}
 	switch s.Type {
 	case StepAgent:
 		if s.Agent == "" || s.Input == "" {
@@ -374,6 +380,10 @@ func (sc *scope) step(s *Step, depth int) error {
 			return fail("%v", err)
 		}
 	case StepAsk:
+		// value is the answer taken when no one answers within duration.
+		if s.Value != "" && (s.Duration == "" || (len(s.Options) > 0 && !slices.Contains(s.Options, s.Value))) {
+			return fail("a default answer needs a duration, and must be one of the options if there are any")
+		}
 		if strings.TrimSpace(s.Message) == "" || !variable.MatchString(s.Name) {
 			return fail("an ask step needs a message and the name of the variable for its answer")
 		}

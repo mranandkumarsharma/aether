@@ -502,6 +502,8 @@ async function showWorkflowRun(id, sub) {
         step.state === "SLEEPING" && step.wake_at && el("p", { class: "muted" }, "Sleeping until " + new Date(step.wake_at).toLocaleString()),
         step.error && el("p", { class: "muted" }, step.error),
         (step.type === "approval" || step.type === "ask") && step.prompt && el("pre", {}, step.prompt),
+        waiting && step.wake_at && el("p", { class: "muted" }, "Waits until " + new Date(step.wake_at).toLocaleString() +
+          (step.type === "approval" ? "; then it counts as denied." : "; then it takes its default answer, or fails.")),
         asking && answerBox(path, step),
         step.type === "ask" && !waiting && step.output && el("p", {}, "Answer: ", el("strong", {}, step.output)),
         waiting && !asking && el("div", { class: "actions" },

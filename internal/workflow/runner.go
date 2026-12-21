@@ -228,6 +228,9 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		}
 		return r.store.FailRun(ctx, run.ID, reason)
 	}
+	if run.State == RunWaiting {
+		return r.waitedTooLong(ctx, run, rows, d)
+	}
 	if run.State != RunRunning {
 		return nil
 	}
@@ -368,8 +371,9 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		}
 		row.ChildRunID = strings.Join(ids, ",")
 	case ActionApproval:
-		// A person decides on this text, so nothing in it may be hidden.
-		row.State, row.Prompt = StepWaiting, text.Reveal(action.Text)
+		// A person decides on this text, so nothing in it may be hidden. A
+		// time limit, if any, is when it stops waiting.
+		row.State, row.Prompt, row.WakeAt = StepWaiting, text.Reveal(action.Text), action.Until
 		move.To = RunWaiting
 	case ActionSleep:
 		row.State, row.WakeAt, row.Prompt = StepSleeping, action.Until, ""
@@ -643,6 +647,12 @@ func Decide(ctx context.Context, store Store, runID, stepID string, approve bool
 	if err != nil {
 		return err
 	}
+	return decide(ctx, store, stepID, approve, "not approved", run, rows)
+}
+
+// decide approves or denies the approval step a run waits on; why is what a
+// denial records.
+func decide(ctx context.Context, store Store, stepID string, approve bool, why string, run Run, rows []RunStep) error {
 	if run.State != RunWaiting {
 		return fmt.Errorf("%w: run is %s", ErrConflict, run.State)
 	}
@@ -659,18 +669,24 @@ func Decide(ctx context.Context, store Store, runID, stepID string, approve bool
 		if row.Type == StepAsk {
 			return fmt.Errorf("%w: step %q asks a question; answer it instead", ErrConflict, stepID)
 		}
-		move := Advance{RunID: runID, Version: run.Version, From: RunWaiting, To: RunRunning}
+		move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning}
 		if approve {
 			row.State, row.Output = StepDone, "approved"
 			p.Settle(&st, stepID, row.Position)
 		} else if p.Denied(&st, stepID, row.Position) {
 			// Its "if denied" steps run, and the run goes on.
-			row.State, row.Output = StepDone, "denied"
+			row.State, row.Output, row.Error = StepDone, "denied", ""
+			if why != "not approved" {
+				row.Error = why
+			}
 		} else {
-			row.State, row.Error = StepFailed, "not approved"
+			row.State, row.Error = StepFailed, why
 			// A handler, if any, takes over. Without one, a person said no.
-			if _, unhandled := p.Fail(&st, stepID, "not approved"); unhandled {
+			if _, unhandled := p.Fail(&st, stepID, why); unhandled {
 				move.To, move.Error = RunCancelled, "step "+stepID+" was not approved"
+				if why != "not approved" {
+					move.Error = "step " + stepID + ": " + why
+				}
 			}
 		}
 		move.Write, move.Engine = []RunStep{row}, st
@@ -897,4 +913,46 @@ func (r *Runner) lookForFile(row RunStep, now time.Time) (bool, string) {
 		return false, "no file came at " + path + " in time"
 	}
 	return false, ""
+}
+
+// waitedTooLong ends the wait of an approval or a question whose time limit
+// has passed: an approval counts as denied; a question takes its default
+// answer, or fails, which an error handler may catch.
+func (r *Runner) waitedTooLong(ctx context.Context, run Run, rows []RunStep, d Definition) error {
+	now := r.now()
+	for _, row := range rows {
+		if row.State != StepWaiting || row.WakeAt.IsZero() {
+			continue
+		}
+		if now.Before(row.WakeAt) {
+			r.noteWake(row.WakeAt)
+			return nil
+		}
+		s, found := d.Step(row.ID)
+		if !found {
+			return nil
+		}
+		var err error
+		switch {
+		case s.Type == StepApproval:
+			err = decide(ctx, r.store, row.ID, false, "no decision in time", run, rows)
+		case s.Value != "":
+			err = Answer(ctx, r.store, run.ID, row.ID, s.Value)
+		default:
+			p := Compile(d)
+			st := p.Resume(run, rows)
+			row.State, row.Error = StepFailed, "no answer in time"
+			move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning, Write: []RunStep{row}}
+			if a, stop := p.Fail(&st, row.ID, row.Error); stop {
+				move.To, move.Error = RunFailed, a.Text
+			}
+			move.Engine = st
+			err = r.store.Advance(ctx, move)
+		}
+		if errors.Is(err, ErrConflict) {
+			return nil // someone answered meanwhile
+		}
+		return err
+	}
+	return nil
 }

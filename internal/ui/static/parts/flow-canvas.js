@@ -64,7 +64,8 @@ export function summary(step) {
     case "switch": return step.value.trim() ? "on " + short(step.value, 34) + " · " + step.cases.length + (step.cases.length === 1 ? " case" : " cases") : "";
     case "while": return conditionText(step) ? "while " + conditionText(step) + ", at most " + step.max_iterations + " times" : "";
     case "for_each": return step.items.trim() ? "each " + (step.as || "item") + " in " + short(step.items, 40) : "";
-    case "approval": case "fail": return short(step.message, 60);
+    case "approval": return step.message.trim() ? short(step.message, 50) + (step.duration.trim() ? " · up to " + step.duration.trim() : "") : "";
+    case "fail": return short(step.message, 60);
     case "ask": {
       const options = step.options.split("\n").map((o) => o.trim()).filter(Boolean);
       return step.message.trim() ? short(step.message, 40) + (options.length ? " · " + short(options.join(" / "), 30) : " · any answer") : "";

@@ -341,6 +341,9 @@ step), and `{{vars.NAME}}`.
 -   **Classify** and **extract** steps have an agent sort a text into one of
     the kinds you list, or take named fields out of it as variables; an answer
     of the wrong shape fails the step.
+-   Approvals and questions may **wait at most** a time you set: then an
+    approval counts as denied (its **If denied** steps run, or the run stops),
+    and a question takes its default answer, or fails.
 -   An **ask** step waits for a person's answer, picked from its options or
     typed, on the run's page or with `aether workflow answer RUN STEP ANSWER`.
 -   Loops stop at 100 passes, a run at 500 steps, and a sleep at 7 days.

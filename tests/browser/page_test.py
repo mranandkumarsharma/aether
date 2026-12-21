@@ -581,15 +581,18 @@ def denied_branch(t):
     page.get_by_label("Agent", exact=True).select_option("echoer")
     add_step("approval")
     page.get_by_label("Question for you").fill("Send it?")
+    page.get_by_label("Wait at most").fill("2h")
+    expect(page.locator(".node.approval .summary")).to_have_text("Send it? · up to 2h")
     add_step("agent", "If denied, in approval1")
     page.get_by_label("Agent", exact=True).select_option("echoer")
     page.get_by_label("Instruction").fill("keep it as a draft")
     page.get_by_role("button", name="Save workflow").click()
     expect(page.get_by_text("Saved, version 1")).to_be_visible()
     gate = api("/v1/workflows")["workflows"][0]["steps"][1]
-    assert gate["type"] == "approval" and gate["else"][0]["input"] == "keep it as a draft", gate
+    assert gate["type"] == "approval" and gate["else"][0]["input"] == "keep it as a draft" and gate["duration"] == "2h", gate
     run_it("go")
     expect(page.locator(".step.approval pre")).to_have_text("Send it?")
+    expect(page.locator(".step.approval")).to_contain_text("then it counts as denied")
     page.wait_for_timeout(1000)
     page.get_by_role("button", name="Deny").click()
     expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -19,7 +20,7 @@ var (
 // reference is what a placeholder names: the run's input, an agent step's
 // answer, or a variable, with a path into it if the variable holds JSON.
 type reference struct {
-	kind string // "input", "step", or "var"
+	kind string // "input", "now", "step", or "var"
 	name string
 	path []string
 }
@@ -30,6 +31,8 @@ func parseReference(p string) (reference, error) {
 	switch {
 	case inner == "input":
 		return reference{kind: "input"}, nil
+	case inner == "now":
+		return reference{kind: "now"}, nil
 	case len(parts) == 3 && parts[0] == "steps" && parts[2] == "output" && name.MatchString(parts[1]):
 		return reference{kind: "step", name: parts[1]}, nil
 	case len(parts) >= 2 && parts[0] == "vars" && variable.MatchString(parts[1]):
@@ -40,13 +43,15 @@ func parseReference(p string) (reference, error) {
 		}
 		return reference{kind: "var", name: parts[1], path: parts[2:]}, nil
 	}
-	return reference{}, fmt.Errorf("%s must be {{input}}, {{steps.ID.output}}, or {{vars.NAME}}", p)
+	return reference{}, fmt.Errorf("%s must be {{input}}, {{now}}, {{steps.ID.output}}, or {{vars.NAME}}", p)
 }
 
 // Scope is what a template may use while a run is being carried out.
 type Scope struct {
 	Input string
-	Vars  map[string]json.RawMessage
+	// Now is when the step starts, in this Mac's zone, for {{now}}.
+	Now  time.Time
+	Vars map[string]json.RawMessage
 	// Output returns an agent step's latest answer.
 	Output func(stepID string) (string, bool)
 }
@@ -76,6 +81,9 @@ func (sc Scope) resolve(ref reference) (string, error) {
 	switch ref.kind {
 	case "input":
 		return sc.Input, nil
+	case "now":
+		// Such as 2026-12-22 09:30 Tuesday: plain for people and models alike.
+		return sc.Now.Local().Format("2006-01-02 15:04 Monday"), nil
 	case "step":
 		if text, ok := sc.Output(ref.name); ok {
 			return text, nil

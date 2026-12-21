@@ -286,6 +286,7 @@ export function references(scope) {
   if (!scope) return [];
   return [
     ["workflow input", "{{input}}"],
+    ["the date and time now", "{{now}}"],
     ...scope.outputs.map((id) => ["answer of " + id, "{{steps." + id + ".output}}"]),
     ...[...scope.locals, ...scope.variables].map((name) => ["variable " + name, "{{vars." + name + "}}"]),
   ];

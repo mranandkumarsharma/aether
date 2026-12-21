@@ -3,8 +3,62 @@
 // until switched on. Nothing here is saved until you save it.
 
 const agentStep = (id, agent, input) => ({ id, type: "agent", agent, input });
+const toolStep = (id, agent, tool, args) => ({ id, type: "tool", agent, tool, arguments: args });
+
+// mac picks the agent for a step that uses one of the Mac's apps: the first
+// that has the tool, or else the one given, to be changed before saving.
+const mac = (agents, tool, fallback) => (agents.find((a) => (a.tools || []).includes(tool)) || { name: fallback }).name;
 
 export const TEMPLATES = [
+  {
+    key: "day-brief", icon: "calendar_list", title: "Brief me on my day",
+    about: "Each weekday at 8, a short brief of today's calendar and open reminders, as a notification.",
+    make: (agent, agents = []) => ({
+      name: "day-brief", params: [], limits: {},
+      triggers: [{ id: "timer1", type: "timer", cron: "0 8 * * MON-FRI" }],
+      steps: [
+        toolStep("calendar", mac(agents, "calendar_list", agent), "calendar_list", { days: 1 }),
+        toolStep("reminders", mac(agents, "reminders_list", agent), "reminders_list", { list: "" }),
+        agentStep("brief", agent, "In under 300 characters, tell me what my day looks like and what to do first.\n\nCalendar:\n{{steps.calendar.output}}\n\nReminders:\n{{steps.reminders.output}}"),
+        toolStep("notify1", mac(agents, "notify", agent), "notify", { title: "Your day", message: "{{steps.brief.output}}" }),
+      ],
+    }),
+  },
+  {
+    key: "message-to-reminders", icon: "reminders_add", title: "Turn a message into reminders",
+    about: "Paste an email or message; an agent lists its to-dos, and each becomes a reminder once you approve.",
+    make: (agent, agents = []) => ({
+      name: "message-to-reminders", params: [], limits: {}, triggers: [],
+      steps: [
+        agentStep("todos", agent, "List the things I need to do from this message, one short line each, and nothing else:\n\n{{input}}"),
+        { id: "each1", type: "for_each", items: "{{steps.todos.output}}", format: "lines", as: "todo", max_items: 20, body: [
+          toolStep("reminder1", mac(agents, "reminders_add", agent), "reminders_add", { title: "{{vars.todo}}", due: "tomorrow 9:00", list: "" }),
+        ] },
+      ],
+    }),
+  },
+  {
+    key: "plan-meeting", icon: "calendar_add", title: "Put a plan in my calendar",
+    about: "Write what and when, such as \u201clunch with Ana tomorrow 13:00\u201d; it becomes a calendar event once you approve.",
+    make: (agent, agents = []) => ({
+      name: "plan-meeting", params: [], limits: {}, triggers: [],
+      steps: [
+        { id: "pick", type: "extract", agent, input: "Today is {{now}}. From this, take the event's title, and its start as YYYY-MM-DD HH:MM: {{input}}", fields: ["title", "start"] },
+        toolStep("event1", mac(agents, "calendar_add", agent), "calendar_add", { title: "{{vars.title}}", start: "{{vars.start}}" }),
+      ],
+    }),
+  },
+  {
+    key: "email-reply", icon: "mail_draft", title: "Draft a reply",
+    about: "Paste an email; an agent writes a reply and opens it in Mail for you to check and send.",
+    make: (agent, agents = []) => ({
+      name: "draft-reply", params: ["to"], limits: {}, triggers: [],
+      steps: [
+        agentStep("reply", agent, "Write a short, friendly reply to this email. Only the reply's text:\n\n{{input}}"),
+        toolStep("email1", mac(agents, "mail_draft", agent), "mail_draft", { to: "{{vars.to}}", subject: "Re:", body: "{{steps.reply.output}}" }),
+      ],
+    }),
+  },
   {
     key: "folder-summary", icon: "folder", title: "Summarise new files",
     about: "When a file lands in a folder, an agent reads it and writes a summary.",

@@ -20,9 +20,38 @@ export const PRESETS = [
   { key: "notify", type: "tool", tool: "notify", category: "action", name: "Show a notification",
     description: "A macOS notification with a title and a message.",
     arguments: { title: "Aether", message: "{{input}}" } },
+  // The Mac's own apps. The agent needs the matching ability; anything that
+  // adds or changes something asks first.
+  { key: "reminders_add", group: "mac", type: "tool", tool: "reminders_add", category: "action", name: "Add a reminder",
+    description: "To the Reminders app, with a due date and list if you like. Asks first.",
+    arguments: { title: "{{input}}", due: "tomorrow 9:00", list: "" } },
+  { key: "reminders_list", group: "mac", type: "tool", tool: "reminders_list", category: "action", name: "Get my reminders",
+    description: "The reminders not yet done, with due dates, from one list or all.",
+    arguments: { list: "" } },
+  { key: "calendar_add", group: "mac", type: "tool", tool: "calendar_add", category: "action", name: "Add a calendar event",
+    description: "To the Calendar app, with a start, an end, and notes. Asks first.",
+    arguments: { title: "{{input}}", start: "tomorrow 10:00", end: "", calendar: "" } },
+  { key: "calendar_list", group: "mac", type: "tool", tool: "calendar_list", category: "action", name: "Get my calendar",
+    description: "Today's events, or the next few days', such as for a morning brief.",
+    arguments: { days: 1 } },
+  { key: "notes_add", group: "mac", type: "tool", tool: "notes_add", category: "action", name: "Make a note",
+    description: "A new note in the Notes app. Asks first.",
+    arguments: { title: "From Aether", body: "{{input}}", folder: "" } },
+  { key: "mail_draft", group: "mac", type: "tool", tool: "mail_draft", category: "action", name: "Draft an email",
+    description: "Opens a new email in Mail, ready for you to read and send. Never sent by itself.",
+    arguments: { to: "", subject: "{{input}}", body: "" } },
+  { key: "clipboard_copy", group: "mac", type: "tool", tool: "clipboard_copy", category: "action", name: "Copy to the clipboard",
+    description: "Puts text on the clipboard, ready to paste.",
+    arguments: { text: "{{input}}" } },
+  { key: "open_link", group: "mac", type: "tool", tool: "open_link", category: "action", name: "Open a link or app",
+    description: "Opens a web address in the browser, or an app by name. Asks first.",
+    arguments: { url: "https://" } },
+  { key: "speak", group: "mac", type: "tool", tool: "speak", category: "action", name: "Say it aloud",
+    description: "The Mac reads the text aloud.",
+    arguments: { text: "{{input}}" } },
 ];
 
-const GROUPS = [["action", "Actions"], ["control", "Control"], ["blocking", "Wait and ask"]];
+const GROUPS = [["action", "Actions"], ["mac", "Your Mac"], ["control", "Control"], ["blocking", "Wait and ask"]];
 
 let open = null;
 
@@ -58,7 +87,7 @@ export function openPicker(anchor, kinds, onPick) {
     active = Math.min(active, Math.max(0, shown.length - 1));
     const rows = [];
     for (const [category, title] of GROUPS) {
-      const group = shown.filter((o) => o.category === category);
+      const group = shown.filter((o) => (o.group || o.category) === category);
       if (!group.length) continue;
       rows.push(el("div", { class: "group" }, title));
       for (const o of group) {

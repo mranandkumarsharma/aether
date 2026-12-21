@@ -25,6 +25,7 @@ import (
 	"aether/internal/tools/files"
 	"aether/internal/tools/fsguard"
 	"aether/internal/tools/git"
+	"aether/internal/tools/mac"
 	"aether/internal/tools/mcptool"
 	"aether/internal/tools/notify"
 	"aether/internal/tools/organize"
@@ -55,6 +56,9 @@ type Runtime struct {
 	// registered and before every tool call, so that what is taken away stops
 	// agents made before. May be set only before use.
 	Ceiling func(a agent.Agent) error
+	// Mac runs the programs of the Mac's apps' tools (Reminders, Calendar,
+	// Notes, Mail). mac.System unless replaced, such as in tests, before use.
+	Mac mac.Run
 	// Report, when set, hears of every call Invoke is asked to make: refused
 	// when the call broke a rule, else run, with the tool's error if any.
 	// Arguments are not passed on: they may hold anything. May be set only
@@ -74,7 +78,11 @@ func New(protected string, memory recall.Memory) (*Runtime, error) {
 	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient(), Trash: organize.NewTrash()}
 	r.tools = slices.Concat(files.Tools(guard), edit.Tools(guard), recall.Tools(memory), git.Tools(guard),
 		web.Tools(r.Web), command.Tools(guard), skills.Tools(), organize.Tools(guard, r.Trash), clock.Tools(),
-		notify.Tools(notify.Desktop), code.Tools(guard.Protected()))
+		notify.Tools(notify.Desktop), code.Tools(guard.Protected()),
+		mac.Tools(func(ctx context.Context, program string, args ...string) (string, error) {
+			return r.Mac(ctx, program, args...)
+		}))
+	r.Mac = mac.System
 	return r, nil
 }
 

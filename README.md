@@ -310,6 +310,14 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
+-   **Your Mac** steps work with the Mac's own apps: add a reminder or a
+    calendar event, read your reminders or calendar, make a note, draft an email
+    in Mail (never sent by itself), copy to the clipboard, open a link or app,
+    and say text aloud. Adding or changing anything asks first. macOS asks once
+    for each app whether Aether may control it. `{{now}}` gives the date and
+    time, for words such as "tomorrow at 1 pm". Templates on the Workflows page
+    use them: a brief of your day, a message turned into reminders, a plan put
+    in your calendar, and a reply drafted in Mail.
 -   A **parallel** step runs several saved workflows at once and waits for
     all of them; if one fails, the others are stopped.
 -   A **code** step (Run code, admins only) runs a short Python program on its

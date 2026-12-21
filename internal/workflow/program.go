@@ -191,7 +191,7 @@ type Env struct {
 
 func (p *Program) scope(st *State, env Env) Scope {
 	return Scope{
-		Input: env.Input, Vars: st.Vars,
+		Input: env.Input, Now: env.Now, Vars: st.Vars,
 		Output: func(stepID string) (string, bool) {
 			position, ok := st.Outputs[stepID]
 			if !ok {

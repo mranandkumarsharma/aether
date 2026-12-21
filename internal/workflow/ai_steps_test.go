@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"aether/internal/workflow"
 )
@@ -68,5 +69,16 @@ func TestClassifyAndExtractAreChecked(t *testing.T) {
 		if _, err := workflow.New("f", []workflow.Step{s}); err == nil {
 			t.Errorf("accepted %+v", s)
 		}
+	}
+}
+
+func TestNowIsTheTimeTheStepStarts(t *testing.T) {
+	at := time.Date(2026, 12, 22, 9, 30, 0, 0, time.Local)
+	got, err := workflow.Scope{Now: at}.Render("Today is {{now}}.")
+	if err != nil || got != "Today is 2026-12-22 09:30 Tuesday." {
+		t.Errorf("render = %q, %v", got, err)
+	}
+	if _, err := workflow.New("f", []workflow.Step{agentStep("a", "x", "at {{ now }}")}); err != nil {
+		t.Errorf("{{now}} refused: %v", err)
 	}
 }

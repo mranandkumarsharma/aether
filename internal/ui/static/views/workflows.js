@@ -102,7 +102,9 @@ function typed() {
 
 // ---- Changing the steps
 
-const PRESET_NAMES = { http_request: "request", web_fetch: "page", notify: "notify" };
+const PRESET_NAMES = { http_request: "request", web_fetch: "page", notify: "notify", run_python: "code",
+  reminders_add: "reminder", reminders_list: "reminders", calendar_add: "event", calendar_list: "calendar",
+  notes_add: "note", mail_draft: "email", clipboard_copy: "copy", open_link: "open", speak: "say" };
 
 function freeName(base) {
   const taken = new Set([...allSteps(draft.steps)].map((s) => s.id));
@@ -622,7 +624,7 @@ function templateCards(agentList) {
       const card = button("", { class: "tcard", "data-template": t.key });
       card.append(el("span", { class: "tint workflow" }, icon(t.icon, 16)),
         el("span", { class: "words" }, el("strong", {}, t.title), el("span", { class: "muted" }, t.about)));
-      card.addEventListener("click", () => openAsNew(t.make(agentList[0] ? agentList[0].name : ""),
+      card.addEventListener("click", () => openAsNew(t.make(agentList[0] ? agentList[0].name : "", agentList),
         "From the template “" + t.title + "”. Check each step's agent and words, then save." +
         (t.make("").triggers.length ? " Its trigger is off until you switch it on." : "")));
       return card;

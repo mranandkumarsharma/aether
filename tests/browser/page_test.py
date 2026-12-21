@@ -37,6 +37,9 @@ AGENTS = {
     "typist": lambda work: {"model": "fake:stream-4s", "tools": []},
     "rememberer": lambda work: {"model": "fake:recall", "tools": []},
     "noter": lambda work: {"model": "fake:call-remember", "tools": ["remember"]},
+    # The Mac's apps; under test the daemon runs none of them.
+    "helper": lambda work: {"model": "fake:echo", "tools": ["reminders_add", "reminders_list", "calendar_add", "calendar_list",
+                                                           "notes_add", "mail_draft", "clipboard_copy", "open_link", "speak", "notify"]},
 }
 
 SECTIONS = []
@@ -483,18 +486,18 @@ def section_12(t):
 
 @section("every workflow template opens in the builder and saves")
 def templates(t):
-    t.agents("echoer")
+    t.agents("echoer", "helper")
     page, base = t.page, t.base
-    for i in range(6):
+    for i in range(10):
         page.goto(base + "#workflows")
         cards = page.locator(".tcard")
-        expect(cards).to_have_count(6)
+        expect(cards).to_have_count(10)
         cards.nth(i).click()
         expect(page.get_by_text("From the template")).to_be_visible()
         page.get_by_role("button", name="Save workflow").click()
         expect(page.get_by_text("Saved, version 1")).to_be_visible()
         saved = t.api("/v1/workflows")["workflows"]
-        assert len(saved) == 1 and all(s.get("agent") in (None, "echoer") for s in saved[0]["steps"]), saved
+        assert len(saved) == 1 and all(s.get("agent") in (None, "echoer", "helper") for s in saved[0]["steps"]), saved
         assert not any(tr.get("enabled") for tr in saved[0]["triggers"]), saved
         page.get_by_role("button", name="Delete", exact=True).click()
         expect(page).to_have_url(base + "#workflows")
@@ -643,6 +646,40 @@ def parallel_step(t):
     expect(first).to_contain_text("echo: right go!")
     first.get_by_role("link", name="Branch 1").click()
     expect(page.locator(".pagehead h1")).to_have_text("left")
+
+
+@section("Mac steps: a reminder asks first, the calendar is read without asking")
+def mac_steps(t):
+    t.agents("helper")
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("errands")
+    page.get_by_role("group", name="Steps", exact=True).locator(":scope > .slot .plus").last.click()
+    expect(page.locator(".picker-pop .group", has_text="Your Mac")).to_be_visible()
+    page.locator('.picker-pop .option[data-key="calendar_list"]').click()
+    add_step("reminders_add")
+    inspector = page.locator(".inspector")
+    # The agent that has the tool is chosen, and the arguments are plain fields.
+    expect(inspector.get_by_label("Agent", exact=True)).to_have_value("helper")
+    inspector.get_by_label("Title").fill("buy {{input}}")
+    inspector.get_by_label("Due, such as tomorrow 9:00 (empty: none)").fill("tomorrow 18:00")
+    page.locator(".node.agent").click()
+    page.get_by_role("button", name="Delete step").click()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    steps = api("/v1/workflows")["workflows"][0]["steps"]
+    assert [s["tool"] for s in steps] == ["calendar_list", "reminders_add"], steps
+    assert steps[1]["arguments"] == {"title": "buy {{input}}", "due": "tomorrow 18:00", "list": ""}, steps
+    run_it("milk")
+    expect(page.get_by_text("Allow this? Add a reminder", exact=False)).to_be_visible(timeout=10000)
+    expect(page.locator(".card.attention pre")).to_contain_text("Add a reminder: buy milk, due tomorrow 18:00")
+    # The calendar was read without asking; under test nothing really ran.
+    expect(page.locator(".flow .step").first).to_contain_text("test: would run osascript")
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Approve").click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    expect(page.locator(".flow .step").nth(1)).to_contain_text('Added the reminder "buy milk".')
 
 @section("a code step runs Python in a sandbox")
 def code_step(t):

@@ -123,6 +123,39 @@ export function stepFields(ctx, step) {
   return [...fieldsFor(ctx, step), ...(["agent", "tool", "classify", "extract"].includes(step.type) ? retryFields(step) : [])];
 }
 
+// Labels for the arguments the ready-made steps use.
+const ARG_LABELS = {
+  title: "Title", due: "Due, such as tomorrow 9:00 (empty: none)", list: "List (empty: the default)", notes: "Notes",
+  start: "Starts, such as tomorrow 10:00", end: "Ends (empty: an hour later)", calendar: "Calendar (empty: the first)",
+  days: "Days, from today", body: "Text", folder: "Folder (empty: the default)", to: "To, separated by commas",
+  subject: "Subject", text: "Text", url: "Web address", app: "App", message: "Message", method: "Method",
+  content_type: "Content type", path: "File", content: "Content",
+};
+const LONG = ["body", "text", "message", "notes", "content"];
+
+// argFields edit a tool step's arguments as fields, one for each, when each is
+// plain text, a number, or yes/no; otherwise, or when asked, as JSON (null).
+function argFields(ctx, step) {
+  let args;
+  try { args = JSON.parse(step.arguments || "{}"); } catch { return null; }
+  if (step.rawArgs || !args || typeof args !== "object" || Array.isArray(args) || !Object.keys(args).length ||
+    Object.values(args).some((v) => !["string", "number", "boolean"].includes(typeof v))) return null;
+  const save = () => { step.arguments = JSON.stringify(args, null, 2); };
+  const rows = Object.keys(args).map((key) => {
+    const label = ARG_LABELS[key] || key.replace(/_/g, " ");
+    const box = LONG.includes(key) ? area(3, "") : el("input", { type: typeof args[key] === "number" ? "number" : "text" });
+    box.value = String(args[key]);
+    box.setAttribute("aria-label", label);
+    box.addEventListener("input", () => {
+      args[key] = typeof args[key] === "number" ? Number(box.value) : typeof args[key] === "boolean" ? box.value === "true" : box.value;
+      save();
+    });
+    return field(label, box);
+  });
+  const asJSON = button("Edit as JSON", { class: "quiet", onclick: () => { step.rawArgs = true; ctx.changed(); } });
+  return [...rows, el("p", { class: "muted" }, "Text may use values, such as {{input}} or {{steps.task1.output}}. ", asJSON)];
+}
+
 // codeFields edit a code step's program and input in place of its JSON.
 function codeFields(ctx, step) {
   let args = {};
@@ -197,7 +230,7 @@ function fieldsFor(ctx, step) {
       return [el("div", { class: "two" }, field("Agent whose permissions it uses", choose), field("Tool", pick)),
         missing && el("p", { class: "card attention" }, owner.name + " cannot use " + step.tool + ". " +
           (able.length ? "Agents that can: " + able.join(", ") + "." : "Give an agent this ability on the Agents page.")),
-        ...(step.tool === "run_python" ? codeFields(ctx, step) : [text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 5)]),
+        ...(step.tool === "run_python" ? codeFields(ctx, step) : argFields(ctx, step) || [text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 5)]),
         el("p", { class: "muted" }, step.tool === "run_python"
           ? "The program reads the input on stdin; what it prints is this step's answer. It has no network, changes no file, reads only the folders its agent may read, and stops after 30 seconds."
           : "Runs without a model. Anything that changes something asks you first, as it would for the agent.")];

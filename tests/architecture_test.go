@@ -55,12 +55,13 @@ var modules = map[string]string{
 
 	// The tool runtime, then one package per kind of tool. Kinds do not import
 	// one another.
-	"internal/tools": "agent execution inference mcp text tools/clock tools/code tools/command tools/edit tools/files " +
+	"internal/tools": "agent execution inference mcp text tools/clock tools/code tools/command tools/mac tools/edit tools/files " +
 		"tools/fsguard tools/git tools/mcptool tools/notify tools/organize tools/python tools/recall tools/skills tools/toolkit tools/web",
 	"internal/tools/toolkit":  "agent execution",
 	"internal/tools/fsguard":  "",
 	"internal/tools/clock":    "agent execution tools/toolkit",
 	"internal/tools/code":     "agent execution sandbox tools/toolkit",
+	"internal/tools/mac":      "agent execution tools/toolkit",
 	"internal/tools/command":  "agent execution sandbox tools/fsguard tools/toolkit",
 	"internal/tools/edit":     "agent execution tools/fsguard tools/toolkit",
 	"internal/tools/files":    "agent execution tools/fsguard tools/toolkit",

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -146,6 +147,9 @@ func run(log *slog.Logger) error {
 	}
 	defer toolRuntime.Close()
 	toolRuntime.Servers, toolRuntime.Secret = store, security.Keychain
+	if os.Getenv("AETHER_TEST_MODELS") == "1" {
+		toolRuntime.Mac = testMac
+	}
 	toolRuntime.Report = reportTo(trail, accounts.Owner, log)
 	engine := execution.NewEngine(store, providers, toolRuntime, limits)
 	if err := engine.Recover(ctx); err != nil {
@@ -256,4 +260,18 @@ func lock(path string) (func(), error) {
 		return nil, fmt.Errorf("another daemon is using this data directory: %w", err)
 	}
 	return func() { f.Close() }, nil
+}
+
+// testMac stands in for the Mac's apps in the automated tests: it says what
+// it would have run, and runs nothing, so that no test touches the user's
+// Reminders, Calendar, Notes, or Mail.
+func testMac(_ context.Context, program string, args ...string) (string, error) {
+	given := args
+	for i, a := range args {
+		if a == "--" {
+			given = args[i+1:]
+			break
+		}
+	}
+	return fmt.Sprintf("test: would run %s with %q", filepath.Base(program), given), nil
 }

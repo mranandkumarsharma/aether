@@ -125,6 +125,11 @@ func (g Grants) Allow(a agent.Agent) error {
 	if slices.Contains(a.Tools, "run_python") {
 		return errors.New("running code is for admins")
 	}
+	for _, t := range a.Tools {
+		if slices.Contains(macTools, t) {
+			return errors.New("Reminders, Calendar, Notes, Mail and the Mac's other apps are for admins")
+		}
+	}
 	if slices.Contains(a.Tools, "notify") && !g.Notify {
 		return errors.New("an admin has not allowed notifications")
 	}
@@ -150,3 +155,8 @@ func (s *Store) SetGrants(ctx context.Context, name string, g Grants) error {
 	}
 	return s.update(ctx, `UPDATE users SET grants = ? WHERE name = ?`, string(data), name)
 }
+
+// macTools act on this Mac's own apps; the accounts package does not import
+// the tools, so their names are kept here too (a test checks they match).
+var macTools = []string{"reminders_add", "reminders_list", "calendar_add", "calendar_list", "notes_add", "mail_draft",
+	"clipboard_copy", "open_link", "speak"}

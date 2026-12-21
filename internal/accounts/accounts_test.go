@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"aether/internal/agent"
+	"aether/internal/tools/mac"
 )
 
 // fast is an account store with cheap hashing, for tests.
@@ -236,5 +238,17 @@ func TestGrantsAreKeptAndOldDatabasesGainThem(t *testing.T) {
 	}
 	if err := s.SetGrants(ctx, "nobody", want); !errors.Is(err, ErrNotFound) {
 		t.Errorf("grants for nobody: %v", err)
+	}
+}
+
+func TestTheMacsAppsAreForAdmins(t *testing.T) {
+	if !slices.Equal(macTools, mac.Names) {
+		t.Fatalf("macTools %v, the tools %v", macTools, mac.Names)
+	}
+	g := Grants{Notify: true}
+	for _, name := range mac.Names {
+		if err := g.Allow(agent.Agent{Tools: []string{name}}); err == nil {
+			t.Errorf("a member's agent may use %s", name)
+		}
 	}
 }

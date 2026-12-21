@@ -47,6 +47,7 @@ request in and hands it to the caller's stack (`api.Server.Tenants`).
 | `tools/organize` | Creating folders, moving files, and the Trash |
 | `tools/web`, `command`, `skills`, `recall`, `clock`, `notify` | The other built-in tools (`web` has `web_fetch` and `http_request`) |
 | `tools/python`, `mcptool` | The user's Python functions and MCP servers |
+| `tools/mac` | Reminders, Calendar, Notes, Mail drafts, the clipboard, opening links, speech; admins' agents only |
 | `tools/code` | `run_python`: a short program, for a workflow's code step; admins' agents only |
 | `sandbox` | The macOS sandbox commands, Python tools, MCP servers, and `run_python` run in |
 | `mcp` | MCP client protocol |

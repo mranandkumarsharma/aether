@@ -88,6 +88,9 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		return nil, err
 	}
 	runtime.Servers, runtime.Secret = store, security.Keychain
+	if os.Getenv("AETHER_TEST_MODELS") == "1" {
+		runtime.Mac = testMac
+	}
 	runtime.Report = reportTo(t.trail, name, t.log.With("account", name))
 	// What the account's agents may reach is read afresh at each check, so an
 	// admin's change applies at once, to agents made before too.

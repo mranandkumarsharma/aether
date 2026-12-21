@@ -1,0 +1,399 @@
+// Package mac has tools for the everyday apps of the Mac: Reminders, Calendar,
+// Notes, Mail, the clipboard, opening links, and speech.
+//
+// Scripts are fixed. What a tool is given (a title, a date, a note) reaches a
+// script only as its arguments, so nothing it says can become part of the
+// script. A tool that adds or changes something asks first; reading reminders
+// or the calendar, copying, and speaking do not. The first use of each app
+// makes macOS ask once whether Aether may control it.
+package mac
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"net/url"
+	"os/exec"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"aether/internal/agent"
+	"aether/internal/execution"
+	"aether/internal/tools/toolkit"
+)
+
+// Names of the tools. Only admins' agents may have them: they act on this
+// Mac's own apps.
+var Names = []string{"reminders_add", "reminders_list", "calendar_add", "calendar_list", "notes_add", "mail_draft",
+	"clipboard_copy", "open_link", "speak"}
+
+// Run runs a program with arguments and returns what it printed. It is a
+// parameter so that tests run nothing.
+type Run func(ctx context.Context, program string, args ...string) (string, error)
+
+// System runs a program of the Mac.
+func System(ctx context.Context, program string, args ...string) (string, error) {
+	if runtime.GOOS != "darwin" {
+		return "", errors.New("this tool works on macOS only")
+	}
+	out, err := exec.CommandContext(ctx, program, args...).CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		if strings.Contains(text, "-1743") || strings.Contains(text, "Not authorized") {
+			return "", errors.New("macOS has not let Aether control this app: allow it in System Settings, Privacy & Security, Automation")
+		}
+		return "", fmt.Errorf("%v: %s", err, text)
+	}
+	return text, nil
+}
+
+// osascript runs a script with its arguments after "--", so that text
+// beginning with "-" is still text.
+func osascript(ctx context.Context, run Run, lines []string, args ...string) (string, error) {
+	argv := make([]string, 0, 2*len(lines)+1+len(args))
+	for _, line := range lines {
+		argv = append(argv, "-e", line)
+	}
+	return run(ctx, "/usr/bin/osascript", append(append(argv, "--"), args...)...)
+}
+
+const (
+	maxText  = 4000
+	maxTitle = 200
+	timeout  = 30 * time.Second
+)
+
+// Tools returns the tools, which run programs with run.
+func Tools(run Run) []toolkit.Tool {
+	now := time.Now
+	return []toolkit.Tool{
+		change("reminders_add", "Add a reminder to the Reminders app, with an optional due date and list.",
+			[]toolkit.Param{
+				{Name: "title", Kind: "string", Required: true, Description: "What to be reminded of."},
+				{Name: "due", Kind: "string", Description: "When, such as 2026-12-22 09:00, tomorrow 9:00, or today 17:30. None if omitted."},
+				{Name: "notes", Kind: "string", Description: "More detail."},
+				{Name: "list", Kind: "string", Description: "The list, such as Groceries. The default list if omitted."},
+			},
+			func(args toolkit.Args) (string, error) {
+				s := "Add a reminder: " + str(args, "title")
+				if d := str(args, "due"); d != "" {
+					s += ", due " + d
+				}
+				if l := str(args, "list"); l != "" {
+					s += ", in the list " + l
+				}
+				return s, nil
+			},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				title, err := text(args, "title", maxTitle, true)
+				if err != nil {
+					return "", err
+				}
+				notes, err := text(args, "notes", maxText, false)
+				if err != nil {
+					return "", err
+				}
+				due, has, err := when(str(args, "due"), now())
+				if err != nil {
+					return "", err
+				}
+				if _, err := osascript(ctx, run, addReminder, append([]string{title, notes, str(args, "list"), flag(has)}, parts(due)...)...); err != nil {
+					return "", err
+				}
+				return "Added the reminder " + strconv.Quote(title) + ".", nil
+			}),
+		read("reminders_list", "List reminders not yet done, from one list or all of them, with their due dates.",
+			[]toolkit.Param{{Name: "list", Kind: "string", Description: "Only this list. All lists if omitted."}},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				out, err := osascript(ctx, run, listReminders, str(args, "list"))
+				if err != nil {
+					return "", err
+				}
+				if out == "" {
+					return "No reminders to do.", nil
+				}
+				return out, nil
+			}),
+		change("calendar_add", "Add an event to the Calendar app.",
+			[]toolkit.Param{
+				{Name: "title", Kind: "string", Required: true, Description: "What the event is."},
+				{Name: "start", Kind: "string", Required: true, Description: "When it starts, such as 2026-12-22 14:00 or tomorrow 9:00."},
+				{Name: "end", Kind: "string", Description: "When it ends. An hour after the start if omitted."},
+				{Name: "notes", Kind: "string", Description: "More detail."},
+				{Name: "calendar", Kind: "string", Description: "Which calendar. The first one that can be changed if omitted."},
+			},
+			func(args toolkit.Args) (string, error) {
+				s := "Add a calendar event: " + str(args, "title") + ", from " + str(args, "start")
+				if e := str(args, "end"); e != "" {
+					s += " to " + e
+				}
+				return s, nil
+			},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				title, err := text(args, "title", maxTitle, true)
+				if err != nil {
+					return "", err
+				}
+				notes, err := text(args, "notes", maxText, false)
+				if err != nil {
+					return "", err
+				}
+				start, has, err := when(str(args, "start"), now())
+				if err != nil || !has {
+					return "", errors.New("start must be a date and time, such as 2026-12-22 14:00")
+				}
+				end := start.Add(time.Hour)
+				if e, hasEnd, err := when(str(args, "end"), now()); err != nil {
+					return "", err
+				} else if hasEnd {
+					end = e
+				}
+				if !end.After(start) {
+					return "", errors.New("the end must be after the start")
+				}
+				args2 := append([]string{title, notes, str(args, "calendar")}, parts(start)...)
+				if _, err := osascript(ctx, run, addEvent, append(args2, parts(end)...)...); err != nil {
+					return "", err
+				}
+				return "Added " + strconv.Quote(title) + " on " + start.Format("Mon 2 Jan 15:04") + ".", nil
+			}),
+		read("calendar_list", "List the calendar's events from today on, for a number of days, such as for a morning brief.",
+			[]toolkit.Param{{Name: "days", Kind: "integer", Description: "How many days, from 1 (today) to 31. 1 if omitted."}},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				days := 1
+				if n, ok := args["days"].(float64); ok {
+					days = int(n)
+				}
+				if days < 1 || days > 31 {
+					return "", errors.New("days must be from 1 to 31")
+				}
+				out, err := osascript(ctx, run, listEvents, strconv.Itoa(days))
+				if err != nil {
+					return "", err
+				}
+				// Each line starts with its date and time, so this is by time.
+				lines := strings.Split(out, "\n")
+				sort.Strings(lines)
+				out = strings.TrimSpace(strings.Join(lines, "\n"))
+				if out == "" {
+					return "Nothing on the calendar.", nil
+				}
+				return out, nil
+			}),
+		change("notes_add", "Make a note in the Notes app.",
+			[]toolkit.Param{
+				{Name: "title", Kind: "string", Required: true, Description: "The note's title."},
+				{Name: "body", Kind: "string", Required: true, Description: "What the note says."},
+				{Name: "folder", Kind: "string", Description: "The folder, such as Notes. The default folder if omitted."},
+			},
+			func(args toolkit.Args) (string, error) {
+				return "Make a note: " + str(args, "title") + "\n\n" + str(args, "body"), nil
+			},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				title, err := text(args, "title", maxTitle, true)
+				if err != nil {
+					return "", err
+				}
+				body, err := text(args, "body", maxText, true)
+				if err != nil {
+					return "", err
+				}
+				// Notes keeps HTML; the text is escaped, so it is shown as written.
+				page := "<div><h1>" + html.EscapeString(title) + "</h1></div><div>" +
+					strings.ReplaceAll(html.EscapeString(body), "\n", "<br>") + "</div>"
+				if _, err := osascript(ctx, run, addNote, page, str(args, "folder")); err != nil {
+					return "", err
+				}
+				return "Made the note " + strconv.Quote(title) + ".", nil
+			}),
+		change("mail_draft", "Open a new email in Mail, ready for you to read and send. It is not sent.",
+			[]toolkit.Param{
+				{Name: "to", Kind: "string", Required: true, Description: "Addresses, separated by commas."},
+				{Name: "subject", Kind: "string", Required: true, Description: "The subject."},
+				{Name: "body", Kind: "string", Required: true, Description: "The message."},
+			},
+			func(args toolkit.Args) (string, error) {
+				return "Open an email draft to " + str(args, "to") + ": " + str(args, "subject") + "\n\n" + str(args, "body"), nil
+			},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				var to []string
+				for _, a := range strings.Split(str(args, "to"), ",") {
+					if a = strings.TrimSpace(a); a != "" {
+						if !strings.Contains(a, "@") || strings.ContainsAny(a, " \n\t<>") {
+							return "", fmt.Errorf("%q is not an email address", a)
+						}
+						to = append(to, a)
+					}
+				}
+				if len(to) == 0 || len(to) > 20 {
+					return "", errors.New("give from 1 to 20 addresses")
+				}
+				subject, err := text(args, "subject", maxTitle, true)
+				if err != nil {
+					return "", err
+				}
+				body, err := text(args, "body", maxText, true)
+				if err != nil {
+					return "", err
+				}
+				if _, err := osascript(ctx, run, draftMail, subject, body, strings.Join(to, "\n")); err != nil {
+					return "", err
+				}
+				return "Opened a draft to " + strings.Join(to, ", ") + " in Mail. It is not sent.", nil
+			}),
+		read("clipboard_copy", "Put text on the clipboard, ready to paste.",
+			[]toolkit.Param{{Name: "text", Kind: "string", Required: true, Description: "The text."}},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				t, err := text(args, "text", 100_000, true)
+				if err != nil {
+					return "", err
+				}
+				if _, err := osascript(ctx, run, []string{"on run argv", "set the clipboard to (item 1 of argv)", "end run"}, t); err != nil {
+					return "", err
+				}
+				return "Copied.", nil
+			}),
+		change("open_link", "Open a web address in the browser, or an app by name.",
+			[]toolkit.Param{
+				{Name: "url", Kind: "string", Description: "An http or https address."},
+				{Name: "app", Kind: "string", Description: "An app's name, such as Music."},
+			},
+			func(args toolkit.Args) (string, error) {
+				if u := str(args, "url"); u != "" {
+					return "Open " + u, nil
+				}
+				return "Open the app " + str(args, "app"), nil
+			},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				link, app := str(args, "url"), strings.TrimSpace(str(args, "app"))
+				switch {
+				case link != "" && app != "", link == "" && app == "":
+					return "", errors.New("give either url or app")
+				case link != "":
+					u, err := url.Parse(link)
+					if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+						return "", errors.New("url must be an http or https address")
+					}
+					_, err = run(ctx, "/usr/bin/open", "--", u.String())
+					return "Opened " + u.String() + ".", err
+				default:
+					if strings.ContainsAny(app, "/\n") || len(app) > 100 {
+						return "", errors.New("app must be an app's name, such as Music")
+					}
+					_, err := run(ctx, "/usr/bin/open", "-a", app)
+					return "Opened " + app + ".", err
+				}
+			}),
+		read("speak", "Say text aloud on the Mac.",
+			[]toolkit.Param{{Name: "text", Kind: "string", Required: true, Description: "What to say, up to 1000 characters."}},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				t, err := text(args, "text", 1000, true)
+				if err != nil {
+					return "", err
+				}
+				_, err = run(ctx, "/usr/bin/say", "--", t)
+				return "Said it.", err
+			}),
+	}
+}
+
+// change is a tool that adds or changes something: each call asks first.
+func change(name, about string, params []toolkit.Param, summary func(toolkit.Args) (string, error),
+	do func(context.Context, toolkit.Args) (string, error)) toolkit.Tool {
+	return toolkit.Tool{
+		Name: name, Version: "1", Description: about, Params: params, Timeout: timeout, MaxOutput: 4000,
+		Preview: func(_ agent.Agent, args toolkit.Args) (string, string, error) {
+			// The precondition is what was shown: an approval is for exactly that.
+			s, err := summary(args)
+			return s, toolkit.Hash([]byte(s)), err
+		},
+		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
+			return do(ctx, args)
+		},
+	}
+}
+
+// read is a tool that changes nothing of note, and may run without asking.
+func read(name, about string, params []toolkit.Param, do func(context.Context, toolkit.Args) (string, error)) toolkit.Tool {
+	return toolkit.Tool{
+		Name: name, Version: "1", Description: about, Params: params, Timeout: timeout, MaxOutput: 16000, ReadOnly: true,
+		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
+			return do(ctx, args)
+		},
+	}
+}
+
+func str(args toolkit.Args, name string) string {
+	s, _ := args[name].(string)
+	return s
+}
+
+// text reads a text argument, without control characters but new lines.
+func text(args toolkit.Args, name string, max int, required bool) (string, error) {
+	s := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 32 && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, str(args, name)))
+	switch {
+	case required && s == "":
+		return "", fmt.Errorf("%s is empty", name)
+	case len([]rune(s)) > max:
+		return "", fmt.Errorf("%s is longer than %d characters", name, max)
+	}
+	return s, nil
+}
+
+func flag(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+// parts are a time's year, month, day, hour and minute, as a script builds a
+// date from them: the Mac's language never changes how they are read.
+func parts(t time.Time) []string {
+	return []string{strconv.Itoa(t.Year()), strconv.Itoa(int(t.Month())), strconv.Itoa(t.Day()), strconv.Itoa(t.Hour()), strconv.Itoa(t.Minute())}
+}
+
+// when reads a date and time in this Mac's zone: 2026-12-22 09:00, 2026-12-22
+// (at 9:00), an RFC 3339 time, or today/tomorrow with a time. Empty is none.
+func when(s string, now time.Time) (time.Time, bool, error) {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" {
+		return time.Time{}, false, nil
+	}
+	loc := now.Location()
+	if t, err := time.Parse(time.RFC3339, strings.ToUpper(s)); err == nil {
+		return t.In(loc), true, nil
+	}
+	for word, days := range map[string]int{"today": 0, "tomorrow": 1} {
+		if rest, ok := strings.CutPrefix(s, word); ok {
+			rest = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), "at"))
+			day := now.AddDate(0, 0, days)
+			clock, err := time.Parse("15:04", strings.TrimSpace(rest))
+			if rest == "" {
+				clock, err = time.Parse("15:04", "09:00")
+			}
+			if err != nil {
+				return time.Time{}, false, fmt.Errorf("%q: write the time as 9:00 or 17:30", s)
+			}
+			return time.Date(day.Year(), day.Month(), day.Day(), clock.Hour(), clock.Minute(), 0, 0, loc), true, nil
+		}
+	}
+	for _, layout := range []string{"2006-01-02 15:04", "2006-01-02t15:04", "2006-01-02 3:04pm", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			if layout == "2006-01-02" {
+				t = t.Add(9 * time.Hour)
+			}
+			return t, true, nil
+		}
+	}
+	return time.Time{}, false, fmt.Errorf("%q is not a date and time Aether reads, such as 2026-12-22 09:00 or tomorrow 9:00", s)
+}

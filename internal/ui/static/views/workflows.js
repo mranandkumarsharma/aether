@@ -340,6 +340,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
         out.every = t.every.trim();
       }
       if (t.input && t.type !== "folder" && t.type !== "after") out.input = t.input;
+      if (t.type === "timer" && t.missed === "skip") out.missed = "skip";
       if (t.enabled) out.enabled = true;
       return out;
     });

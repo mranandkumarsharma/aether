@@ -496,14 +496,24 @@ function triggerCard(ctx, t, remove) {
         field("Time zone (this Mac's if empty)", bound(textBox("this Mac's zone"), t, "zone")))
       : field("Every, such as 30m or 6h", bound(textBox("1h"), t, "every")),
     field("Input for each run", bound(textBox("scheduled run"), t, "input")),
+    field("If Aether was not running at a time", missedPicker(ctx, t)),
     removal);
+}
+
+// missedPicker says what a timer does about a time it missed.
+function missedPicker(ctx, t) {
+  const pick = el("select", { "aria-label": "If a time is missed" },
+    el("option", { value: "" }, "Run once as soon as it can"), el("option", { value: "skip" }, "Skip it; wait for the next time"));
+  pick.value = t.missed || "";
+  pick.addEventListener("change", () => { t.missed = pick.value; ctx.changed(); });
+  return pick;
 }
 
 const KINDS = { timer: "Timer", webhook: "Webhook", folder: "Folder watch", after: "After another workflow" };
 
 // newTrigger is a trigger as the builder edits it, switched off.
 export const newTrigger = (type, id) => ({ id, type, kind: "every", every: type === "timer" ? "1h" : "", cron: "", zone: "",
-  input: "", folder: "", pattern: "", workflow: "", on: "done", enabled: false });
+  input: "", folder: "", pattern: "", workflow: "", on: "done", missed: "", enabled: false });
 
 // triggerEditor is the part of the builder that says when a workflow starts by
 // itself. Starting it by hand always works, so only triggers are set up.
@@ -517,7 +527,7 @@ export function triggerEditor(ctx) {
   };
   return el("div", { class: "triggers" },
     el("p", { class: "muted" }, "You can always start it by hand: from this page, the command line, or the API. Triggers start it by themselves, only while Aether is running " +
-      "and only once switched on. A timer's runs missed while Aether was off are not made up, and it waits while its last run is still going."),
+      "and only once switched on. Times a timer missed while Aether was off give one run when it can, or none if set to skip them; it waits while its last run is still going."),
     triggers.map((t, i) => triggerCard(ctx, t, () => { triggers.splice(i, 1); ctx.changed(); })),
     triggers.length < MAX_TRIGGERS && el("div", { class: "actions addtriggers" },
       button("+ Add a timer", { onclick: add("timer", "timer") }),

@@ -15,7 +15,8 @@ export const TEMPLATES = [
     about: "Each weekday at 8, a short brief of today's calendar and open reminders, as a notification.",
     make: (agent, agents = []) => ({
       name: "day-brief", params: [], limits: {},
-      triggers: [{ id: "timer1", type: "timer", cron: "0 8 * * MON-FRI" }],
+      // A brief that comes late in the day is no use: a missed morning is skipped.
+      triggers: [{ id: "timer1", type: "timer", cron: "0 8 * * MON-FRI", missed: "skip" }],
       steps: [
         toolStep("calendar", mac(agents, "calendar_list", agent), "calendar_list", { days: 1 }),
         toolStep("reminders", mac(agents, "reminders_list", agent), "reminders_list", { list: "" }),

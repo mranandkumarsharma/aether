@@ -254,8 +254,9 @@ the next five years, such as 30 February, is refused. The parser is in
 
 -   It does nothing until `enabled` is true. Saving a schedule that is off
     starts nothing.
--   It runs only while the daemon runs. Times missed while Aether was off are
-    not made up.
+-   It runs only while the daemon runs. Times missed while Aether was off give
+    one run when it can, however many were missed; with `missed: "skip"`, none:
+    it waits for its next time.
 -   It starts nothing while its last run is still going, so runs cannot pile up.
 -   Each firing is claimed in the database before the run is made, so a crash can
     lose a firing but never repeat one, and two runners cannot both fire.

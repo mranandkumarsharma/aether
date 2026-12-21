@@ -308,8 +308,9 @@ step), and `{{vars.NAME}}`.
     nothing; anything that may have changed something is never repeated.
 -   A **timer** starts a run every so often, or at cron times such as
     `0 9 * * MON-FRI` in a time zone, but only while Aether is running,
-    and only once it is switched on. It does not catch up on times missed, and
-    waits while its last run is going.
+    and only once it is switched on. Times missed while Aether was not running
+    give one run when it next can (or none, if the timer is set to skip them),
+    and it waits while its last run is going.
 -   A **webhook** starts a run when a program on this Mac sends a POST, with
     the webhook's secret in `X-Aether-Secret`, to
     `http://ADDRESS/v1/hooks/WORKFLOW/TRIGGER`; the body is the input. Make the
@@ -535,8 +536,8 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
     command line through the local socket, sign the owner in without it.
 -   Approvals do not expire. `notify` needs no approval, by design, so that
     unattended workflows can use it.
--   Timers and folder triggers run only while Aether does, and do not catch up
-    on times missed.
+-   Timers and folder triggers run only while Aether does: a timer's missed
+    times give one late run, or none if it skips them, never one each.
 -   Workflows are blocks, not a graph: conditions are comparisons, never code,
     and a parallel step runs whole saved workflows side by side, not steps
     inside one run.

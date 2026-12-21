@@ -814,6 +814,13 @@ func (r *Runner) fire(ctx context.Context, d Definition, t Trigger, now time.Tim
 	if err != nil || !won {
 		return err
 	}
+	// A time long past was missed while Aether was not running; such a timer
+	// waits for its next time instead.
+	if t.Missed == "skip" && now.Sub(timer.Next) > missedAfter {
+		r.note(ctx, key, TimerEvent{At: now, Outcome: TimerSkipped,
+			Detail: "missed " + timer.Next.Local().Format("Mon 2 Jan 15:04") + " while Aether was not running"})
+		return nil
+	}
 	if timer.LastRun != "" {
 		last, _, err := r.store.GetRun(ctx, timer.LastRun)
 		if err == nil && !last.State.Terminal() {
@@ -894,6 +901,10 @@ func (r *Runner) noteWake(t time.Time) {
 // idlePass is the longest the runner goes without reading every run while
 // nothing is written.
 const idlePass = 2 * time.Second
+
+// missedAfter is how late a timer may fire and still count as on time: a
+// look at timers comes every few seconds.
+const missedAfter = time.Minute
 
 // fileLook is how often a wait for a file looks.
 const fileLook = 3 * time.Second

@@ -50,6 +50,10 @@ type Trigger struct {
 	// the Mac's own zone if empty.
 	Cron string `json:"cron,omitempty"`
 	Zone string `json:"zone,omitempty"`
+	// Missed is what a timer does about a time that passed while Aether was
+	// not running: "" runs once when it can (however many times were missed),
+	// "skip" waits for the next time.
+	Missed string `json:"missed,omitempty"`
 	// Folder is the folder a folder trigger watches, a full path, and Pattern
 	// the names it cares about, such as *.pdf; every name if empty.
 	Folder  string `json:"folder,omitempty"`
@@ -135,6 +139,8 @@ func checkTriggers(triggers []Trigger) error {
 		case TriggerTimer:
 			if t.Folder != "" || t.Pattern != "" {
 				err = fmt.Errorf("folder and pattern go with a folder trigger")
+			} else if t.Missed != "" && t.Missed != "skip" {
+				err = fmt.Errorf(`missed is empty (run once when Aether can) or "skip"`)
 			} else {
 				err = checkSchedule(t)
 			}
@@ -155,6 +161,9 @@ func checkTriggers(triggers []Trigger) error {
 			}
 		default:
 			err = fmt.Errorf("type must be %s, %s, %s, or %s", TriggerTimer, TriggerWebhook, TriggerFolder, TriggerAfter)
+		}
+		if t.Type != TriggerTimer && t.Missed != "" {
+			err = fmt.Errorf("missed goes with a timer")
 		}
 		if t.Type != TriggerAfter && (t.Workflow != "" || t.On != "") {
 			err = fmt.Errorf("workflow and on go with an after trigger")

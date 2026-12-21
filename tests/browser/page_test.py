@@ -515,6 +515,8 @@ def templates(t):
         saved = t.api("/v1/workflows")["workflows"]
         assert len(saved) == 1 and all(s.get("agent") in (None, "echoer", "helper") for s in saved[0]["steps"]), saved
         assert not any(tr.get("enabled") for tr in saved[0]["triggers"]), saved
+        if saved[0]["name"] == "day-brief":
+            assert saved[0]["triggers"][0]["missed"] == "skip", saved
         page.get_by_role("button", name="Delete", exact=True).click()
         expect(page).to_have_url(base + "#workflows")
 
@@ -965,6 +967,7 @@ def section_17(t):
     timer = page.locator(".triggers .timer")
     timer.locator("input[type=text]").first.fill("45m")
     timer.get_by_label("Switched on").check()
+    timer.get_by_label("If a time is missed").select_option("skip")
     page.get_by_role("button", name="+ Add a timer").click()
     second = page.locator(".triggers .timer").nth(1)
     second.get_by_label("How often").select_option("cron")
@@ -974,7 +977,7 @@ def section_17(t):
     page.get_by_role("button", name="Save workflow").click()
     expect(page.get_by_text("Saved, version 1")).to_be_visible()
     triggers = api("/v1/workflows")["workflows"][0]["triggers"]
-    assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "enabled": True},
+    assert triggers == [{"id": "timer1", "type": "timer", "every": "45m", "missed": "skip", "enabled": True},
                         {"id": "timer2", "type": "timer", "cron": "0 9 * * MON-FRI", "zone": "UTC"}], triggers
     retry = [s.get("retry") for s in api("/v1/workflows")["workflows"][0]["steps"]]
     assert retry == [None, {"max": 2, "wait": "5s"}, None], retry

@@ -621,6 +621,26 @@ func TestTimerRulesOfOperation(t *testing.T) {
 			t.Fatalf("%d runs after ten hours off", n)
 		}
 	})
+	t.Run("a missed time can be skipped", func(t *testing.T) {
+		e := newEnv(t)
+		skip := every("1h", true)
+		skip[0].Missed = "skip"
+		e.put(t, skip, agentStep("a", "echo", "x"))
+		e.runner.Tick(ctx)
+		// Aether was off for ten hours: the time it missed is not run late.
+		e.pass(10 * time.Hour)
+		e.runner = e.newRunner()
+		e.runner.Tick(ctx)
+		if n := len(e.runs(t)); n != 0 {
+			t.Fatalf("%d runs for a missed time", n)
+		}
+		// Its next time, on time, runs.
+		e.pass(time.Hour)
+		e.runner.Tick(ctx)
+		if n := len(e.runs(t)); n != 1 {
+			t.Fatalf("%d runs at the next time", n)
+		}
+	})
 	t.Run("waits for the last run", func(t *testing.T) {
 		e := newEnv(t)
 		ask := workflow.Step{ID: "ask", Type: workflow.StepApproval, Message: "ok?"}

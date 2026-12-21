@@ -239,6 +239,9 @@ a loopback IP such as `127.0.0.1` (use the `url` given, not `localhost`) or it c
 secret, `409` while it is switched off, `413` over 256 KiB, `400` if not text, and
 `429` with `Retry-After` while the last run it started is still going.
 
+A timer may add `missed: "skip"`: a time missed while Aether was not running
+is skipped, rather than run once late (the default).
+
 An after trigger is `{id, type: "after", workflow, on?, enabled?}`: when a run of
 `workflow` ends (`on`: `done`, the default, `failed`, or `ended`), a run of this
 workflow starts with that run's last answer as its input, in the same

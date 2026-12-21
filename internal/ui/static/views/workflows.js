@@ -491,7 +491,6 @@ async function showWorkflowRun(id, sub) {
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Open the workflow"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
     el("div", { class: "runmeta" },
-      el("span", { class: "idline" }, "Run ", idWithCopy(run.id)),
       run.version ? el("span", {}, "Version " + run.version) : null,
       el("span", { class: "with-ico" }, icon(byIcon, 12), byWords),
       el("span", {}, ago(run.created_at))),
@@ -614,12 +613,11 @@ function triggerTab(run) {
 function runsTable(runs, withWorkflow) {
   if (!runs.length) return el("p", { class: "muted pad" }, "No runs yet.");
   return el("table", { class: "data" },
-    el("thead", {}, el("tr", {}, el("th", {}, "Run"), withWorkflow && el("th", {}, "Workflow"), el("th", {}, "Version"),
+    el("thead", {}, el("tr", {}, withWorkflow && el("th", {}, "Workflow"), el("th", {}, "Version"),
       el("th", {}, "Status"), el("th", {}, "Started by"), el("th", {}, "Input"), el("th", {}, "Started"), el("th", {}, "Took"))),
     el("tbody", {}, runs.map((r) => {
       const [byIcon, byWords] = startedBy(r);
       return el("tr", { class: "link", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "workflows/" + r.id; } },
-        el("td", {}, el("a", { class: "mono", href: "#workflows/" + r.id, title: r.id }, r.id.slice(0, 12) + "…")),
         withWorkflow && el("td", {}, el("a", { href: "#workflows/" + r.workflow_id }, r.name)),
         el("td", {}, r.version ? "v" + r.version : "–"),
         el("td", {}, pill(r.state)),
@@ -736,7 +734,6 @@ async function showWorkflow(id, sub, workflows) {
       [fact("v" + definition.version, "current version"), fact(definition.steps.length, definition.steps.length === 1 ? "step" : "steps"),
         fact(runs.length, runs.length === 1 ? "run" : "runs")],
       el("a", { class: "button primary", href: "#workflows/" + definition.id + "/edit" }, "Edit")),
-    el("div", { class: "idline" }, "ID ", idWithCopy(definition.id)),
     pageTabs([["overview", "Overview", "#workflows/" + id], ["runs", "Runs", "#workflows/" + id + "/runs", runs.length],
       ["versions", "Versions", "#workflows/" + id + "/versions", versions.length]], tab),
     tab === "runs" ? el("section", { class: "card flush" }, runsTable(runs, false))

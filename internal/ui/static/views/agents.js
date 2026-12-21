@@ -7,7 +7,7 @@ import { ago, modelName, pill, toolWords } from "../parts/words.js";
 import { modelPicker, models, noKeyNote } from "../parts/models.js";
 import { agents, avatar, picked } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
-import { fact, idWithCopy, pageTitle, share, strip } from "../parts/activity.js";
+import { fact, idWithCopy, pageTitle, share, sideCard, strip } from "../parts/activity.js";
 
 
 // A card that opens its page when clicked anywhere but its own buttons.
@@ -182,8 +182,8 @@ function agentCard(agent, stats) {
       agent.python_tools && agent.python_tools.length ? el("span", { class: "chip" }, "Python tools") : null),
     usage(stats),
     el("div", { class: "actions" },
-      act(button("Chat", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "chat"; }),
-      el("a", { class: "button", href: "#agents/" + agent.id }, "Details")));
+      act(button([icon("ask", 14), " Chat"], { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "chat"; }),
+      el("a", { class: "button quiet", href: "#agents/" + agent.id }, "Details")));
 }
 
 export async function showAgents(id) {
@@ -220,47 +220,57 @@ export async function showAgents(id) {
   draw(detail, [agent, memories, mine.map((x) => [x.id, x.state]), s, versions.map((v) => v.id)], () => {
     const grant = (title, values) => values && values.length ? [el("h3", {}, title), el("pre", {}, values.join("\n"))] : [];
     const custom = agent.python_tools && agent.python_tools.length;
-    return el("div", { class: "page" },
+    return el("div", { class: "page broad" },
       el("a", { class: "backlink", href: "#agents" }, icon("back", 14), "All agents"),
-      el("div", { class: "pagehead" }, avatar(agent.name), el("h1", {}, agent.name), el("span", { class: "grow" }),
-        act(button("Chat", { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "chat"; }),
-        canBuild() && !custom ? el("a", { class: "button", href: "#agents/edit-" + agent.id }, "Edit") : null,
-        canBuild() && act(button("Remove", { class: "danger" }), async () => {
-          if (!window.confirm("Remove the agent " + agent.name + "? Its memory is deleted; past runs are kept.")) return;
-          await api("DELETE", "/v1/agents/" + enc(agent.id));
-          location.hash = "agents";
-        })),
-      el("div", { class: "idline" }, "ID ", idWithCopy(agent.id)),
-      el("dl", { class: "facts" },
-        el("div", {}, el("dt", {}, "Model"), el("dd", {}, modelName(agent.model))),
-        el("div", {}, el("dt", {}, "Version"), el("dd", {}, String(agent.version))),
-        el("div", {}, el("dt", {}, "Runs, 30 days"), el("dd", {}, s ? String(s.runs) : "0")),
-        el("div", {}, el("dt", {}, "Succeeded"), el("dd", {}, s ? share(s.done, s.failed) : "–")),
-        el("div", {}, el("dt", {}, "Remembers"), el("dd", {}, memories.length === 1 ? "1 thing" : memories.length + " things"))),
-      el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Recent runs"), s && strip(s.recent)),
-        mine.length ? el("div", { class: "rows" }, mine.map((x) => el("a", { class: "row", href: "#runs/" + x.id },
-          el("span", { class: "what" }, el("span", { class: "title" }, x.input), el("span", { class: "who mono" }, x.id)),
-          el("span", { class: "chip" }, "v" + (versionOf.get(x.agent_id) || x.agent_version)), pill(x.state), el("span", { class: "when" }, ago(x.created_at)))))
-          : el("p", { class: "muted pad" }, "No runs yet.")),
-      el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Versions"),
-        el("span", { class: "muted" }, "Each save makes a new version; runs keep the one they used")),
-        el("table", { class: "data" },
-          el("thead", {}, el("tr", {}, el("th", {}, "Version"), el("th", {}, "ID"), el("th", {}, "Saved"), el("th", {}, "What changed"))),
-          el("tbody", {}, versions.map((v, i) => el("tr", {},
-            el("td", {}, el("strong", {}, "v" + v.version), v.id === agent.id && el("span", { class: "chip current" }, "current")),
-            el("td", {}, idWithCopy(v.id)),
-            el("td", { title: new Date(v.created_at).toLocaleString() }, ago(v.created_at)),
-            el("td", {}, el("ul", { class: "changes" }, agentChanges(versions[i + 1], v).map((line) => el("li", {}, line))))))))),
-      el("div", { class: "card" },
-        custom ? el("p", { class: "muted" }, "This agent has Python tools. Change it in its script.") : null,
-        grant("Instructions", agent.instructions ? [agent.instructions] : []),
-        (agent.tools || []).length > 0 && [el("h3", {}, "Tools"),
-          el("div", {}, agent.tools.map((t) => el("span", { class: "chip", title: t }, toolWords(t))))],
-        grant("May read", agent.allowed_paths),
-        grant("May change, with approval", agent.write_paths),
-        grant("Web sites", agent.allowed_hosts),
-        grant("Commands", (agent.commands || []).map((c) => c.name + ": " + c.argv.join(" "))),
-        grant("Skills folder", agent.skills_dir ? [agent.skills_dir] : []),
-        grant("Memory", memories.map((m) => m.text))));
+      el("div", { class: "pagehead" }, avatar(agent.name),
+        el("div", { class: "words" }, el("h1", {}, agent.name),
+          el("div", { class: "sub" }, modelName(agent.model), " · ", abilitiesOf(agent).map((x) => x.label).join(", ") || "Answers only")),
+        el("span", { class: "grow" }),
+        act(button([icon("ask", 14), " Chat"], { class: "primary" }), async () => { picked.agent = agent.id; location.hash = "chat"; }),
+        canBuild() && !custom ? el("a", { class: "button", href: "#agents/edit-" + agent.id }, "Edit") : null),
+      el("div", { class: "runlayout" },
+        el("div", { class: "col" },
+          el("section", { class: "card" },
+            el("div", { class: "cardhead" }, el("h2", {}, "What it does")),
+            custom ? el("p", { class: "muted" }, "This agent has Python tools. Change it in its script.") : null,
+            el("p", { class: "about" + (agent.instructions ? "" : " muted") }, agent.instructions || "No instructions: it follows the task it is given."),
+            (agent.tools || []).length > 0 && [el("h3", {}, "Tools"),
+              el("div", {}, agent.tools.map((t) => el("span", { class: "chip", title: t }, toolWords(t))))],
+            grant("May read", agent.allowed_paths),
+            grant("May change, with approval", agent.write_paths),
+            grant("Web sites", agent.allowed_hosts),
+            grant("Commands", (agent.commands || []).map((c) => c.name + ": " + c.argv.join(" "))),
+            grant("Skills folder", agent.skills_dir ? [agent.skills_dir] : [])),
+          el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Recent runs"), s && strip(s.recent)),
+            mine.length ? el("div", { class: "rows" }, mine.map((x) => el("a", { class: "row", href: "#runs/" + x.id, title: x.id },
+              el("span", { class: "what" }, el("span", { class: "title" }, x.input)),
+              versionOf.get(x.agent_id) !== agent.version && el("span", { class: "chip" }, "v" + (versionOf.get(x.agent_id) || x.agent_version)),
+              pill(x.state), el("span", { class: "when" }, ago(x.created_at)))))
+              : el("p", { class: "muted pad" }, "No runs yet. ", el("a", { href: "#chat" }, "Chat with it"), ".")),
+          memories.length > 0 && el("section", { class: "card" }, el("div", { class: "cardhead" }, el("h2", {}, "What it remembers"),
+            el("span", { class: "muted" }, memories.length === 1 ? "1 thing" : memories.length + " things")),
+            el("ul", { class: "memories" }, memories.map((m) => el("li", {}, m.text)))),
+          el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Versions"),
+            el("span", { class: "muted" }, "Each save makes a new version; runs keep the one they used")),
+            el("table", { class: "data" },
+              el("thead", {}, el("tr", {}, el("th", {}, "Version"), el("th", {}, "Saved"), el("th", {}, "What changed"))),
+              el("tbody", {}, versions.map((v, i) => el("tr", { title: v.id },
+                el("td", {}, el("strong", {}, "v" + v.version), v.id === agent.id && el("span", { class: "chip current" }, "current")),
+                el("td", { title: new Date(v.created_at).toLocaleString() }, ago(v.created_at)),
+                el("td", {}, el("ul", { class: "changes" }, agentChanges(versions[i + 1], v).map((line) => el("li", {}, line)))))))))),
+        el("div", { class: "col" },
+          sideCard("Details", [
+            ["Model", modelName(agent.model)],
+            ["Version", String(agent.version)],
+            ["Runs, 30 days", s ? String(s.runs) : "0"],
+            ["Succeeded", s ? share(s.done, s.failed) : "–"],
+            ["Remembers", memories.length === 1 ? "1 thing" : memories.length + " things"],
+            ["ID", idWithCopy(agent.id)],
+          ]),
+          canBuild() && act(button("Remove this agent", { class: "danger quietdanger" }), async () => {
+            if (!window.confirm("Remove the agent " + agent.name + "? Its memory is deleted; past runs are kept.")) return;
+            await api("DELETE", "/v1/agents/" + enc(agent.id));
+            location.hash = "agents";
+          }))));
   });
 }

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"aether/internal/audit"
+	"aether/internal/ui"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -200,6 +203,11 @@ type workflowAPI struct {
 	account string
 	// grantsOf gives what an account's agents may reach.
 	grantsOf func(ctx context.Context, user string) (accounts.Grants, error)
+	// note records what people do; holder is the account whose data this is,
+	// as a session would say; known says whether an account may answer.
+	note   func(*http.Request, audit.Event)
+	holder func(ctx context.Context) (ui.Session, error)
+	known  func(ctx context.Context, name string) error
 	// publicURL, when set, is the address in webhook URLs; reachable says
 	// whether a call named an address of this daemon.
 	publicURL string
@@ -270,13 +278,27 @@ func (h *workflowAPI) put(w http.ResponseWriter, r *http.Request) {
 			req.Triggers[i].Folder = expandHome(req.Triggers[i].Folder)
 		}
 	}
-	if err := h.memberMayTrigger(r.Context(), callerOf(r), req.Triggers); err != nil {
+	// What a member's workflows may watch is the member's, whoever saves them.
+	holder, err := h.holder(r.Context())
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	if err := h.memberMayTrigger(r.Context(), holder, req.Triggers); err != nil {
 		h.fail(w, http.StatusForbidden, "forbidden", err.Error())
 		return
 	}
 	d, err := workflow.NewWithParams(req.Name, req.Params, req.Steps, req.Triggers...)
 	if err == nil {
 		d, err = d.WithLimits(req.Limits)
+	}
+	if err == nil {
+		for _, name := range workflow.Approvers(d) {
+			if h.known(r.Context(), name) != nil {
+				err = fmt.Errorf("%w: no account named %q can answer here", workflow.ErrInvalid, name)
+				break
+			}
+		}
 	}
 	if err == nil {
 		err = workflow.CheckAgents(r.Context(), h.store, d)
@@ -595,10 +617,14 @@ func (h *workflowAPI) answerRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if !h.mayAnswer(w, r, id, req.Step) {
+		return
+	}
 	if err := workflow.Answer(r.Context(), h.store, id, req.Step, req.Answer); err != nil {
 		h.error(w, err)
 		return
 	}
+	h.answered(r, id, req.Step, audit.Answered, req.Answer)
 	h.runner.Wake()
 	h.writeRun(w, r, id)
 }
@@ -613,10 +639,18 @@ func (h *workflowAPI) decideRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if !h.mayAnswer(w, r, id, req.Step) {
+		return
+	}
 	if err := workflow.Decide(r.Context(), h.store, id, req.Step, req.Decision == "approve"); err != nil {
 		h.error(w, err)
 		return
 	}
+	action := audit.Denied
+	if req.Decision == "approve" {
+		action = audit.Approved
+	}
+	h.answered(r, id, req.Step, action, "")
 	h.runner.Wake()
 	h.writeRun(w, r, id)
 }
@@ -638,4 +672,57 @@ func clip(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+// mayAnswer refuses, with a reply, a caller who may not answer a run's step.
+// A step that names a person is theirs to answer, and the run's own account's;
+// one that names no one is the account's, or any admin's.
+func (h *workflowAPI) mayAnswer(w http.ResponseWriter, r *http.Request, runID, stepID string) bool {
+	approver, err := workflow.ApproverOf(r.Context(), h.store, runID, stepID)
+	if err != nil {
+		h.error(w, err)
+		return false
+	}
+	if !MayAnswer(callerOf(r), h.accountName(), approver) {
+		who := "this account or an admin"
+		if approver != "" {
+			who = approver + " or this account"
+		}
+		h.fail(w, http.StatusForbidden, "forbidden", "only "+who+" may answer this step")
+		return false
+	}
+	return true
+}
+
+// MayAnswer says whether who may answer a step of a run of account, which
+// names approver, or no one.
+func MayAnswer(who ui.Session, account, approver string) bool {
+	switch {
+	case who.User == "":
+		return false
+	case who.User == account:
+		return true
+	case approver != "":
+		return who.User == approver
+	}
+	return who.Admin
+}
+
+func (h *workflowAPI) accountName() string {
+	if h.account == "" {
+		return accounts.Owner
+	}
+	return h.account
+}
+
+// answered records who answered a run's step, in the account the run is in.
+func (h *workflowAPI) answered(r *http.Request, runID, stepID, action, answer string) {
+	if h.note == nil {
+		return
+	}
+	detail := "workflow run " + runID + ", step " + stepID
+	if answer != "" {
+		detail += ": " + clip(answer, 80)
+	}
+	h.note(r, audit.Event{Account: h.accountName(), Actor: callerOf(r).User, Action: action, Detail: detail})
 }

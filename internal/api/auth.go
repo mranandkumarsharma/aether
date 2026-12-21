@@ -49,6 +49,9 @@ func (s *Server) authenticate() http.Handler {
 			return
 		}
 		r = withCaller(r, who)
+		if s.across(w, r, who) {
+			return
+		}
 		home, err := s.tenantOf(r.Context(), who.User)
 		if err != nil {
 			s.reply().fail(w, http.StatusUnauthorized, "unauthorized", "this account cannot be reached; sign in again")

@@ -5,10 +5,10 @@
 
 import { button, el, empty, field, textBox, area } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
-import { api, canBuild, enc } from "../core/api.js";
+import { api as ownApi, canBuild, enc, isAdmin, setViewing, there, userName, viewing } from "../core/api.js";
 import { act, decision, detail, draw, folding, forget, refresh, route } from "../core/page.js";
 import { ago, finished, pill } from "../parts/words.js";
-import { agents } from "../parts/agents.js";
+import { agents as ownAgents } from "../parts/agents.js";
 import { TEMPLATES } from "../parts/templates.js";
 import { answerBox, approvalCard } from "../parts/approvals.js";
 import { editorContext, newTrigger, stepFields, triggerActivity, triggerEditor, tryPanel } from "../parts/step-editor.js";
@@ -219,6 +219,10 @@ function bound(node, target, key) {
   node.addEventListener("input", () => { target[key] = node.value; });
   return node;
 }
+
+// Calls go to the account being looked at: an admin's own, or another's.
+const api = (method, path, body) => ownApi(method, there(path), body);
+const agents = () => ownAgents(there("/v1/agents"));
 
 // The kinds of step the daemon offers, read once.
 let kinds = null;
@@ -681,14 +685,17 @@ function templateCards(agentList) {
 }
 
 async function workflowIndex(workflows) {
-  const [{ runs }, stats, agentList] = await Promise.all([api("GET", "/v1/workflow-runs?summary=true&limit=100"), api("GET", "/v1/stats"), agents()]);
+  // Another account's numbers are its own, not shown here.
+  const [{ runs }, stats, agentList, people] = await Promise.all([api("GET", "/v1/workflow-runs?summary=true&limit=100"),
+    viewing() ? { workflows: [] } : api("GET", "/v1/stats"), agents(), isAdmin() ? ownApi("GET", "/v1/users").catch(() => ({ users: [] })) : { users: [] }]);
   if (route().view !== "workflows" || route().id) return;
   draw(detail, ["wf-index", agentList.map((a) => a.name), workflows.map((w) => [w.id, w.version, w.triggers.filter((t) => t.enabled).length]),
-    runs.map((r) => [r.id, r.state, ago(r.created_at)]), stats.workflows], () => {
-    const head = pageTitle("workflow", "workflow", "Workflows", [fact(workflows.length, workflows.length === 1 ? "workflow" : "workflows"),
+    runs.map((r) => [r.id, r.state, ago(r.created_at)]), stats.workflows, viewing(), people.users.map((u) => u.name)], () => {
+    const head = pageTitle("workflow", "workflow", viewing() ? viewing() + "'s workflows" : "Workflows", [fact(workflows.length, workflows.length === 1 ? "workflow" : "workflows"),
       fact(workflows.reduce((n, w) => n + w.triggers.filter((t) => t.enabled).length, 0), "triggers on"),
       fact(stats.workflows.reduce((n, s) => n + s.runs, 0), "runs in 30 days")],
-      runs.length > 0 && el("a", { class: "button", href: "#runs/workflows" }, "Runs"),
+      accountPicker(people.users),
+      runs.length > 0 && !viewing() && el("a", { class: "button", href: "#runs/workflows" }, "Runs"),
       el("a", { class: "button primary", href: "#workflows/new" }, icon("plus", 14), "New workflow"));
     if (!workflows.length) {
       return el("div", { class: "page" }, head, el("div", { class: "empty" }, el("div", { class: "art" }, icon("workflow", 26)),
@@ -848,4 +855,17 @@ export async function showWorkflows(id) {
   const canvas = detail.querySelector(".canvas"), inspector = detail.querySelector(".inspector");
   if (canvas && canvas.scrollTop !== draft.scroll.canvas) canvas.scrollTop = draft.scroll.canvas;
   if (inspector && inspector.scrollTop !== draft.scroll.inspector) inspector.scrollTop = draft.scroll.inspector;
+}
+
+// accountPicker lets an admin look at another account's workflows: see,
+// change and remove them, and see their runs. Running them stays with the
+// account. Only admins have more than one account to pick.
+function accountPicker(users) {
+  const others = users.filter((u) => u.name !== userName() && !u.disabled);
+  if (!isAdmin() || !others.length) return null;
+  const pick = el("select", { "aria-label": "Whose workflows" },
+    el("option", { value: "" }, "My workflows"), others.map((u) => el("option", { value: u.name }, u.name + "'s workflows")));
+  pick.value = viewing();
+  pick.addEventListener("change", () => { setViewing(pick.value); forget(detail); refresh(); });
+  return pick;
 }

@@ -14,6 +14,7 @@ const WORDS = {
   account_changed: ["Account changed", "wait"], account_removed: ["Account removed", "wait"],
   grants_changed: ["Access changed", "wait"], approved: ["Approved", "ok"], denied: ["Denied", "bad"],
   tool_ran: ["Tool ran", ""], tool_failed: ["Tool failed", "wait"], tool_refused: ["Tool refused", "bad"],
+  answered: ["Answered", "ok"], workflow_changed: ["Workflow changed by an admin", "wait"], workflow_removed: ["Workflow removed by an admin", "bad"],
 };
 const words = (action) => WORDS[action] || [action, ""];
 

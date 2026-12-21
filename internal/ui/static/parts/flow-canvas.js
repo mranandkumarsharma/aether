@@ -66,7 +66,7 @@ export function summary(step) {
     case "while": return conditionText(step) ? "while " + conditionText(step) + ", at most " + step.max_iterations + " times" : "";
     case "together": return step.body.length + " lanes at once";
     case "for_each": return step.items.trim() ? "each " + (step.as || "item") + " in " + short(step.items, 40) : "";
-    case "approval": return step.message.trim() ? short(step.message, 50) + (step.duration.trim() ? " · up to " + step.duration.trim() : "") : "";
+    case "approval": return step.message.trim() ? short(step.message, 50) + (step.approver.trim() ? " · asks " + step.approver.trim() : "") + (step.duration.trim() ? " · up to " + step.duration.trim() : "") : "";
     case "fail": return short(step.message, 60);
     case "ask": {
       const options = step.options.split("\n").map((o) => o.trim()).filter(Boolean);

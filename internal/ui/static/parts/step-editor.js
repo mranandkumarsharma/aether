@@ -2,7 +2,7 @@
 // steps themselves, and the blocks inside them, are drawn by flow-canvas.js.
 
 import { area, button, el, field, textBox } from "../core/dom.js";
-import { api, canBuild, isMember } from "../core/api.js";
+import { api, canBuild, isMember, there } from "../core/api.js";
 import { act } from "../core/page.js";
 import { modelName, toolWords } from "./words.js";
 import { COMPARISONS, freeStepId, isUnary, names_, newStep, references, scopes, toDefinition } from "./workflow-model.js";
@@ -41,7 +41,7 @@ export function tryPanel(ctx, step) {
     return field(label, node);
   };
   const run = act(button("Run this step", { class: "primary" }), async () => {
-    const x = await api("POST", "/v1/workflow-test", { step: toDefinition(step), sample });
+    const x = await api("POST", there("/v1/workflow-test"), { step: toDefinition(step), sample });
     step.trial = x.id;
     ctx.changed();
   });
@@ -158,6 +158,16 @@ function argFields(ctx, step) {
 
 // text_ is a watch's address, which may use values.
 const text_ = (ctx, step) => text(ctx, step, step, "input", "Page to watch, an https address (may use values)", 1);
+
+// whoAnswers names the account a question is for. That person answers it in
+// their Needs you, seeing only the question; this account can answer too.
+// Empty, this account or an admin answers.
+function whoAnswers(step) {
+  const box = bound(textBox("empty: you, or an admin"), step, "approver");
+  box.setAttribute("aria-label", "Who answers");
+  box.setAttribute("autocomplete", "off");
+  return field("Who answers: an account's name (they see only the question, in their Needs you; you can answer too)", box);
+}
 
 // waitField is how long a step waits for a person; empty is for ever.
 function waitField(step, after) {
@@ -278,7 +288,7 @@ function fieldsFor(ctx, step) {
         el("p", { class: "muted" }, "Each branch is a run of its own, which you can open. This step waits for all of them; their last answers, as a JSON list, are {{steps." + step.id + ".output}}. If one fails, the others are stopped.")];
     }
     case "approval":
-      return [text(ctx, step, step, "message", "Question for you", 3), waitField(step, "no decision in time counts as denied"),
+      return [text(ctx, step, step, "message", "Question for you", 3), whoAnswers(step), waitField(step, "no decision in time counts as denied"),
         el("p", { class: "muted" }, "Its answer is {{steps." + step.id + ".output}}: approved or denied. " +
           (step.else.length ? "If denied, its If denied steps run and the workflow goes on." : "If denied, the run stops; add steps under If denied on the canvas to go on another way instead."))];
     case "ask": {
@@ -288,7 +298,7 @@ function fieldsFor(ctx, step) {
       name.setAttribute("aria-label", "Keep the answer as");
       const fallback = bound(textBox("such as friendly"), step, "value");
       fallback.setAttribute("aria-label", "Answer if no one answers in time");
-      return [text(ctx, step, step, "message", "Question", 3),
+      return [text(ctx, step, step, "message", "Question", 3), whoAnswers(step),
         field("Answers to choose from, one per line (leave empty to let the person type an answer)", options),
         waitField(step, "with no default answer, the step fails"),
         step.duration.trim() && field("Answer if no one answers in time (empty: the step fails)", fallback),
@@ -446,7 +456,7 @@ function hookBox(workflowId, t) {
     class: t.secret_at ? "quiet" : "primary", disabled: !canBuild(),
     title: canBuild() ? "The old secret stops working" : "Needs an admin session: run aether ui -admin",
   }), async () => {
-    shownSecrets.set(key, await api("POST", "/v1/workflows/" + encodeURIComponent(workflowId) + "/hooks/" + encodeURIComponent(t.id) + "/secret"));
+    shownSecrets.set(key, await api("POST", there("/v1/workflows/" + encodeURIComponent(workflowId) + "/hooks/" + encodeURIComponent(t.id) + "/secret")));
   });
   const box = el("div", { class: "hookbox" },
     el("p", {}, el("strong", {}, t.id), " takes a POST at ", el("code", {}, t.url)),

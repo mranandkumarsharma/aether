@@ -41,12 +41,17 @@ const (
 	ToolRan         = "tool_ran"
 	ToolFailed      = "tool_failed"
 	ToolRefused     = "tool_refused"
+	Answered        = "answered"
+	// WorkflowChanged and WorkflowRemoved are an admin's changes to the
+	// workflows of another account.
+	WorkflowChanged = "workflow_changed"
+	WorkflowRemoved = "workflow_removed"
 )
 
 // Actions lists every kind of entry, for filters.
 var Actions = []string{SignedIn, SignInFailed, SignInLimited, SignedOut, PasswordChanged,
 	AccountAdded, AccountChanged, AccountRemoved, GrantsChanged, Approved, Denied,
-	ToolRan, ToolFailed, ToolRefused}
+	ToolRan, ToolFailed, ToolRefused, Answered, WorkflowChanged, WorkflowRemoved}
 
 // Event is one entry.
 type Event struct {

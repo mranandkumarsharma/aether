@@ -77,6 +77,32 @@ short form.
 A member (not an admin) may not use the routes that act on the whole Mac:
 accounts, MCP servers, backups, and sign-in codes (`403`).
 
+### Across accounts
+
+Two routes reach another account's data, for a signed-in session.
+
+-   `/v1/accounts/{account}/...`, for admins only, serves these routes from that
+    account: `GET /v1/workflows`, `PUT /v1/workflows`,
+    `DELETE /v1/workflows/{id}`, `GET /v1/workflows/{id}/timers`,
+    `GET /v1/workflows/{id}/versions`, `GET /v1/workflow-runs`,
+    `GET /v1/workflow-runs/{id}`, `GET /v1/workflow-nodes`, `GET /v1/agents`,
+    and the run's `decision` and `answer`. Anything else is `403`. A saved or
+    removed workflow is recorded in the audit log as `workflow_changed` or
+    `workflow_removed`, in that account, with the admin as actor.
+-   `GET /v1/asked` lists what other accounts' runs ask the caller:
+    `{"questions": [{"account", "run_id", "workflow", "step", "type", "prompt",
+    "options", "approver", "since"}]}`. That is approval and ask steps that name
+    the caller (`approver`), and, for an admin, steps that name no one. It shows
+    only the question. The caller answers with
+    `POST /v1/asked/{account}/workflow-runs/{id}/decision` or `/answer`, the same
+    bodies as for the caller's own runs; nothing else is served there.
+
+Who may answer a step, on any route: a step with an `approver` is answered by
+that account or by the run's own account; a step without one is answered by the
+run's own account or by any admin. Anyone else gets `403`. Every decision and
+answer is recorded in the audit log (`approved`, `denied`, `answered`) under
+the run's account, with who gave it.
+
 ### What a member's agents may reach
 
 Every agent acts with this Mac account's permissions, so a member's agents

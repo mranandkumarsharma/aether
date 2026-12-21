@@ -1263,3 +1263,52 @@ func (r *Runner) lookAtPage(runID string, row *RunStep, now time.Time) (settled 
 	row.Output, row.WakeAt = string(data), now.Add(every)
 	return false, "", true
 }
+
+// Question is an approval or ask step a run waits on, as a person answering
+// it sees it: the text, the choices, and who is meant to answer.
+type Question struct {
+	RunID    string    `json:"run_id"`
+	Workflow string    `json:"workflow"`
+	Step     string    `json:"step"`
+	Type     StepType  `json:"type"`
+	Prompt   string    `json:"prompt"`
+	Options  []string  `json:"options,omitempty"`
+	Approver string    `json:"approver,omitempty"`
+	Since    time.Time `json:"since"`
+}
+
+// Questions are what a run waiting for a person asks.
+func Questions(ctx context.Context, store Store, run Run, rows []RunStep) ([]Question, error) {
+	if run.State != RunWaiting {
+		return nil, nil
+	}
+	d, err := store.GetWorkflow(ctx, run.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Question
+	for _, row := range rows {
+		if row.State != StepWaiting || (row.Type != StepApproval && row.Type != StepAsk) {
+			continue
+		}
+		s, _ := d.Step(row.ID)
+		out = append(out, Question{RunID: run.ID, Workflow: d.Name, Step: row.ID, Type: row.Type,
+			Prompt: row.Prompt, Options: s.Options, Approver: s.Approver, Since: row.StartedAt})
+	}
+	return out, nil
+}
+
+// ApproverOf names who a run's waiting step is meant for, empty for anyone
+// who may answer the run's steps.
+func ApproverOf(ctx context.Context, store Store, runID, stepID string) (string, error) {
+	run, _, err := store.GetRun(ctx, runID)
+	if err != nil {
+		return "", err
+	}
+	d, err := store.GetWorkflow(ctx, run.WorkflowID)
+	if err != nil {
+		return "", err
+	}
+	s, _ := d.Step(stepID)
+	return s.Approver, nil
+}

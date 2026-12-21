@@ -10,8 +10,8 @@ export const FIELDS = {
   extract: ["agent", "input", "fields", "retry"],
   parallel: ["branches"],
   workflow: ["workflow", "input", "with", "returns", "undo"],
-  approval: ["message", "else", "duration"],
-  ask: ["message", "options", "name", "duration", "value"],
+  approval: ["message", "else", "duration", "approver"],
+  ask: ["message", "options", "name", "duration", "value", "approver"],
   set_variable: ["name", "value", "value_type"],
   pick: ["name", "value", "path"],
   split: ["name", "value", "separator"],
@@ -63,7 +63,7 @@ export function newStep(type, id) {
     cases: type === "switch" ? [{ match: "", steps: [] }, { match: "", steps: [] }] : [], ignore_case: false,
     options: type === "classify" ? "bug\nquestion\nother" : "", fields: type === "extract" ? "name, email" : "",
     branches: type === "parallel" ? [{ workflow: "", input: "{{input}}" }, { workflow: "", input: "{{input}}" }] : [],
-    path: type === "pick" ? "customer.email" : "", separator: "", every: type === "wait_url" ? "15m" : "",
+    path: type === "pick" ? "customer.email" : "", separator: "", every: type === "wait_url" ? "15m" : "", approver: "",
     retry_max: 0, retry_wait: "",
   };
   if (["pick", "split", "join", "append"].includes(type)) step.name = { pick: "picked", split: "list", join: "text", append: "results" }[type];
@@ -96,7 +96,7 @@ export function freeStepId(root, type) {
 // The step as the builder edits it, from the step as the daemon stores it.
 export function fromDefinition(s) {
   const step = { ...newStep(s.type, s.id) };
-  for (const field of ["agent", "workflow", "input", "message", "name", "value", "items", "as", "duration", "until", "path", "separator", "every"]) {
+  for (const field of ["agent", "workflow", "input", "message", "name", "value", "items", "as", "duration", "until", "path", "separator", "every", "approver"]) {
     if (s[field] != null) step[field] = s[field];
   }
   if (s.with) step.with = Object.entries(s.with).map(([k, v]) => k + " = " + v).join("\n");

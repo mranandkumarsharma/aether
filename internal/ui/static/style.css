@@ -805,3 +805,8 @@ ol.steps { padding-left:20px; margin:8px 0 12px; } ol.steps li { margin:6px 0; }
 .tbar { position:absolute; top:0; height:10px; border-radius:5px; background:var(--accent); }
 .tbar.failed { background:var(--bad); } .tbar.going { background:var(--wait); }
 .ttime { text-align:right; }
+
+#viewing { position:fixed; top:0; left:248px; right:0; z-index:20; height:40px; box-sizing:border-box;
+  display:flex; gap:12px; align-items:center; justify-content:space-between; padding:6px 16px; font-size:13px;
+  background:color-mix(in srgb, var(--warn, #b7791f) 14%, var(--panel)); border-bottom:1px solid var(--line); }
+body.viewing-other #detail { margin-top:40px; height:calc(100vh - 40px); }

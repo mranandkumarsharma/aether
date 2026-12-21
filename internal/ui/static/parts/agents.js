@@ -19,8 +19,8 @@ const modelOf = new Map();
 // Test models are for the automated tests, not agents a person made to use.
 const isTest = (model) => String(model).startsWith("fake:");
 
-export async function agents() {
-  const { agents } = await api("GET", "/v1/agents");
+export async function agents(path = "/v1/agents") {
+  const { agents } = await api("GET", path);
   for (const a of agents) {
     agentNames.set(a.id, a.name);
     modelOf.set(a.id, a.model);

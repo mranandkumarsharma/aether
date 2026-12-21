@@ -79,8 +79,8 @@ var fields = map[StepType][]string{
 	StepExtract:     {"agent", "input", "fields", "retry"},
 	StepParallel:    {"branches"},
 	StepWorkflow:    {"workflow", "input", "with", "returns", "undo"},
-	StepApproval:    {"message", "else", "duration"},
-	StepAsk:         {"message", "options", "name", "duration", "value"},
+	StepApproval:    {"message", "else", "duration", "approver"},
+	StepAsk:         {"message", "options", "name", "duration", "value", "approver"},
 	StepSetVariable: {"name", "value", "value_type"},
 	StepPick:        {"name", "value", "path"},
 	StepSplit:       {"name", "value", "separator"},
@@ -126,6 +126,7 @@ func present(s *Step) []string {
 	add("value_type", s.ValueType != "")
 	add("path", s.Path != "")
 	add("every", s.Every != "")
+	add("approver", s.Approver != "")
 	add("separator", s.Separator != "")
 	add("condition", s.Condition != nil)
 	add("then", len(s.Then) > 0)
@@ -245,6 +246,9 @@ func (sc *scope) step(s *Step, depth int) error {
 		if d, err := time.ParseDuration(s.Duration); err != nil || d < time.Minute || d > maxSleep {
 			return fail("duration, the longest it waits for a person, is from 1m to 168h, such as 2h")
 		}
+	}
+	if s.Approver != "" && !accountName.MatchString(s.Approver) {
+		return fail("approver is an account's name, such as ana")
 	}
 	if (s.Type == StepBreak || s.Type == StepContinue) && sc.loops == 0 {
 		return fail("a %s step goes only inside the steps of a For each or While", s.Type)
@@ -582,6 +586,9 @@ func (sc *scope) step(s *Step, depth int) error {
 	return nil
 }
 
+// accountName is the form of an account's name.
+var accountName = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // arguments checks the placeholders in the text values of a tool's arguments.
@@ -819,4 +826,15 @@ func (sc *scope) together(s *Step, depth int) error {
 		return fmt.Errorf("step %q: a workflow has at most %d variables", s.ID, maxVariables)
 	}
 	return nil
+}
+
+// Approvers are the accounts a definition's steps name to answer them.
+func Approvers(d Definition) []string {
+	var out []string
+	walk(d.Steps, func(s *Step) {
+		if s.Approver != "" && !slices.Contains(out, s.Approver) {
+			out = append(out, s.Approver)
+		}
+	})
+	return out
 }

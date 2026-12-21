@@ -101,8 +101,11 @@ type Step struct {
 	// Message is what an approval or ask step asks, or why a fail step stops
 	// the run. Options, if given, are the answers an ask step accepts; without
 	// them a person may answer in their own words.
-	Message string   `json:"message,omitempty"`
-	Options []string `json:"options,omitempty"`
+	Message string `json:"message,omitempty"`
+	// Approver names the account that answers an approval or ask step, as
+	// well as the run's own account. Empty, the run's account or any admin.
+	Approver string   `json:"approver,omitempty"`
+	Options  []string `json:"options,omitempty"`
 	// Fields are what an extract step takes out of its input, each kept as a
 	// variable of that name. A classify step uses Agent, Input, Options, and
 	// Name, the variable it keeps the kind in, if given.

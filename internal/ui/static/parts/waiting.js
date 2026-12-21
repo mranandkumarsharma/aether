@@ -8,13 +8,15 @@ import { realRuns } from "./agents.js";
 export const NEEDS = ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"];
 
 export async function waiting() {
-  const [{ executions }, { runs }] = await Promise.all(
-    [api("GET", "/v1/executions?summary=true"), api("GET", "/v1/workflow-runs?summary=true")]);
+  const [{ executions }, { runs }, { questions }] = await Promise.all(
+    [api("GET", "/v1/executions?summary=true"), api("GET", "/v1/workflow-runs?summary=true"), api("GET", "/v1/asked")]);
   const held = runs.filter((r) => NEEDS.includes(r.state));
   const listed = new Set(held.map((r) => r.id));
   return {
     // A step of a workflow run that is listed already is shown with it.
     executions: (await realRuns(executions)).filter((x) => NEEDS.includes(x.state) && !(x.source && x.source.kind === "workflow" && listed.has(x.source.id))),
     runs: held,
+    // What other accounts' runs ask you.
+    asked: questions || [],
   };
 }

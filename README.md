@@ -231,6 +231,14 @@ to accounts and access, approvals, and every tool call an agent made. Only
 admins can open it; they see every account's entries and can check that none
 was changed or removed afterwards.
 
+With more than one account, an approval or question step can name who answers
+it ("Who answers"). That person finds it in their own Needs you and sees only
+the question, never the run. The run's own account can answer too. A step that
+names no one is answered by its account or by any admin. Admins can also pick
+another account on the Workflows page to see, change and remove its workflows
+and see its runs. Starting its runs stays with that account, and the audit log
+records the admin's changes.
+
 Creating, editing, removing, and connections need `aether ui -admin`, which
 `start.sh` uses. Anyone holding that session can run programs as you, so use it
 only on your own machine. Without `-admin` the page can run and approve only.

@@ -5,8 +5,8 @@ import { waiting } from "../parts/waiting.js";
 
 export async function updateNav() {
   try {
-    const { executions, runs } = await waiting();
-    const n = executions.length + runs.length;
+    const { executions, runs, asked } = await waiting();
+    const n = executions.length + runs.length + asked.length;
     const count = document.querySelector('#nav a[href="#inbox"] .count');
     count.hidden = n === 0;
     count.textContent = String(n);

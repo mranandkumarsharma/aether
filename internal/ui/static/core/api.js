@@ -50,8 +50,17 @@ function keepSession({ session, admin, user }) {
 }
 
 function forgetSession() {
-  for (const k of [KEY, KEY + "-admin", KEY + "-user"]) sessionStorage.removeItem(k);
+  for (const k of [KEY, KEY + "-admin", KEY + "-user", KEY + "-viewing"]) sessionStorage.removeItem(k);
 }
+
+// An admin may look at another account's workflows. Only the Workflows
+// screens send their calls there, through there(); every other screen, and
+// the sidebar, stay with the admin's own account.
+export const viewing = () => sessionStorage.getItem(KEY + "-viewing") || "";
+export const setViewing = (name) => (name ? sessionStorage.setItem(KEY + "-viewing", name) : sessionStorage.removeItem(KEY + "-viewing"));
+const THERE = /^\/v1\/(workflows|workflow-runs|workflow-nodes|workflow-test|agents)(\/|\?|$)/;
+export const there = (path) => (viewing() && viewing() !== userName() && THERE.test(path)
+  ? "/v1/accounts/" + encodeURIComponent(viewing()) + path.slice(3) : path);
 
 // signInWithPassword signs in with an account's name and password, and a
 // code for an account with two-step sign-in. When one is needed and was not

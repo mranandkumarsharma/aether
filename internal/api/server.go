@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -117,4 +118,34 @@ func (s *Server) grantsOf(ctx context.Context, user string) (accounts.Grants, er
 	}
 	u, err := s.Accounts.Get(ctx, user)
 	return u.Grants, err
+}
+
+// holder is the account whose data this server holds, as its session would
+// say: an admin or not.
+func (s *Server) holder(ctx context.Context) (ui.Session, error) {
+	name := s.accountName()
+	if s.Accounts == nil || name == accounts.Owner {
+		return ui.Session{User: name, Admin: true}, nil
+	}
+	u, err := s.Accounts.Get(ctx, name)
+	if err != nil {
+		return ui.Session{}, err
+	}
+	return ui.Session{User: u.Name, Admin: u.Admin()}, nil
+}
+
+// knownAccount says whether an account exists here and may sign in, so that
+// it can answer a step.
+func (s *Server) knownAccount(ctx context.Context, name string) error {
+	if name == accounts.Owner {
+		return nil
+	}
+	if s.Accounts == nil {
+		return errors.New("no other accounts here")
+	}
+	u, err := s.Accounts.Get(ctx, name)
+	if err == nil && u.Disabled {
+		err = errors.New("the account is switched off")
+	}
+	return err
 }

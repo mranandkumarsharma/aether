@@ -16,7 +16,7 @@ function item(kind, where, title, at, href, open, ...body) {
     el("div", { class: "inboxhead" },
       el("span", { class: "tint " + (kind === "chat" ? "agent" : kind), "aria-hidden": "true" }, icon(kind === "workflow" ? "workflow" : kind === "chat" ? "ask" : "agent", 16)),
       el("div", { class: "words" }, el("div", { class: "where" }, where, " · ", ago(at)), el("div", { class: "title" }, title || "No input")),
-      el("a", { class: "button", href }, open)),
+      href && el("a", { class: "button", href }, open)),
     ...body);
 }
 
@@ -32,8 +32,23 @@ function waitingSteps(run) {
         decision(button("Deny"), () => api("POST", path + "/decision", { step: step.id, decision: "deny" })))));
 }
 
+// A question another account's run asks you: only the question, answered here.
+function askedOf(q) {
+  const path = "/v1/asked/" + enc(q.account) + "/workflow-runs/" + enc(q.run_id);
+  const step = { id: q.step, options: q.options, position: 0 };
+  const whom = q.approver ? "you" : "an admin";
+  return item("workflow", (q.account === "owner" ? "The owner" : q.account) + " asks " + whom + " · Workflow " + q.workflow,
+    q.type === "ask" ? "A question" : "An approval", q.since, "", "",
+    el("div", { class: "card attention" },
+      el("h2", {}, q.type === "ask" ? "It asks you" : "Allow it to go on?"),
+      q.prompt && el("pre", {}, q.prompt),
+      q.type === "ask" ? answerBox(path, step) : el("div", { class: "actions" },
+        decision(button("Approve", { class: "primary" }), () => api("POST", path + "/decision", { step: q.step, decision: "approve" })),
+        decision(button("Deny"), () => api("POST", path + "/decision", { step: q.step, decision: "deny" })))));
+}
+
 export async function showInbox() {
-  const { executions, runs } = await waiting();
+  const { executions, runs, asked } = await waiting();
   const pending = await Promise.all(executions.map((x) => x.state === "WAITING_FOR_APPROVAL"
     ? api("GET", "/v1/executions/" + enc(x.id) + "/approvals").then((r) => r.approvals.filter((a) => a.state === "PENDING"))
     : []));
@@ -45,7 +60,7 @@ export async function showInbox() {
       api("GET", "/v1/executions/" + enc(s.execution_id) + "/approvals").then((x) => x.approvals.filter((a) => a.state === "PENDING"))));
     return lists.flat();
   }));
-  const n = executions.length + runs.length;
+  const n = executions.length + runs.length + asked.length;
   const items = [
     ...executions.map((x, i) => {
       const from = x.source ? x.source.kind : "";
@@ -60,9 +75,11 @@ export async function showInbox() {
     ...runs.map((r, i) => ({ at: r.created_at, node: item("workflow", "Workflow " + r.name, r.input, r.created_at, "#workflows/" + r.id, "Open the run",
       ...waitingSteps(detailOf[i]), ...stepPending[i].map(approvalCard),
       r.state === "RECOVERY_REQUIRED" && el("p", { class: "muted" }, "A step's outcome is unknown: open the run to check it.")) })),
+    ...asked.map((q) => ({ at: q.since, node: askedOf(q) })),
   ].sort((a, b) => (a.at < b.at ? -1 : 1));
   const signature = ["inbox", executions.map((x) => [x.id, x.state]), runs.map((r) => [r.id, r.state]), pending.map((p) => p.map((a) => a.id)),
-    detailOf.map((run) => run.steps.map((s) => [s.id, s.state, s.execution_state])), stepPending.map((p) => p.map((a) => a.id))];
+    detailOf.map((run) => run.steps.map((s) => [s.id, s.state, s.execution_state])), stepPending.map((p) => p.map((a) => a.id)),
+    asked.map((q) => [q.account, q.run_id, q.step])];
   draw(detail, signature, () => el("div", { class: "page" },
     pageTitle("run", "approval", "Needs you", [n ? fact(n, n === 1 ? "thing waits for you" : "things wait for you") : "All clear"]),
     n === 0

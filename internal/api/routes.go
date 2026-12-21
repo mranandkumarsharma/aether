@@ -29,7 +29,8 @@ func (s *Server) routes() []route {
 		runs := &runAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler, tools: s.Tools, stop: s.Stop,
 			note: s.note, account: s.accountName()}
 		workflows := &workflowAPI{replier: reply, store: s.Store, scheduler: s.Scheduler, runner: s.Workflows, engine: s.Engine,
-			address: s.Address, account: s.Account, grantsOf: s.grantsOf, publicURL: s.PublicURL, reachable: s.reachable}
+			address: s.Address, account: s.Account, grantsOf: s.grantsOf, publicURL: s.PublicURL, reachable: s.reachable,
+			note: s.note, holder: s.holder, known: s.knownAccount}
 		s.hook = workflows.hook
 		connections := &connectionAPI{replier: reply, store: s.Store, tools: s.Tools}
 		maintenance := &maintenanceAPI{replier: reply, store: s.Store}

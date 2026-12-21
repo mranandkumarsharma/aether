@@ -1479,6 +1479,87 @@ def grants_a_folder(t):
     expect(page.locator(".field:has-text('Folder it works in') textarea")).to_have_value(work)
 
 
+
+@section("a question goes to the person it names; admins answer the rest")
+def asked_across(t):
+    t.accounts()
+    t.agents("echoer")
+    page, base, api, add_step = t.page, t.base, t.api, t.add_step
+
+    def sign_in(name):
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+        page.get_by_label("Name").fill(name)
+        page.get_by_label("Password").fill(name + " has a long password")
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#who")).to_have_text(name)
+
+    # The owner builds a workflow whose approval asks bo.
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("pay")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("draft the payment")
+    add_step("approval")
+    inspector = page.locator(".inspector")
+    inspector.get_by_label("Question for you").fill("Pay 12,000 to Acme?")
+    inspector.get_by_label("Who answers").fill("bo")
+    expect(page.locator(".node.approval .summary")).to_have_text("Pay 12,000 to Acme? · asks bo")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    pay = api("/v1/workflows")["workflows"][0]
+    assert pay["steps"][1]["approver"] == "bo", pay
+    tidy = t.call("PUT", "/v1/workflows", {"name": "tidy", "steps": [{"id": "ok", "type": "approval", "message": "Tidy the folder?"}]})
+    pay_run = t.call("POST", "/v1/workflows/" + pay["id"] + "/runs", {"input": "x"})
+    tidy_run = t.call("POST", "/v1/workflows/" + tidy["id"] + "/runs", {"input": "x"})
+    for run in (pay_run, tidy_run):
+        for _ in range(100):
+            if api("/v1/workflow-runs/" + run["id"])["state"] == "WAITING_FOR_APPROVAL":
+                break
+            page.wait_for_timeout(100)
+
+    # Bo is asked only what names him, sees only the question, and answers it.
+    sign_in("bo")
+    page.goto(base + "#inbox")
+    card = page.locator(".inboxitem", has_text="Workflow pay")
+    expect(card).to_contain_text("The owner asks you")
+    expect(card.locator("pre")).to_have_text("Pay 12,000 to Acme?")
+    expect(card.locator("a.button")).to_have_count(0)
+    expect(page.locator(".inboxitem", has_text="Workflow tidy")).to_have_count(0)
+    page.wait_for_timeout(1000)
+    card.get_by_role("button", name="Approve").click()
+    expect(page.get_by_text("Nothing needs you")).to_be_visible(timeout=10000)
+
+    # Ana, an admin, answers what names no one, and not what named bo.
+    sign_in("ana")
+    page.goto(base + "#inbox")
+    card = page.locator(".inboxitem", has_text="Workflow tidy")
+    expect(card).to_contain_text("The owner asks an admin")
+    expect(page.locator(".inboxitem", has_text="Workflow pay")).to_have_count(0)
+    page.wait_for_timeout(1000)
+    card.get_by_role("button", name="Approve").click()
+    expect(page.get_by_text("Nothing needs you")).to_be_visible(timeout=10000)
+    for run in (pay_run, tidy_run):
+        for _ in range(100):
+            if api("/v1/accounts/owner/workflow-runs/" + run["id"])["state"] == "COMPLETED":
+                break
+            page.wait_for_timeout(100)
+        assert api("/v1/accounts/owner/workflow-runs/" + run["id"])["state"] == "COMPLETED", run
+
+    # She looks at the owner's workflows, and goes back to her own.
+    page.goto(base + "#workflows")
+    page.get_by_label("Whose workflows").select_option("owner")
+    expect(page.get_by_role("heading", name="owner's workflows")).to_be_visible()
+    expect(page.locator(".wfrow")).to_have_count(2)
+    expect(page.locator("#viewing")).to_contain_text("You are looking at owner's workflows")
+    page.locator(".wfrow", has_text="pay").locator("a.strong").click()
+    expect(page.locator("#viewing")).to_be_visible()
+    page.goto(base + "#agents")
+    expect(page.locator("#viewing")).to_have_count(0)
+    page.goto(base + "#workflows")
+    expect(page.get_by_role("heading", name="Workflows", exact=True)).to_be_visible()
+    expect(page.locator(".wfrow")).to_have_count(0)
+
 @section("the audit log shows who did what")
 def section_26(t):
     grants_a_folder(t)

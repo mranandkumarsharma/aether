@@ -310,6 +310,9 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
+-   **Classify** and **extract** steps have an agent sort a text into one of
+    the kinds you list, or take named fields out of it as variables; an answer
+    of the wrong shape fails the step.
 -   An **ask** step waits for a person's answer, picked from its options or
     typed, on the run's page or with `aether workflow answer RUN STEP ANSWER`.
 -   Loops stop at 100 passes, a run at 500 steps, and a sleep at 7 days.

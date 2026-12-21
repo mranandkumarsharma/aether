@@ -68,6 +68,8 @@ func (sc *scope) template(text string) error {
 var fields = map[StepType][]string{
 	StepAgent:       {"agent", "input", "retry"},
 	StepTool:        {"agent", "tool", "arguments", "retry"},
+	StepClassify:    {"agent", "input", "options", "name", "retry"},
+	StepExtract:     {"agent", "input", "fields", "retry"},
 	StepWorkflow:    {"workflow", "input", "with", "returns"},
 	StepApproval:    {"message"},
 	StepAsk:         {"message", "options", "name"},
@@ -99,6 +101,7 @@ func present(s *Step) []string {
 	add("arguments", len(s.Arguments) > 0)
 	add("message", s.Message != "")
 	add("options", len(s.Options) > 0)
+	add("fields", len(s.Fields) > 0)
 	add("name", s.Name != "")
 	add("value", s.Value != "")
 	add("value_type", s.ValueType != "")
@@ -218,6 +221,33 @@ func (sc *scope) step(s *Step, depth int) error {
 	case StepAgent:
 		if s.Agent == "" || s.Input == "" {
 			return fail("an agent step needs agent and input")
+		}
+		if err := templates(s.Input); err != nil {
+			return err
+		}
+	case StepClassify:
+		if s.Agent == "" || s.Input == "" || len(s.Options) < 2 || len(s.Options) > maxKinds {
+			return fail("a classify step needs an agent, an input, and from 2 to %d kinds to choose from", maxKinds)
+		}
+		for i, o := range s.Options {
+			if strings.TrimSpace(o) == "" || len(o) > maxKindLength || slices.ContainsFunc(s.Options[:i], func(x string) bool { return strings.EqualFold(x, o) }) {
+				return fail("each kind must be written, at most %d characters, and differ from the others", maxKindLength)
+			}
+		}
+		if s.Name != "" && !variable.MatchString(s.Name) {
+			return fail("name must be lower case letters, digits and _")
+		}
+		if err := templates(s.Input); err != nil {
+			return err
+		}
+	case StepExtract:
+		if s.Agent == "" || s.Input == "" || len(s.Fields) == 0 || len(s.Fields) > maxFields {
+			return fail("an extract step needs an agent, an input, and from 1 to %d fields", maxFields)
+		}
+		for i, f := range s.Fields {
+			if !variable.MatchString(f) || slices.Contains(s.Fields[:i], f) {
+				return fail("field %q must be a variable name: lower case letters, digits and _, not repeated", f)
+			}
 		}
 		if err := templates(s.Input); err != nil {
 			return err
@@ -398,8 +428,14 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	// What the step produces is not there for its own templates.
 	switch s.Type {
-	case StepAgent, StepTool, StepWorkflow:
+	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract:
 		sc.outputs[s.ID] = true
+		if s.Type == StepClassify && s.Name != "" {
+			sc.vars[s.Name] = true
+		}
+		for _, f := range s.Fields {
+			sc.vars[f] = true
+		}
 		for _, r := range s.Returns {
 			sc.vars[r] = true
 		}
@@ -584,7 +620,7 @@ func resolveAgents(ctx context.Context, agents Agents, d Definition) (map[string
 	pinned := make(map[string]string)
 	var problem error
 	walk(d.Steps, func(s *Step) {
-		if (s.Type != StepAgent && s.Type != StepTool) || problem != nil {
+		if !usesAgent(s.Type) || problem != nil {
 			return
 		}
 		a, found := byName[s.Agent]
@@ -598,3 +634,15 @@ func resolveAgents(ctx context.Context, agents Agents, d Definition) (map[string
 	})
 	return pinned, problem
 }
+
+// usesAgent says whether a step of this type runs one of the agents.
+func usesAgent(t StepType) bool {
+	return t == StepAgent || t == StepTool || t == StepClassify || t == StepExtract
+}
+
+// Limits of classify and extract steps.
+const (
+	maxKinds      = 50
+	maxKindLength = 200
+	maxFields     = 20
+)

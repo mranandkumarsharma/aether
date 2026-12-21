@@ -44,6 +44,11 @@ export function summary(step) {
       const what = args.url || args.path || args.message || args.query || "";
       return step.agent && step.tool ? [step.agent, toolWords(step.tool), what && short(what, 40)].filter(Boolean).join(" · ") : "";
     }
+    case "classify": {
+      const kinds = step.options.split("\n").map((o) => o.trim()).filter(Boolean);
+      return step.agent && kinds.length ? step.agent + " sorts into " + short(kinds.join(" / "), 40) : "";
+    }
+    case "extract": return step.agent && step.fields.trim() ? step.agent + " takes out " + short(step.fields, 40) : "";
     case "workflow": return step.workflow ? "runs " + step.workflow + (step.input ? " with " + short(step.input, 30) : "") : "";
     case "set_variable": return step.name ? step.name + " = " + short(step.value, 40) : "";
     case "if_else": return conditionText(step) ? "if " + conditionText(step) : "";

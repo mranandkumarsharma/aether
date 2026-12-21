@@ -31,6 +31,11 @@ const (
 	StepApproval StepType = "approval"
 	// StepAsk stops until a person answers a question; the answer becomes a variable.
 	StepAsk StepType = "ask"
+	// StepClassify has an agent put a text into one of the Options; StepExtract
+	// has it take named Fields out of a text. Either fails when the answer is
+	// not of that shape.
+	StepClassify StepType = "classify"
+	StepExtract  StepType = "extract"
 	// Control steps run inside the engine and touch nothing outside it.
 	StepSetVariable StepType = "set_variable"
 	StepIfElse      StepType = "if_else"
@@ -70,6 +75,10 @@ type Step struct {
 	// them a person may answer in their own words.
 	Message string   `json:"message,omitempty"`
 	Options []string `json:"options,omitempty"`
+	// Fields are what an extract step takes out of its input, each kept as a
+	// variable of that name. A classify step uses Agent, Input, Options, and
+	// Name, the variable it keeps the kind in, if given.
+	Fields []string `json:"fields,omitempty"`
 
 	// Name, Value, and ValueType (text, number, boolean, or json) set a variable.
 	// Name is also the variable an ask step keeps its answer in.

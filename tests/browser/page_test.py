@@ -583,6 +583,37 @@ def section_14(t):
     page.get_by_role("button", name="Delete", exact=True).click()
 
 
+
+@section("AI steps: classify and extract, built on the canvas and run")
+def ai_steps(t):
+    t.call("PUT", "/v1/agents", {"name": "reader", "model": "fake:fenced", "instructions": "x", "tools": []})
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("sorter")
+    # The first step becomes a classify step: delete it after adding one.
+    add_step("classify")
+    inspector = page.locator(".inspector")
+    inspector.get_by_label("Agent", exact=True).select_option("reader")
+    inspector.get_by_label("Text to classify").fill("{{input}}")
+    expect(page.locator(".node.classify .summary")).to_have_text("reader sorts into bug / question / other")
+    add_step("extract")
+    inspector.get_by_label("Agent", exact=True).select_option("reader")
+    inspector.get_by_label("Text to read").fill('{"name": "Ana", "email": "{{vars.kind}}@example.com"}')
+    inspector.get_by_label("Fields to take out").fill("name, email")
+    page.locator(".node.agent").click()
+    page.get_by_role("button", name="Delete step").click()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    saved = api("/v1/workflows")["workflows"][0]["steps"]
+    assert [s["type"] for s in saved] == ["classify", "extract"], saved
+    assert saved[0]["options"] == ["bug", "question", "other"] and saved[0]["name"] == "kind", saved
+    assert saved[1]["fields"] == ["name", "email"], saved
+    run_it("Question")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    expect(page.locator(".flow .step").nth(0)).to_contain_text("Kind: question")
+    expect(page.locator(".flow .step").nth(1)).to_contain_text('"email":"question@example.com"')
+
 @section("an ask step waits for an answer that later steps use")
 def section_15(t):
     t.agents("echoer")

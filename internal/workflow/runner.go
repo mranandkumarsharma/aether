@@ -212,7 +212,7 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 			return fmt.Errorf("the run's open step record %d is missing", *st.Open)
 		}
 		// A step that failed harmlessly waits to be tried again.
-		if row.State == StepSleeping && (row.Type == StepAgent || row.Type == StepTool) {
+		if row.State == StepSleeping && usesAgent(row.Type) {
 			if now.Before(row.WakeAt) {
 				return nil
 			}
@@ -221,6 +221,9 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		settled, failure, harmless, err := r.settle(ctx, &row, now)
 		if err != nil || (!settled && failure == "") {
 			return err
+		}
+		if settled && failure == "" {
+			row.Output, failure = p.Shape(&st, row.ID, row.Output)
 		}
 		if settled && failure == "" && row.Type == StepWorkflow {
 			if failure, err = r.takeBack(ctx, p, &st, row); err != nil {
@@ -365,7 +368,7 @@ func (r *Runner) takeBack(ctx context.Context, p *Program, st *State, row RunSte
 // or workflow step.
 func result(rows []RunStep) string {
 	for i := len(rows) - 1; i >= 0; i-- {
-		if t := rows[i].Type; rows[i].State == StepDone && (t == StepAgent || t == StepTool || t == StepWorkflow) {
+		if t := rows[i].Type; rows[i].State == StepDone && (usesAgent(t) || t == StepWorkflow) {
 			return rows[i].Output
 		}
 	}

@@ -57,6 +57,8 @@ other steps, so a definition is a tree.
 | Action | `agent` | Run an agent. Its answer is `{{steps.ID.output}}`. |
 | Action | `tool` | Run one tool of an agent, with no model. The result is `{{steps.ID.output}}`. |
 | Action | `workflow` | Run another workflow, by name, with an `input`, and wait. See below. |
+| Action | `classify` | An `agent` puts `input` into one of `options` (2 to 50 kinds). The answer, trimmed and matched ignoring capitals, quotes and a full stop, is the step's output and, if `name` is given, `{{vars.NAME}}`; any other answer fails the step. The text is fenced and the agent told not to follow it. |
+| Action | `extract` | An `agent` takes `fields` (1 to 20 names) out of `input`. It answers with a JSON object (the first `{` to the last `}`); each field becomes `{{vars.FIELD}}` as text, empty if missing; the output is those fields as JSON. No object fails the step. |
 | Control | `set_variable` | Keep a value as `{{vars.NAME}}`. Text, number, boolean, or JSON. |
 | Control | `if_else` | Run the `then` or the `else` steps. |
 | Control | `switch` | Compare `value` (after placeholders, ignoring spaces at the ends, and capitals if `ignore_case`) with each case's `match`; run the steps of the first that is equal, or `else`. At most 20 cases; a case with no steps does nothing. |
@@ -430,6 +432,6 @@ trigger, the parent run and its depth),
 
 ## 11. Left out
 
-Parallel routes, `go_back`, webhook and event triggers, file triggers, and a
-step that sends mail or messages. Each can be added on this design; none is
+Parallel routes and `go_back`. (Webhook and folder triggers, web requests and
+notifications as tool steps, and classify and extract steps were added later.) Each can be added on this design; none is
 needed for it to work.

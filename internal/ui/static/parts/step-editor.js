@@ -120,7 +120,7 @@ function retryFields(step) {
 
 // stepFields are the settings of one step, as the inspector shows them.
 export function stepFields(ctx, step) {
-  return [...fieldsFor(ctx, step), ...(step.type === "agent" || step.type === "tool" ? retryFields(step) : [])];
+  return [...fieldsFor(ctx, step), ...(["agent", "tool", "classify", "extract"].includes(step.type) ? retryFields(step) : [])];
 }
 
 const inside = (what) => el("p", { class: "muted" }, what + " are on the canvas: use the + inside the block to add them.");
@@ -133,6 +133,27 @@ function fieldsFor(ctx, step) {
       choose.value = step.agent;
       choose.addEventListener("change", () => { step.agent = choose.value; });
       return [field("Agent", choose), text(ctx, step, step, "input", "Instruction", 4)];
+    }
+    case "classify":
+    case "extract": {
+      const choose = el("select", { "aria-label": "Agent" }, el("option", { value: "" }, "Choose an agent…"),
+        ctx.agents.map((a) => el("option", { value: a.name }, a.name + "  —  " + modelName(a.model))));
+      choose.value = step.agent;
+      choose.addEventListener("change", () => { step.agent = choose.value; });
+      if (step.type === "classify") {
+        const kinds = bound(area(4, "bug\nquestion\nother"), step, "options");
+        kinds.setAttribute("aria-label", "Kinds");
+        const name = bound(textBox("kind"), step, "name");
+        name.setAttribute("aria-label", "Keep the kind as");
+        return [field("Agent", choose), text(ctx, step, step, "input", "Text to classify", 3),
+          field("Kinds, one per line", kinds), field("Keep the kind as the variable (optional)", name),
+          el("p", { class: "muted" }, "The agent answers with one of the kinds; any other answer fails the step. Follow it with a Switch to go a different way for each kind.")];
+      }
+      const fields = bound(textBox("name, email, date"), step, "fields");
+      fields.setAttribute("aria-label", "Fields to take out");
+      return [field("Agent", choose), text(ctx, step, step, "input", "Text to read", 3),
+        field("Fields to take out, separated by commas", fields),
+        el("p", { class: "muted" }, "Each field becomes a variable, such as {{vars." + (names_(step.fields)[0] || "name") + "}}; one the text does not give is empty.")];
     }
     case "tool": {
       const choose = el("select", { "aria-label": "Agent" }, el("option", { value: "" }, "Choose an agent…"),

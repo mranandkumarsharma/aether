@@ -501,6 +501,8 @@ async function showWorkflowRun(id, sub) {
         (pending[step.position] || []).map(approvalCard),
         step.execution_state === "RECOVERY_REQUIRED" && el("p", {}, "Open Details to say what happened."),
         step.type === "agent" && step.output && markdown(step.output),
+        step.type === "classify" && step.output && el("p", {}, "Kind: ", el("strong", {}, step.output)),
+        step.type === "extract" && step.output && el("pre", {}, step.output),
         (step.type === "tool" || step.type === "workflow") && step.output && el("pre", {}, step.output));
     })),
     variables.length ? folding(run.id + "-variables", { class: "more" }, "Variables",

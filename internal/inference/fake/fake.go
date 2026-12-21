@@ -12,6 +12,9 @@
 //	recall       replies "heard: " and every user message, in order, joined
 //	             by " | ", to show what a conversation carried
 //	instructions replies with the instructions it was given
+//	fenced       replies with the text between <<<TEXT and TEXT>>> in the
+//	             last message, as a workflow's classify and extract steps
+//	             fence it, so that a test's input decides the answer
 package fake
 
 import (
@@ -44,6 +47,13 @@ func (Provider) Generate(ctx context.Context, req inference.GenerateRequest) (in
 			Usage: inference.Usage{InputTokens: 100, OutputTokens: 50}}, nil
 	case "instructions":
 		return inference.GenerateResponse{Text: req.Instructions, FinishReason: inference.FinishStop,
+			Usage: inference.Usage{InputTokens: 100, OutputTokens: 50}}, nil
+	case "fenced":
+		text := req.Messages[len(req.Messages)-1].Text
+		if _, rest, ok := strings.Cut(text, "<<<TEXT\n"); ok {
+			text, _, _ = strings.Cut(rest, "\nTEXT>>>")
+		}
+		return inference.GenerateResponse{Text: text, FinishReason: inference.FinishStop,
 			Usage: inference.Usage{InputTokens: 100, OutputTokens: 50}}, nil
 	}
 	switch {

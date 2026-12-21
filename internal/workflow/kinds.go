@@ -27,6 +27,8 @@ var kinds = []Kind{
 	{TriggerTimer, CategoryTrigger, "Timer", "Start a run every so often while Aether is running. Switched off until you turn it on."},
 	{StepAgent, CategoryAction, "Run an agent", "Give an agent a task. Its answer is {{steps.ID.output}}."},
 	{StepTool, CategoryAction, "Run a tool", "Run one tool of an agent with fixed arguments and no model. The agent's permissions and approvals apply."},
+	{StepClassify, CategoryAction, "Classify with AI", "An agent puts a text into one of the kinds you list, such as bug, question, other. The kind is {{steps.ID.output}}, and {{vars.NAME}} if named."},
+	{StepExtract, CategoryAction, "Extract with AI", "An agent takes the fields you name out of a text, such as name, email, date. Each is {{vars.FIELD}}; all of them, as JSON, are {{steps.ID.output}}."},
 	{StepWorkflow, CategoryAction, "Run a workflow", "Run another workflow with an input, and wait for it. Its last answer is {{steps.ID.output}}."},
 	{StepSetVariable, CategoryControl, "Set a variable", "Keep a value for later steps, as {{vars.NAME}}."},
 	{StepIfElse, CategoryControl, "If / else", "Run one list of steps or another, depending on a condition."},

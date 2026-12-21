@@ -41,8 +41,8 @@ export const TEMPLATES = [
     make: (agent) => ({
       name: "triage", params: [], limits: {}, triggers: [],
       steps: [
-        agentStep("kind", agent, "Answer with one word, bug, question, or other, for: {{input}}"),
-        { id: "switch1", type: "switch", value: "{{steps.kind.output}}", ignore_case: true, cases: [
+        { id: "kind", type: "classify", agent, input: "{{input}}", options: ["bug", "question", "other"], name: "kind" },
+        { id: "switch1", type: "switch", value: "{{vars.kind}}", cases: [
           { match: "bug", steps: [agentStep("bug", agent, "Write a bug report for: {{input}}")] },
           { match: "question", steps: [agentStep("answer", agent, "Answer this question: {{input}}")] },
         ] },

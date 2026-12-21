@@ -47,7 +47,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, model := range map[string]string{"echo": "fake:echo", "broken": "fake:fail"} {
+	for name, model := range map[string]string{"echo": "fake:echo", "broken": "fake:fail", "fenced": "fake:fenced"} {
 		a, err := agent.New(name, "", model)
 		if err != nil {
 			t.Fatal(err)

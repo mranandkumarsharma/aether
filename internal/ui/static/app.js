@@ -10,14 +10,14 @@ import { showConnections } from "./views/connections.js";
 import { showLogin } from "./views/login.js";
 import { showAccount, showUsers } from "./views/users.js";
 import { showAudit } from "./views/audit.js";
-import { showChat } from "./views/chat.js";
+import { showChat, showChatList } from "./views/chat.js";
+import { showInbox } from "./views/inbox.js";
 import { updateNav } from "./views/nav.js";
 
 const views = {
   home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections,
-  account: showAccount, users: showUsers, audit: showAudit, chat: showChat,
+  account: showAccount, users: showUsers, audit: showAudit, chat: showChat, inbox: showInbox,
 };
-const WIDE = ["home", "runs", "agents", "workflows", "connections", "account", "users", "audit"];
 
 async function showCurrent() {
   // With no session, the sign-in screen is all there is.
@@ -30,25 +30,21 @@ async function showCurrent() {
   }
   const { view, id } = route();
   const current = views[view] ? view : "home";
-  // The workflow builder needs the whole width: its list of workflows is one
-  // click away, behind "Workflows".
+  // The workflow builder fills the pane, with no page padding.
   const building = current === "workflows" && (id === "new" || route().sub === "edit");
-  app.classList.toggle("wide", WIDE.includes(current) || building);
-  // A screen without the list column leaves it empty, so that nothing stale
-  // stays in the page out of sight.
-  if (WIDE.includes(current) && list.childElementCount) {
-    list.replaceChildren();
-    forget(list);
-  }
   detail.classList.toggle("building", building);
   // A chat fills the pane: the conversation scrolls, the message box stays.
   detail.classList.toggle("chatting", current === "chat");
-  for (const link of document.querySelectorAll("#nav a")) link.classList.toggle("on", link.hash === "#" + current);
+  for (const link of document.querySelectorAll("#nav > a")) link.classList.toggle("on", link.hash === "#" + current && !link.classList.contains("newchat"));
+  document.querySelector("#nav .newchat").classList.toggle("on", current === "chat" && !id);
   document.getElementById("connections-link").hidden = !isAdmin();
   document.getElementById("users-link").hidden = !isAdmin();
   document.getElementById("audit-link").hidden = !isAdmin();
+  document.getElementById("admin-head").hidden = !isAdmin();
   document.getElementById("who").textContent = userName();
   updateNav();
+  // The screen reports a daemon that cannot be reached; the list need not.
+  showChatList(current === "chat" ? id : "").catch(() => {});
   await views[current](id);
 }
 

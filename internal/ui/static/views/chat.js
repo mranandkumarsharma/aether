@@ -191,14 +191,17 @@ function buildPanel(chat, agent, offered) {
     el("div", { class: "muted idline" }, "Chat ", idWithCopy(chat.id)));
 }
 
-function chatList(chats, id) {
-  draw(list, ["chats", id, chats.map((c) => [c.id, c.title, ago(c.updated_at)])], () => [
-    el("a", { class: "button primary wideb", href: "#chat" }, icon("plus", 15), "New chat"),
-    chats.length ? el("div", { class: "listhead" }, "Chats") : null,
-    ...chats.map((c) =>
-      el("a", { class: "item" + (c.id === id ? " on" : ""), href: "#chat/" + c.id },
-        el("div", { class: "title" }, c.title || "Untitled"),
-        el("div", { class: "meta" }, (agentNames.get(c.agent_id) || "removed agent") + " · " + ago(c.updated_at)))),
+// The recent chats, in the sidebar on every screen; id is the one open.
+const SHOWN = 30;
+export async function showChatList(id) {
+  const { chats } = await api("GET", "/v1/chats");
+  draw(list, ["chats", id, chats.slice(0, SHOWN).map((c) => [c.id, c.title, c.agent_id])], () => [
+    ...chats.slice(0, SHOWN).map((c) =>
+      el("a", { class: "item" + (c.id === id ? " on" : ""), href: "#chat/" + c.id,
+        title: (c.title || "Untitled") + " · " + (agentNames.get(c.agent_id) || "removed agent") + " · " + ago(c.updated_at) },
+        el("div", { class: "title" }, c.title || "Untitled"))),
+    chats.length === 0 ? el("div", { class: "muted none" }, "No chats yet") : null,
+    chats.length > SHOWN ? el("a", { class: "item more", href: "#runs" }, el("div", { class: "title" }, "All chats…")) : null,
   ]);
 }
 
@@ -251,8 +254,6 @@ function newChat(all) {
 
 export async function showChat(id) {
   const all = await agents();
-  const { chats } = await api("GET", "/v1/chats");
-  chatList(chats, id);
   if (!id) return newChat(all);
 
   const { chat, turns } = await api("GET", "/v1/chats/" + enc(id));

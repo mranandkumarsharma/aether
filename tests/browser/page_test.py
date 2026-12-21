@@ -330,6 +330,26 @@ def section_10(t):
     expect(page.locator("details.tool pre")).to_contain_text("Request:")
 
 
+
+@section("Needs you gathers what waits, and approves it in place")
+def needs_you(t):
+    t.agents("writer")
+    page, base, work = t.page, t.base, t.work
+    t.run("writer", json.dumps({"path": "work/inbox.txt", "content": "approved from Needs you"}))
+    expect(page.get_by_text("Allow this? Write a file")).to_be_visible()
+    count = page.locator('#nav a[href="#inbox"] .count')
+    expect(count).to_have_text("1")
+    page.get_by_role("link", name=re.compile(r"^Needs you")).click()
+    expect(page.get_by_role("heading", name="Needs you", exact=True)).to_be_visible()
+    item = page.locator(".inboxitem")
+    expect(item).to_have_count(1)
+    expect(item).to_contain_text("Run of writer")
+    page.wait_for_timeout(1000)
+    item.get_by_role("button", name="Approve").click()
+    expect(page.get_by_role("heading", name="Nothing needs you")).to_be_visible()
+    expect(count).to_be_hidden()
+    assert open(work + "/inbox.txt").read() == "approved from Needs you"
+
 @section("quiet when finished or hidden")
 def section_11(t):
     t.agents("echoer")

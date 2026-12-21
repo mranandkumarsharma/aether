@@ -60,10 +60,10 @@ code { font:12px ui-monospace, "SF Mono", Menlo, monospace; background:var(--sof
 ::selection { background:color-mix(in srgb, var(--fg) 14%, transparent); }
 
 /* ---- Layout: the sidebar, a list, and the page ---- */
-#app { display:grid; grid-template-columns:224px 272px 1fr; height:100vh; }
-#app.wide { grid-template-columns:224px 0 1fr; } #app.wide #list { display:none; } #app.wide #detail { grid-column:3; }
+#app { display:grid; grid-template-columns:248px 1fr; height:100vh; }
 
-#nav { display:flex; flex-direction:column; gap:2px; padding:14px 10px; background:var(--side); border-right:1px solid var(--line); }
+
+#nav { display:flex; flex-direction:column; gap:1px; min-height:0; padding:14px 10px; background:var(--side); border-right:1px solid var(--line); }
 .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:16px; letter-spacing:-.01em; padding:4px 10px 18px; }
 .logo { display:grid; place-items:center; width:28px; height:28px; border-radius:8px; color:#fff; font-size:16px; background:var(--brand); }
 #nav a { display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:8px; color:var(--fg-2); font-weight:500; font-size:13.5px; }
@@ -80,7 +80,7 @@ code { font:12px ui-monospace, "SF Mono", Menlo, monospace; background:var(--sof
 
 /* Signing in: the page is only the sign-in card. */
 #app.signedout { grid-template-columns:1fr; }
-#app.signedout #nav, #app.signedout #list { display:none; }
+#app.signedout #nav { display:none; }
 #app.signedout #detail { grid-column:1; display:grid; place-items:center; }
 .signin { width:100%; max-width:380px; }
 .signincard { padding:30px 28px; }
@@ -106,10 +106,27 @@ code { font:12px ui-monospace, "SF Mono", Menlo, monospace; background:var(--sof
 .userrow details.access .actions button { padding:6px 12px; font-size:13px; }
 .foot .live { width:7px; height:7px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 3px var(--ok-soft); }
 
-#list { overflow:auto; background:var(--side); border-right:1px solid var(--line); padding:14px 12px 24px; }
-#list .wideb.primary { background:var(--panel); color:var(--fg); border-color:var(--line-strong); box-shadow:var(--shadow-sm); }
-#list .wideb.primary:hover { background:var(--panel); border-color:var(--accent); color:var(--accent); }
-#list .item.on { background:var(--panel); box-shadow:var(--shadow-sm), 0 0 0 1px var(--line); }
+#nav .newchat { margin:0 0 10px; padding:8px 10px; border-radius:10px; background:var(--panel); color:var(--fg); font-weight:600;
+  box-shadow:var(--shadow-sm), 0 0 0 1px var(--line-strong); }
+#nav .newchat:hover, #nav .newchat.on { box-shadow:var(--shadow-sm), 0 0 0 1px var(--accent); color:var(--accent); background:var(--panel); }
+#nav .newchat .ico { color:var(--accent); }
+.navhead { font-size:11px; font-weight:650; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); padding:16px 10px 6px; }
+#list { flex:1 1 auto; min-height:60px; overflow:auto; margin:0 -4px; padding:0 4px; }
+#list .item { padding:6px 10px; border-radius:8px; margin-bottom:1px; color:var(--fg-2); }
+#list .item .title { font-weight:450; font-size:13.5px; }
+#list .item:hover { background:color-mix(in srgb, var(--fg) 5%, transparent); color:var(--fg); }
+#list .item.on { background:var(--panel); color:var(--fg); box-shadow:var(--shadow-sm), 0 0 0 1px var(--line); }
+#list .item.more .title { color:var(--muted); }
+#list .none { padding:4px 10px; }
+.inbox { display:flex; flex-direction:column; gap:12px; margin-top:22px; }
+.inboxitem { padding:16px 18px; }
+.inboxhead { display:flex; align-items:center; gap:12px; }
+.inboxhead .tint { display:inline-grid; place-items:center; width:34px; height:34px; border-radius:10px; flex:none; }
+.inboxhead .words { flex:1; min-width:0; }
+.inboxhead .where { font-size:12.5px; color:var(--muted); }
+.inboxhead .title { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.inboxitem .card.attention { margin:14px 0 0; }
+.inboxitem > p { margin:10px 0 0 46px; }
 #detail { overflow:auto; padding:30px 40px 80px; background:radial-gradient(1100px 300px at 50% -120px, var(--glow), transparent 70%) no-repeat; }
 .page { max-width:860px; margin:0 auto; } .page.broad { max-width:1120px; }
 .pagehead { display:flex; align-items:center; gap:12px; margin-bottom:22px; flex-wrap:wrap; } .grow { flex:1; }
@@ -429,12 +446,10 @@ input.stepname { width:200px; font-weight:600; padding:5px 9px; }
 #status:empty { display:none; }
 
 @media (max-width:900px) {
-  #app, #app.wide { grid-template-columns:56px 1fr; grid-template-rows:38vh 1fr; }
-  #app.wide { grid-template-rows:0 1fr; }
-  #nav { grid-row:1 / 3; padding:10px 6px; } #nav a span:not(.count), .brand span:not(.logo), .foot { display:none; }
+  #app { grid-template-columns:56px 1fr; }
+  #nav { padding:10px 6px; } #nav a span:not(.count), .brand span:not(.logo), .foot, .navhead, #list { display:none; }
   #nav .count { position:absolute; margin:0 0 18px 18px; }
-  #list { grid-column:2; grid-row:1; border-bottom:1px solid var(--line); }
-  #app #detail { grid-column:2; grid-row:2; padding:18px; }
+  #app #detail { padding:18px; }
   .two, .abilities { grid-template-columns:1fr; }
   .tiles { grid-template-columns:1fr 1fr; } .homegrid, .runlayout, .connections, .composer .composerrow { grid-template-columns:1fr; }
   .runhead { display:none; } .runrow { grid-template-columns:120px minmax(0,1fr); } .runrow .agent, .runrow .when, .runrow .took { display:none; }
@@ -553,7 +568,7 @@ body.dragging-step .slot { height:58px; }
 
 /* A smaller window: narrower columns before the phone layout takes over. */
 @media (max-width:1280px) and (min-width:901px) {
-  #app { grid-template-columns:200px 272px 1fr; } #app.wide { grid-template-columns:200px 0 1fr; }
+  #app { grid-template-columns:224px 1fr; }
   #detail { padding:26px 28px 70px; }
   .bbody { grid-template-columns:minmax(0,1fr) 360px; }
   .runlayout { grid-template-columns:minmax(0,1fr) 240px; }

@@ -38,7 +38,8 @@ export async function showInbox() {
     ? api("GET", "/v1/executions/" + enc(x.id) + "/approvals").then((r) => r.approvals.filter((a) => a.state === "PENDING"))
     : []));
   // A waiting workflow run is read whole, to answer its question or approval here.
-  const detailOf = await Promise.all(runs.map((r) => api("GET", "/v1/workflow-runs/" + enc(r.id))));
+  const detailOf = (await Promise.all(runs.map((r) => api("GET", "/v1/workflow-runs/" + enc(r.id)))))
+    .map((run) => ({ ...run, steps: run.steps || [] }));
   const stepPending = await Promise.all(detailOf.map(async (run) => {
     const lists = await Promise.all(run.steps.filter((s) => s.execution_state === "WAITING_FOR_APPROVAL").map((s) =>
       api("GET", "/v1/executions/" + enc(s.execution_id) + "/approvals").then((x) => x.approvals.filter((a) => a.state === "PENDING"))));

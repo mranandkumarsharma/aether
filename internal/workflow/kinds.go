@@ -32,6 +32,10 @@ var kinds = []Kind{
 	{StepParallel, CategoryAction, "Run in parallel", "Run several workflows at once, each with its own input, and wait for all. Their answers, as a JSON list, are {{steps.ID.output}}; if one fails, the others are stopped."},
 	{StepWorkflow, CategoryAction, "Run a workflow", "Run another workflow with an input, and wait for it. Its last answer is {{steps.ID.output}}."},
 	{StepSetVariable, CategoryControl, "Set a variable", "Keep a value for later steps, as {{vars.NAME}}."},
+	{StepPick, CategoryControl, "Pick from JSON", "Take one value out of JSON, such as a web reply, by a path such as customer.email or items.0.name. It is {{vars.NAME}}."},
+	{StepSplit, CategoryControl, "Split into a list", "Make a list of text, one item per line or split at a separator such as a comma, for a For each."},
+	{StepJoin, CategoryControl, "Join into text", "Make text of a list, one item per line or joined with a separator."},
+	{StepAppend, CategoryControl, "Add to a list", "Add a value to a list variable, such as each pass's answer in a loop, to use all of them after."},
 	{StepIfElse, CategoryControl, "If / else", "Run one list of steps or another, depending on a condition."},
 	{StepSwitch, CategoryControl, "Switch", "Run the steps of the case that matches a value, such as an answer's first word; otherwise run the default steps."},
 	{StepForEach, CategoryControl, "For each", "Repeat steps for every item of a list."},
@@ -41,6 +45,7 @@ var kinds = []Kind{
 	{StepApproval, CategoryBlocking, "Ask for approval", "Stop until a person approves or denies."},
 	{StepAsk, CategoryBlocking, "Ask a person", "Stop until a person answers a question, in their own words or by picking an answer. The answer is {{vars.NAME}}."},
 	{StepSleepFor, CategoryBlocking, "Wait for a time", "Sleep for a duration, such as 30m."},
+	{StepWaitFile, CategoryBlocking, "Wait for a file", "Sleep until a file appears at a path, such as a download or an export, looking every few seconds, for up to a time you set. The path is {{steps.ID.output}}."},
 	{StepSleepUntil, CategoryBlocking, "Wait until", "Sleep until a date and time."},
 }
 

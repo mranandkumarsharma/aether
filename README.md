@@ -310,6 +310,12 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
+-   **Data steps** shape values without a model: pick a value out of JSON
+    (such as a web reply's `customer.email`), split text into a list, join a list
+    into text, and add to a list (to gather each pass of a loop).
+-   **Wait for a file** sleeps until a file appears, such as a download, for up
+    to a time you set. An **after** trigger starts a workflow when another one
+    is done (or fails), with its last answer as the input.
 -   **Your Mac** steps work with the Mac's own apps: add a reminder or a
     calendar event, read your reminders or calendar, make a note, draft an email
     in Mail (never sent by itself), copy to the clipboard, open a link or app,

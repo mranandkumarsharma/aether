@@ -238,6 +238,12 @@ a loopback IP such as `127.0.0.1` (use the `url` given, not `localhost`) or it c
 secret, `409` while it is switched off, `413` over 256 KiB, `400` if not text, and
 `429` with `Retry-After` while the last run it started is still going.
 
+An after trigger is `{id, type: "after", workflow, on?, enabled?}`: when a run of
+`workflow` ends (`on`: `done`, the default, `failed`, or `ended`), a run of this
+workflow starts with that run's last answer as its input, in the same
+transaction. A chain of such runs stops at depth 3. `{{now}}` in any template is
+the date and time the step starts, such as `2026-12-22 09:30 Tuesday`.
+
 A folder trigger is `{id, type: "folder", folder, pattern?, enabled?}`. `folder`
 is a full path (one starting `~/` is taken from the home folder when saved), which need not exist yet; `pattern`, such as `*.pdf`, matches
 names ignoring capitals. About every 5 seconds it starts a run for each new file,

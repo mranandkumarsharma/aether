@@ -279,6 +279,39 @@ function fieldsFor(ctx, step) {
         field("Keep the answer as the variable", name),
         el("p", { class: "muted" }, "The run waits until someone answers on the run's page. Later steps use the answer as {{vars." + (step.name || "answer") + "}}.")];
     }
+    case "pick": case "split": case "join": case "append": {
+      const name = bound(textBox("name"), step, "name");
+      name.setAttribute("aria-label", "Keep it as");
+      const label = { pick: "JSON to pick from, such as {{steps.request1.output}}", split: "Text to split", join: "List to join, such as {{vars.results}}",
+        append: "Value to add, such as {{steps.task1.output}}" }[step.type];
+      const extra = [];
+      if (step.type === "pick") {
+        const path = bound(textBox("customer.email"), step, "path");
+        path.setAttribute("aria-label", "Path");
+        extra.push(field("Path: names and positions joined by dots, such as customer.email or items.0.name", path));
+      }
+      if (step.type === "split" || step.type === "join") {
+        const sep = bound(textBox("one per line"), step, "separator");
+        sep.setAttribute("aria-label", "Separator");
+        extra.push(field("Separator, such as , or ; (empty: one per line)", sep));
+      }
+      return [text(ctx, step, step, "value", label, 2), ...extra, field("Keep it as the variable", name),
+        el("p", { class: "muted" }, {
+          pick: "Later steps use it as {{vars." + (step.name || "name") + "}}. Nothing there fails the step.",
+          split: "A list, for a For each over {{vars." + (step.name || "list") + "}} with JSON items.",
+          join: "Text, as {{vars." + (step.name || "text") + "}}.",
+          append: "Each time this step runs, the value is added to the list {{vars." + (step.name || "results") + "}}. In a loop, it gathers every pass's answer.",
+        }[step.type])];
+    }
+    case "wait_file": {
+      const path = bound(textBox("/Users/you/Downloads/report.pdf"), step, "path");
+      path.setAttribute("aria-label", "File to wait for");
+      const limit = bound(textBox("1h"), step, "duration");
+      limit.setAttribute("aria-label", "Wait at most");
+      return [field("File to wait for, a full path (may use values; ~/ for your home folder)", path),
+        field("Wait at most, such as 30m or 2h (from 1m to 168h)", limit),
+        el("p", { class: "muted" }, "It looks every few seconds. When the file is there the run goes on, with its path as {{steps." + step.id + ".output}}; if it does not come in time, the step fails.")];
+    }
     case "fail":
       return [text(ctx, step, step, "message", "Why it stops", 2)];
     case "set_variable": {
@@ -410,6 +443,21 @@ function triggerCard(ctx, t, remove) {
       field("Input when a call has no body", bound(textBox("webhook call"), t, "input")),
       removal);
   }
+  if (t.type === "after") {
+    const which = el("select", { "aria-label": "Workflow it follows" }, el("option", { value: "" }, "Choose a workflow…"),
+      ctx.workflows.filter((w) => w.name !== ctx.draft.name.trim()).map((w) => el("option", { value: w.name }, w.name)));
+    which.value = t.workflow || "";
+    which.addEventListener("change", () => { t.workflow = which.value; ctx.changed(); });
+    const on = el("select", { "aria-label": "When it" },
+      el("option", { value: "done" }, "is done"), el("option", { value: "failed" }, "fails"), el("option", { value: "ended" }, "ends either way"));
+    on.value = t.on || "done";
+    on.addEventListener("change", () => { t.on = on.value; ctx.changed(); });
+    return el("div", { class: "tcard after" }, head,
+      el("p", { class: "muted" }, "When a run of the other workflow ends, this one starts, with that run's last answer as its input. " +
+        "Workflows that follow each other stop after a few in a row."),
+      el("div", { class: "two" }, field("After the workflow", which), field("When it", on)),
+      removal);
+  }
   if (t.type === "folder") {
     const folder = bound(textBox("/Users/you/Downloads"), t, "folder");
     folder.setAttribute("aria-label", "Folder to watch");
@@ -438,11 +486,11 @@ function triggerCard(ctx, t, remove) {
     removal);
 }
 
-const KINDS = { timer: "Timer", webhook: "Webhook", folder: "Folder watch" };
+const KINDS = { timer: "Timer", webhook: "Webhook", folder: "Folder watch", after: "After another workflow" };
 
 // newTrigger is a trigger as the builder edits it, switched off.
 export const newTrigger = (type, id) => ({ id, type, kind: "every", every: type === "timer" ? "1h" : "", cron: "", zone: "",
-  input: "", folder: "", pattern: "", enabled: false });
+  input: "", folder: "", pattern: "", workflow: "", on: "done", enabled: false });
 
 // triggerEditor is the part of the builder that says when a workflow starts by
 // itself. Starting it by hand always works, so only triggers are set up.
@@ -461,5 +509,6 @@ export function triggerEditor(ctx) {
     triggers.length < MAX_TRIGGERS && el("div", { class: "actions addtriggers" },
       button("+ Add a timer", { onclick: add("timer", "timer") }),
       button("+ Add a webhook", { onclick: add("webhook", "hook") }),
-      button("+ Add a folder watch", { onclick: add("folder", "folder") })));
+      button("+ Add a folder watch", { onclick: add("folder", "folder") }),
+      button("+ After another workflow", { onclick: add("after", "after") })));
 }

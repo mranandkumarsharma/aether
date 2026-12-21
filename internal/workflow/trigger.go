@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -17,6 +18,9 @@ const (
 	// TriggerFolder starts a run for each file that appears in a folder. The
 	// file's full path is the input.
 	TriggerFolder = "folder"
+	// TriggerAfter starts a run when a run of another workflow ends, with its
+	// last answer as the input.
+	TriggerAfter = "after"
 )
 
 const (
@@ -50,6 +54,10 @@ type Trigger struct {
 	// the names it cares about, such as *.pdf; every name if empty.
 	Folder  string `json:"folder,omitempty"`
 	Pattern string `json:"pattern,omitempty"`
+	// Workflow is the workflow an after trigger follows, and On when: done
+	// (it completed, the default), failed, or ended (either).
+	Workflow string `json:"workflow,omitempty"`
+	On       string `json:"on,omitempty"`
 	// Input is the text each run of a timer is given, or a webhook's run when
 	// the request has no body.
 	Input string `json:"input,omitempty"`
@@ -136,8 +144,20 @@ func checkTriggers(triggers []Trigger) error {
 			}
 		case TriggerFolder:
 			err = checkFolder(t)
+		case TriggerAfter:
+			switch {
+			case !name.MatchString(t.Workflow):
+				err = fmt.Errorf("an after trigger needs the name of the workflow it follows")
+			case !slices.Contains([]string{"", "done", "failed", "ended"}, t.On):
+				err = fmt.Errorf("on must be done, failed, or ended")
+			case t.Every != "" || t.Cron != "" || t.Zone != "" || t.Folder != "" || t.Pattern != "" || t.Input != "":
+				err = fmt.Errorf("an after trigger takes a workflow and on; its input is that run's last answer")
+			}
 		default:
-			err = fmt.Errorf("type must be %s, %s, or %s", TriggerTimer, TriggerWebhook, TriggerFolder)
+			err = fmt.Errorf("type must be %s, %s, %s, or %s", TriggerTimer, TriggerWebhook, TriggerFolder, TriggerAfter)
+		}
+		if t.Type != TriggerAfter && (t.Workflow != "" || t.On != "") {
+			err = fmt.Errorf("workflow and on go with an after trigger")
 		}
 		if err != nil {
 			return fmt.Errorf("trigger %q: %w", t.ID, err)
@@ -238,3 +258,15 @@ type Timer struct {
 // TimerKey names a timer by its workflow and trigger, so that it carries over to
 // a new version of the workflow.
 func TimerKey(workflowName, triggerID string) string { return workflowName + "/" + triggerID }
+
+// follows says whether an after trigger starts a run when the run it follows
+// ends in state.
+func (t Trigger) follows(state RunState) bool {
+	switch t.On {
+	case "failed":
+		return state == RunFailed
+	case "ended":
+		return state == RunCompleted || state == RunFailed
+	}
+	return state == RunCompleted
+}

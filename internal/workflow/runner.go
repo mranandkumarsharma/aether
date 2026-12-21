@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -214,16 +216,34 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		if !found {
 			return fmt.Errorf("the run's open step record %d is missing", *st.Open)
 		}
-		// A step that failed harmlessly waits to be tried again.
-		if row.State == StepSleeping && usesAgent(row.Type) {
+		var settled, harmless bool
+		var failure string
+		var err error
+		if row.State == StepSleeping && row.Type == StepWaitFile {
+			// A wait for a file looks again until the file is there or time is up.
 			if now.Before(row.WakeAt) {
 				return nil
 			}
-			return r.tryAgain(ctx, move, st, row)
-		}
-		settled, failure, harmless, err := r.settle(ctx, &row, now)
-		if err != nil || (!settled && failure == "") {
-			return err
+			if settled, failure = r.lookForFile(row, now); !settled && failure == "" {
+				row.WakeAt = now.Add(fileLook)
+				move.Write, move.Engine = append(move.Write, row), st
+				return r.store.Advance(ctx, move)
+			}
+			if settled {
+				row.Output = row.Prompt
+			}
+		} else {
+			// A step that failed harmlessly waits to be tried again.
+			if row.State == StepSleeping && usesAgent(row.Type) {
+				if now.Before(row.WakeAt) {
+					return nil
+				}
+				return r.tryAgain(ctx, move, st, row)
+			}
+			settled, failure, harmless, err = r.settle(ctx, &row, now)
+			if err != nil || (!settled && failure == "") {
+				return err
+			}
 		}
 		if settled && failure == "" {
 			row.Output, failure = p.Shape(&st, row.ID, row.Output)
@@ -322,6 +342,9 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		move.To = RunWaiting
 	case ActionSleep:
 		row.State, row.WakeAt, row.Prompt = StepSleeping, action.Until, ""
+	case ActionWaitFile:
+		// It looks at once; the time limit is kept in the output meanwhile.
+		row.State, row.WakeAt, row.Prompt, row.Output = StepSleeping, now, action.Text, action.Until.Format(time.RFC3339Nano)
 	}
 	move.Write = append(move.Write, row)
 	move.Engine = st
@@ -404,7 +427,56 @@ func (r *Runner) finish(ctx context.Context, move Advance, st State, a Action) e
 	if a.Kind == ActionFail {
 		move.To, move.Error = RunFailed, a.Text
 	}
+	// Workflows that follow this one start in the same transaction, so that
+	// none is lost if Aether stops in between.
+	followers, err := r.followers(ctx, move)
+	if err != nil {
+		return err
+	}
+	move.Children = append(move.Children, followers...)
 	return r.store.Advance(ctx, move)
+}
+
+// followers are the runs that after triggers start when this run ends: of
+// every workflow whose switched-on after trigger names this one's, for how it
+// ended. Each is given this run's last answer. A chain stops at maxSubDepth,
+// so that workflows following each other cannot go on for ever.
+func (r *Runner) followers(ctx context.Context, move Advance) ([]Run, error) {
+	run, rows, err := r.store.GetRun(ctx, move.RunID)
+	if err != nil {
+		return nil, err
+	}
+	d, err := r.store.GetWorkflow(ctx, run.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	all, err := r.store.ListWorkflows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range move.Write {
+		rows = replace(rows, row)
+	}
+	var out []Run
+	for _, other := range all {
+		for _, t := range other.Triggers {
+			if t.Type != TriggerAfter || !t.Enabled || t.Workflow != d.Name || !t.follows(move.To) {
+				continue
+			}
+			if run.Depth+1 > maxSubDepth {
+				r.log.Info("an after trigger did not start a run: the chain is too long", "workflow", other.Name, "after", d.Name)
+				continue
+			}
+			next, err := StartRun(ctx, r.store, other, result(rows))
+			if err != nil {
+				r.log.Error("an after trigger could not start a run", "workflow", other.Name, "error", err)
+				continue
+			}
+			next.TriggerID, next.Depth = t.ID, run.Depth+1
+			out = append(out, next)
+		}
+	}
+	return out, nil
 }
 
 // overLimit says why a run must stop, if it has gone over a limit.
@@ -759,4 +831,25 @@ func (r *Runner) settleParallel(ctx context.Context, row *RunStep) (bool, string
 	}
 	row.Output = string(out)
 	return true, "", false, nil
+}
+
+// fileLook is how often a wait for a file looks.
+const fileLook = 3 * time.Second
+
+// lookForFile says whether the file a wait is for is there, or why the wait
+// fails: its time is up, or the folder may not be watched by this account.
+func (r *Runner) lookForFile(row RunStep, now time.Time) (bool, string) {
+	path := row.Prompt
+	if r.FolderCheck != nil {
+		if err := r.FolderCheck(filepath.Dir(path)); err != nil {
+			return false, err.Error()
+		}
+	}
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		return true, ""
+	}
+	if until, err := time.Parse(time.RFC3339Nano, row.Output); err == nil && !now.Before(until) {
+		return false, "no file came at " + path + " in time"
+	}
+	return false, ""
 }

@@ -55,6 +55,11 @@ export function summary(step) {
     case "extract": return step.agent && step.fields.trim() ? step.agent + " takes out " + short(step.fields, 40) : "";
     case "workflow": return step.workflow ? "runs " + step.workflow + (step.input ? " with " + short(step.input, 30) : "") : "";
     case "set_variable": return step.name ? step.name + " = " + short(step.value, 40) : "";
+    case "pick": return step.name && step.path ? step.name + " = " + step.path + " of " + short(step.value, 30) : "";
+    case "split": return step.name ? step.name + " = " + short(step.value, 30) + " split " + (step.separator ? "at " + step.separator : "into lines") : "";
+    case "join": return step.name ? step.name + " = " + short(step.value, 30) + " joined" : "";
+    case "append": return step.name ? "add " + short(step.value, 30) + " to " + step.name : "";
+    case "wait_file": return step.path ? "until " + short(step.path, 40) + " is there, up to " + (step.duration || "1h") : "";
     case "if_else": return conditionText(step) ? "if " + conditionText(step) : "";
     case "switch": return step.value.trim() ? "on " + short(step.value, 34) + " · " + step.cases.length + (step.cases.length === 1 ? " case" : " cases") : "";
     case "while": return conditionText(step) ? "while " + conditionText(step) + ", at most " + step.max_iterations + " times" : "";
@@ -96,7 +101,7 @@ const startsText = (triggers) => ["By hand", ...triggers.map((t) => {
 })].join(" · ");
 
 // The start node's icon follows the first trigger that is switched on.
-const startIcon = (t) => (!t ? "start" : t.type === "webhook" ? "webhook" : t.type === "folder" ? "folder" : "sleep_for");
+const startIcon = (t) => (!t ? "start" : t.type === "webhook" ? "webhook" : t.type === "folder" ? "folder" : t.type === "after" ? "workflow" : "sleep_for");
 
 // refreshStart updates the start node while triggers are typed.
 export function refreshStart(root, draft) {

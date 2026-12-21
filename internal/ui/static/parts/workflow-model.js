@@ -13,6 +13,11 @@ export const FIELDS = {
   approval: ["message"],
   ask: ["message", "options", "name"],
   set_variable: ["name", "value", "value_type"],
+  pick: ["name", "value", "path"],
+  split: ["name", "value", "separator"],
+  join: ["name", "value", "separator"],
+  append: ["name", "value"],
+  wait_file: ["path", "duration"],
   if_else: ["condition", "then", "else"],
   switch: ["value", "cases", "else", "ignore_case"],
   for_each: ["items", "format", "as", "max_items", "body"],
@@ -33,6 +38,7 @@ export const isUnary = (op) => op === "is_empty" || op === "is_not_empty";
 const WORDS = {
   agent: "task", tool: "tool", classify: "classify", extract: "extract", parallel: "parallel", workflow: "subflow", approval: "approval", ask: "ask", set_variable: "variable", if_else: "if", switch: "switch", for_each: "each",
   while: "while", fail: "fail", stop: "stop", sleep_for: "wait", sleep_until: "until",
+  pick: "pick", split: "split", join: "join", append: "add", wait_file: "file",
 };
 
 const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false });
@@ -52,8 +58,11 @@ export function newStep(type, id) {
     cases: type === "switch" ? [{ match: "", steps: [] }, { match: "", steps: [] }] : [], ignore_case: false,
     options: type === "classify" ? "bug\nquestion\nother" : "", fields: type === "extract" ? "name, email" : "",
     branches: type === "parallel" ? [{ workflow: "", input: "{{input}}" }, { workflow: "", input: "{{input}}" }] : [],
+    path: type === "pick" ? "customer.email" : "", separator: "",
     retry_max: 0, retry_wait: "",
   };
+  if (["pick", "split", "join", "append"].includes(type)) step.name = { pick: "picked", split: "list", join: "text", append: "results" }[type];
+  if (type === "wait_file") step.duration = "1h";
   if (type === "ask") step.name = "answer";
   if (type === "classify") step.name = "kind";
   return step;
@@ -81,7 +90,7 @@ export function freeStepId(root, type) {
 // The step as the builder edits it, from the step as the daemon stores it.
 export function fromDefinition(s) {
   const step = { ...newStep(s.type, s.id) };
-  for (const field of ["agent", "workflow", "input", "message", "name", "value", "items", "as", "duration", "until"]) {
+  for (const field of ["agent", "workflow", "input", "message", "name", "value", "items", "as", "duration", "until", "path", "separator"]) {
     if (s[field] != null) step[field] = s[field];
   }
   if (s.with) step.with = Object.entries(s.with).map(([k, v]) => k + " = " + v).join("\n");
@@ -235,6 +244,9 @@ export function problem(step) {
     case "extract": return !step.agent ? "Choose an agent" : !step.input.trim() ? "Say what to read" : !names_(step.fields).length ? "Name the fields" : "";
     case "workflow": return step.workflow ? "" : "Choose a workflow";
     case "set_variable": return step.name.trim() ? "" : "Name the variable";
+    case "pick": return !step.value.trim() ? "Say which JSON" : !step.path.trim() ? "Say what to pick" : !step.name.trim() ? "Name the variable" : "";
+    case "split": case "join": case "append": return !step.value.trim() ? "Say which value" : !step.name.trim() ? "Name the variable" : "";
+    case "wait_file": return step.path.trim() ? "" : "Say which file";
     case "if_else":
     case "while": return step.rows.some((r) => !r.left.trim()) ? "Complete the condition" : "";
     case "switch": return !step.value.trim() ? "Say which value to compare" : step.cases.some((c) => !c.match.trim()) ? "Fill in every case" : "";
@@ -268,8 +280,8 @@ export function scopes(root, params = []) {
       visit(s.else, locals);
       visit(s.body, [...locals, ...loop]);
       for (const c of s.cases || []) visit(c.steps, locals);
-      if (["agent", "tool", "workflow", "classify", "extract", "parallel"].includes(s.type)) outputs.push(s.id);
-      if (["set_variable", "ask", "classify"].includes(s.type) && s.name && !variables.includes(s.name)) variables.push(s.name);
+      if (["agent", "tool", "workflow", "classify", "extract", "parallel", "wait_file"].includes(s.type)) outputs.push(s.id);
+      if (["set_variable", "ask", "classify", "pick", "split", "join", "append"].includes(s.type) && s.name && !variables.includes(s.name)) variables.push(s.name);
       if (s.type === "extract") for (const f of names_(s.fields)) if (!variables.includes(f)) variables.push(f);
       if (s.type === "workflow") {
         for (const name of names_(s.returns)) if (!variables.includes(name)) variables.push(name);
@@ -309,6 +321,7 @@ export function renameReferences(root, from, to) {
 // or one being edited.
 export function describeTrigger(t) {
   if (t.type === "webhook") return "a webhook call";
+  if (t.type === "after") return "after " + (t.workflow || "…") + ({ failed: " fails", ended: " ends" }[t.on] || " is done");
   if (t.type === "folder") return "new files in " + ((t.folder || "").split("/").filter(Boolean).pop() || "…") + (t.pattern ? " (" + t.pattern + ")" : "");
   const cron = t.kind ? t.kind === "cron" : !!t.cron;
   return cron ? "at " + (t.cron || "…") : "every " + (t.every || "…");

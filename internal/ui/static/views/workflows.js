@@ -327,7 +327,10 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
     commit();
     const triggers = draft.triggers.map((t) => {
       const out = { id: t.id, type: t.type };
-      if (t.type === "folder") {
+      if (t.type === "after") {
+        out.workflow = t.workflow;
+        if (t.on && t.on !== "done") out.on = t.on;
+      } else if (t.type === "folder") {
         out.folder = t.folder.trim();
         if (t.pattern.trim()) out.pattern = t.pattern.trim();
       } else if (t.type === "timer" && t.kind === "cron") {
@@ -336,7 +339,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
       } else if (t.type === "timer") {
         out.every = t.every.trim();
       }
-      if (t.input && t.type !== "folder") out.input = t.input;
+      if (t.input && t.type !== "folder" && t.type !== "after") out.input = t.input;
       if (t.enabled) out.enabled = true;
       return out;
     });
@@ -452,6 +455,8 @@ function zoomBar(canvas) {
 async function showWorkflowRun(id, sub) {
   const path = "/v1/workflow-runs/" + enc(id);
   const run = done.get(id) || (await api("GET", path));
+  // A run that has only just started has no step records yet.
+  run.steps = run.steps || [];
   if (finished(run.state)) done.set(id, run);
   // Changes an agent step is waiting on are answered here, in place.
   const pending = {};
@@ -531,7 +536,7 @@ async function showWorkflowRun(id, sub) {
 const categoryOf = (type) => (kinds || []).find((k) => k.type === type)?.category || "control";
 
 // A trigger's icon and name, for marks in the list and on cards.
-const TRIGGER_LOOKS = { timer: ["clock", "Timer"], webhook: ["webhook", "Webhook"], folder: ["folder", "Folder watch"] };
+const TRIGGER_LOOKS = { timer: ["clock", "Timer"], webhook: ["webhook", "Webhook"], folder: ["folder", "Folder watch"], after: ["workflow", "After another workflow"] };
 const triggerLook = (t) => TRIGGER_LOOKS[t.type] || TRIGGER_LOOKS.timer;
 const triggerMarks = (triggers) => [...new Set(triggers.filter((t) => t.enabled).map((t) => t.type))]
   .map((type) => { const [name, title] = triggerLook({ type }); return el("span", { class: "mark", title, "aria-label": title }, icon(name, 13)); });

@@ -75,6 +75,10 @@ var fields = map[StepType][]string{
 	StepApproval:    {"message"},
 	StepAsk:         {"message", "options", "name"},
 	StepSetVariable: {"name", "value", "value_type"},
+	StepPick:        {"name", "value", "path"},
+	StepSplit:       {"name", "value", "separator"},
+	StepJoin:        {"name", "value", "separator"},
+	StepAppend:      {"name", "value"},
 	StepIfElse:      {"condition", "then", "else"},
 	StepSwitch:      {"value", "cases", "else", "ignore_case"},
 	StepForEach:     {"items", "format", "as", "max_items", "body"},
@@ -83,6 +87,7 @@ var fields = map[StepType][]string{
 	StepStop:        {},
 	StepSleepFor:    {"duration"},
 	StepSleepUntil:  {"until"},
+	StepWaitFile:    {"path", "duration"},
 }
 
 // present lists the optional fields a step has filled in.
@@ -107,6 +112,8 @@ func present(s *Step) []string {
 	add("name", s.Name != "")
 	add("value", s.Value != "")
 	add("value_type", s.ValueType != "")
+	add("path", s.Path != "")
+	add("separator", s.Separator != "")
 	add("condition", s.Condition != nil)
 	add("then", len(s.Then) > 0)
 	add("cases", len(s.Cases) > 0)
@@ -310,6 +317,41 @@ func (sc *scope) step(s *Step, depth int) error {
 		if err := templates(s.Message); err != nil {
 			return err
 		}
+	case StepWaitFile:
+		if s.Path == "" || len(s.Path) > 1024 {
+			return fail("a wait for a file step needs the file's full path, such as /Users/you/Downloads/report.pdf")
+		}
+		if err := templates(s.Path); err != nil {
+			return err
+		}
+		if s.Duration != "" {
+			if d, err := time.ParseDuration(s.Duration); err != nil || d < time.Minute || d > 7*24*time.Hour {
+				return fail("duration must be from 1m to 168h, such as 2h")
+			}
+		}
+	case StepPick, StepSplit, StepJoin, StepAppend:
+		if !variable.MatchString(s.Name) {
+			return fail("a %s step needs the name of the variable it sets: lower case letters, digits and _", s.Type)
+		}
+		if s.Value == "" {
+			return fail("a %s step needs a value", s.Type)
+		}
+		if err := templates(s.Value); err != nil {
+			return err
+		}
+		if s.Type == StepPick {
+			if s.Path == "" || len(s.Path) > 200 {
+				return fail("a pick step needs a path, such as customer.email")
+			}
+			for _, seg := range strings.Split(s.Path, ".") {
+				if !segment.MatchString(seg) {
+					return fail("path %q: each part must be letters, digits, _ or -", s.Path)
+				}
+			}
+		}
+		if len(s.Separator) > 10 {
+			return fail("separator is at most 10 characters")
+		}
 	case StepSetVariable:
 		if !variable.MatchString(s.Name) {
 			return fail("a variable needs a name of lower case letters, digits and _")
@@ -442,7 +484,7 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	// What the step produces is not there for its own templates.
 	switch s.Type {
-	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract, StepParallel:
+	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract, StepParallel, StepWaitFile:
 		sc.outputs[s.ID] = true
 		if s.Type == StepClassify && s.Name != "" {
 			sc.vars[s.Name] = true
@@ -456,7 +498,7 @@ func (sc *scope) step(s *Step, depth int) error {
 		if len(sc.vars) > maxVariables {
 			return fail("a workflow has at most %d variables", maxVariables)
 		}
-	case StepSetVariable, StepAsk:
+	case StepSetVariable, StepAsk, StepPick, StepSplit, StepJoin, StepAppend:
 		sc.vars[s.Name] = true
 		if len(sc.vars) > maxVariables {
 			return fail("a workflow has at most %d variables", maxVariables)

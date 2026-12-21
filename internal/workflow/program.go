@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -154,6 +156,8 @@ const (
 	ActionApproval
 	// ActionSleep means wait until Until.
 	ActionSleep
+	// ActionWaitFile means look for the file at Text until Until.
+	ActionWaitFile
 	// ActionWorkflow means start a run of the workflow named Workflow, with
 	// Text as its input.
 	ActionWorkflow
@@ -249,6 +253,17 @@ func (p *Program) Next(st *State, env Env) Action {
 func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 	sc := p.scope(st, env)
 	switch s.Type {
+	case StepPick, StepSplit, StepJoin, StepAppend:
+		text, err := sc.Render(s.Value)
+		if err != nil {
+			return nil, err
+		}
+		value, err := shapeData(s, text, st.Vars[s.Name])
+		if err != nil {
+			return nil, err
+		}
+		return nil, st.set(s.Name, value)
+
 	case StepSetVariable:
 		text, err := sc.Render(s.Value)
 		if err != nil {
@@ -401,6 +416,23 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		}
 		return &Action{Kind: ActionSleep, StepID: s.ID, Type: s.Type, Until: env.Now.Add(d)}, nil
 
+	case StepWaitFile:
+		path, err := sc.Render(s.Path)
+		if err != nil {
+			return nil, err
+		}
+		path = expandHome(strings.TrimSpace(path))
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("%q is not a full path", path)
+		}
+		limit := time.Hour
+		if s.Duration != "" {
+			if limit, err = time.ParseDuration(s.Duration); err != nil {
+				return nil, err
+			}
+		}
+		return &Action{Kind: ActionWaitFile, StepID: s.ID, Type: s.Type, Text: filepath.Clean(path), Until: env.Now.Add(limit)}, nil
+
 	case StepSleepUntil:
 		text, err := sc.Render(s.Until)
 		if err != nil {
@@ -463,7 +495,7 @@ func (p *Program) leave(st *State, env Env) (failed string, err error) {
 // Settle records that the step record at position finished well.
 func (p *Program) Settle(st *State, stepID string, position int) {
 	st.Open, st.Retries = nil, 0
-	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract || t == StepParallel {
+	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract || t == StepParallel || t == StepWaitFile {
 		if st.Outputs == nil {
 			st.Outputs = map[string]int{}
 		}
@@ -762,4 +794,76 @@ func clip(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+// shapeData works out a data step's value; have is the variable's value now,
+// which append adds to.
+func shapeData(s *Step, text string, have json.RawMessage) (json.RawMessage, error) {
+	sep := s.Separator
+	switch s.Type {
+	case StepPick:
+		var path []string
+		if s.Path != "" {
+			path = strings.Split(s.Path, ".")
+		}
+		got, err := jsonText(json.RawMessage(strings.TrimSpace(text)), path, "the value")
+		if err != nil {
+			if !json.Valid([]byte(strings.TrimSpace(text))) {
+				return nil, errors.New("the value is not JSON")
+			}
+			return nil, fmt.Errorf("the JSON has nothing at %s", s.Path)
+		}
+		return mustJSON(got), nil
+	case StepSplit:
+		var parts []string
+		if sep == "" {
+			parts = strings.Split(text, "\n")
+		} else {
+			parts = strings.Split(text, sep)
+		}
+		items := []string{}
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" {
+				items = append(items, p)
+			}
+		}
+		return mustJSON(items), nil
+	case StepJoin:
+		var items []any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &items); err != nil {
+			return nil, errors.New("the value is not a JSON list, such as {{vars.list}}")
+		}
+		if sep == "" {
+			sep = "\n"
+		}
+		words := make([]string, len(items))
+		for i, item := range items {
+			if t, ok := item.(string); ok {
+				words[i] = t
+			} else {
+				b, _ := json.Marshal(item)
+				words[i] = string(b)
+			}
+		}
+		return mustJSON(strings.Join(words, sep)), nil
+	case StepAppend:
+		var list []json.RawMessage
+		if len(have) > 0 {
+			if err := json.Unmarshal(have, &list); err != nil {
+				return nil, fmt.Errorf("the variable %q is not a list", s.Name)
+			}
+		}
+		return mustJSON(append(list, mustJSON(text))), nil
+	}
+	return nil, fmt.Errorf("%s is not a data step", s.Type)
+}
+
+// expandHome reads ~/ as the home folder.
+func expandHome(path string) string {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, rest)
+		}
+	}
+	return path
 }

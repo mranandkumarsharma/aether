@@ -42,7 +42,15 @@ const (
 	StepParallel StepType = "parallel"
 	// Control steps run inside the engine and touch nothing outside it.
 	StepSetVariable StepType = "set_variable"
-	StepIfElse      StepType = "if_else"
+	// Data steps shape values without a model: pick takes a value out of JSON
+	// by a Path, split makes a list of text, join makes text of a list, and
+	// append adds a value to a list variable, such as one result of each pass
+	// of a loop.
+	StepPick   StepType = "pick"
+	StepSplit  StepType = "split"
+	StepJoin   StepType = "join"
+	StepAppend StepType = "append"
+	StepIfElse StepType = "if_else"
 	// StepSwitch runs the steps of the case that matches a value.
 	StepSwitch  StepType = "switch"
 	StepForEach StepType = "for_each"
@@ -52,6 +60,9 @@ const (
 	// Waiting steps keep a run asleep until a time.
 	StepSleepFor   StepType = "sleep_for"
 	StepSleepUntil StepType = "sleep_until"
+	// StepWaitFile sleeps until a file is at Path, a full path, looking every
+	// few seconds, for at most Duration (an hour if empty).
+	StepWaitFile StepType = "wait_file"
 )
 
 // Step is one node of a definition. Which fields it uses depends on its type;
@@ -92,6 +103,11 @@ type Step struct {
 	Name      string `json:"name,omitempty"`
 	Value     string `json:"value,omitempty"`
 	ValueType string `json:"value_type,omitempty"`
+	// Path is where a pick step looks in its JSON value, such as
+	// customer.email or items.0.name. Separator splits or joins text: empty is
+	// one item per line.
+	Path      string `json:"path,omitempty"`
+	Separator string `json:"separator,omitempty"`
 
 	// Condition picks the branch of if_else and keeps while going.
 	Condition *Condition `json:"condition,omitempty"`

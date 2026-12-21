@@ -681,6 +681,56 @@ def mac_steps(t):
     expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
     expect(page.locator(".flow .step").nth(1)).to_contain_text('Added the reminder "buy milk".')
 
+
+@section("data steps, a file wait, and a workflow that starts after another")
+def data_and_after(t):
+    t.agents("echoer")
+    t.call("PUT", "/v1/workflows", {"name": "first", "steps": [{"id": "s", "type": "agent", "agent": "echoer", "input": "{{input}}"}]})
+    page, base, api, add_step, run_it, work = t.page, t.base, t.api, t.add_step, t.run_it, t.work
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("second")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    add_step("split")
+    page.get_by_label("Text to split").fill("{{input}}")
+    page.get_by_label("Separator").fill(",")
+    add_step("join")
+    page.get_by_label("List to join, such as {{vars.results}}").fill("{{vars.list}}")
+    page.get_by_label("Separator").fill(" + ")
+    expect(page.locator(".node.join .summary")).to_have_text("text = {{vars.list}} joined")
+    add_step("wait_file")
+    page.get_by_label("File to wait for").fill(work + "/ready.txt")
+    page.get_by_label("Wait at most").fill("10m")
+    page.get_by_role("button", name="Trigger: when it starts").click()
+    page.get_by_role("button", name="+ After another workflow").click()
+    after = page.locator(".triggers .after")
+    after.get_by_label("Workflow it follows").select_option("first")
+    after.get_by_label("Switched on").check()
+    expect(page.locator(".node.trigger .summary")).to_contain_text("After first is done")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    second = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "second")
+    assert second["triggers"] == [{"id": "after1", "type": "after", "workflow": "first", "enabled": True}], second
+    assert [s["type"] for s in second["steps"]] == ["agent", "split", "join", "wait_file"], second
+    # The agent step went first on the canvas; move the work after the steps that shape it.
+    steps = second["steps"]
+    steps[0]["input"] = "{{vars.text}}"
+    t.call("PUT", "/v1/workflows", {"name": "second", "triggers": second["triggers"], "steps": steps[1:] + steps[:1]})
+
+    first = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "first")
+    t.call("POST", "/v1/workflows/" + first["id"] + "/runs", {"input": "a,b"})
+    page.goto(base + "#runs/workflows")
+    rows = page.locator(".timeline a.hrow", has_text="second")
+    expect(rows).to_have_count(1, timeout=10000)
+    rows.first.click()
+    # It waits for the file, then goes on.
+    expect(page.locator(".flow .step.wait_file")).to_be_visible(timeout=10000)
+    expect(page.locator(".pagehead .pill").first).not_to_have_text("Done")
+    open(work + "/ready.txt", "w").write("x")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=15000)
+    expect(page.locator(".flow .step").last).to_contain_text("echo: echo: a + b")
+    expect(page.locator(".runmeta")).to_contain_text("After another workflow")
+
 @section("a code step runs Python in a sandbox")
 def code_step(t):
     t.call("PUT", "/v1/agents", {"name": "coder", "model": "fake:echo", "instructions": "x", "tools": ["run_python"]})
@@ -1249,12 +1299,18 @@ def start(binaries, base):
 def show_test_models(route):
     # The page hides test models; rename them so that these runs can be
     # seen, and back again in what the page sends.
-    sent = route.request.post_data
-    if sent and '"test:' in sent:
-        response = route.fetch(post_data=sent.replace('"test:', '"fake:'))
-    else:
-        response = route.fetch()
-    route.fulfill(response=response, body=response.text().replace('"fake:', '"test:'))
+    try:
+        sent = route.request.post_data
+        if sent and '"test:' in sent:
+            response = route.fetch(post_data=sent.replace('"test:', '"fake:'))
+        else:
+            response = route.fetch()
+        route.fulfill(response=response, body=response.text().replace('"fake:', '"test:'))
+    except Exception as error:
+        # A reply that comes as the section's browser closes has no page to
+        # go to; anything else is a real problem.
+        if "disposed" not in str(error) and "closed" not in str(error):
+            raise
 
 
 def check(p, url, work, name, fn):
@@ -1276,6 +1332,12 @@ def check(p, url, work, name, fn):
         expect(page).to_have_url(re.compile(r"#home$"))
         fn(Test(page, url, work))
     finally:
+        # Hooks still at work when the browser closes would fail later, in
+        # whatever runs next.
+        try:
+            page.unroute_all(behavior="ignoreErrors")
+        except Exception:
+            pass
         browser.close()
     return problems
 

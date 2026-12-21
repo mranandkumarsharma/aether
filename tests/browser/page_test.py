@@ -1228,8 +1228,9 @@ def check(p, url, work, name, fn):
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         # Which section, and where in the page's code, say what to fix.
         page.on("pageerror", lambda e: problems.append(f"page error in '{name}': {e}\n{e.stack}"))
-        # A refused sign-in is meant to fail, and the browser logs it as an error.
-        expected = lambda m: "Failed to load resource" in m.text and m.location.get("url", "").endswith("/v1/login")
+        # A refused sign-in or two-step code is meant to fail, and the browser
+        # logs it as an error.
+        expected = lambda m: "Failed to load resource" in m.text and m.location.get("url", "").endswith(("/v1/login", "/v1/me/two-step/enable"))
         page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console in '{name}': {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
         page.route(re.compile(r".*/v1/(agents|executions|models|chats).*"), show_test_models)

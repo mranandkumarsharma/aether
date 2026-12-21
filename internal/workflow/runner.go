@@ -110,6 +110,13 @@ type Runner struct {
 	// trouble is the last problem each folder trigger had looking, so that one
 	// is recorded once rather than at every look.
 	trouble map[string]string
+	// seen is the store's change version at the last full pass, and full when
+	// that pass was: with nothing written since, only time can move a run on.
+	seen string
+	full time.Time
+	// wakeAt is the earliest time a sleeping step seen in the last full pass
+	// is due: a retry, a sleep, a file wait's next look.
+	wakeAt time.Time
 	// FolderCheck, when set, says whether a folder may be watched, asked at
 	// every look, such as against what an admin granted. May be set only
 	// before Run.
@@ -157,6 +164,22 @@ func (r *Runner) Tick(ctx context.Context) error {
 	var failures []error
 	if err := r.fireTimers(ctx); err != nil {
 		failures = append(failures, err)
+	}
+	// Reading every run is the costly part. Nothing written since the last
+	// full pass means nothing settled and nothing new started; only time can
+	// matter (a sleep, a file wait, a limit), so look again at most every
+	// idlePass meanwhile.
+	versioned, ok := r.store.(interface{ ChangeVersion() string })
+	if ok {
+		v := versioned.ChangeVersion()
+		due := r.full.Add(idlePass)
+		if !r.wakeAt.IsZero() && r.wakeAt.Before(due) {
+			due = r.wakeAt
+		}
+		if v == r.seen && r.now().Before(due) {
+			return errors.Join(failures...)
+		}
+		r.seen, r.full, r.wakeAt = v, r.now(), time.Time{}
 	}
 	runs, err := r.store.ActiveRuns(ctx)
 	if err == nil {
@@ -225,6 +248,7 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		if row.State == StepSleeping && row.Type == StepWaitFile {
 			// A wait for a file looks again until the file is there or time is up.
 			if now.Before(row.WakeAt) {
+				r.noteWake(row.WakeAt)
 				return nil
 			}
 			if settled, failure = r.lookForFile(row, now); !settled && failure == "" {
@@ -239,12 +263,16 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 			// A step that failed harmlessly waits to be tried again.
 			if row.State == StepSleeping && usesAgent(row.Type) {
 				if now.Before(row.WakeAt) {
+					r.noteWake(row.WakeAt)
 					return nil
 				}
 				return r.tryAgain(ctx, move, st, row)
 			}
 			settled, failure, harmless, err = r.settle(ctx, &row, now)
 			if err != nil || (!settled && failure == "") {
+				if row.State == StepSleeping {
+					r.noteWake(row.WakeAt)
+				}
 				return err
 			}
 		}
@@ -835,6 +863,17 @@ func (r *Runner) settleParallel(ctx context.Context, row *RunStep) (bool, string
 	row.Output = string(out)
 	return true, "", false, nil
 }
+
+// noteWake remembers that a sleeping step is due at t.
+func (r *Runner) noteWake(t time.Time) {
+	if r.wakeAt.IsZero() || t.Before(r.wakeAt) {
+		r.wakeAt = t
+	}
+}
+
+// idlePass is the longest the runner goes without reading every run while
+// nothing is written.
+const idlePass = 2 * time.Second
 
 // fileLook is how often a wait for a file looks.
 const fileLook = 3 * time.Second

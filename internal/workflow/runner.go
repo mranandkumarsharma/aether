@@ -59,6 +59,9 @@ type Store interface {
 	Advance(ctx context.Context, a Advance) error
 	// The timers of workflows.
 	ListWorkflows(ctx context.Context) ([]Definition, error)
+	// Followers returns the current workflows whose switched-on after
+	// trigger follows the workflow of a name.
+	Followers(ctx context.Context, workflowName string) ([]Definition, error)
 	CreateRun(ctx context.Context, run Run) error
 	Timer(ctx context.Context, key string) (Timer, bool, error)
 	StartTimer(ctx context.Context, key, spec string, next time.Time) error
@@ -450,7 +453,7 @@ func (r *Runner) followers(ctx context.Context, move Advance) ([]Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, err := r.store.ListWorkflows(ctx)
+	all, err := r.store.Followers(ctx, d.Name)
 	if err != nil {
 		return nil, err
 	}

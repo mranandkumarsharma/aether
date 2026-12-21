@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"aether/internal/inference"
 	"aether/internal/inference/httpapi"
@@ -22,6 +23,9 @@ const (
 type Provider struct {
 	API *httpapi.Client
 	key func(context.Context) (string, error)
+	// askUsage asks a streamed reply to end with what it used, as standard
+	// servers say only when asked; Groq says it in its own field.
+	askUsage bool
 }
 
 // New returns a provider. key is called for every request, so that a key added
@@ -31,6 +35,16 @@ func New(key func(context.Context) (string, error)) *Provider {
 	// Sent when the model produces a malformed tool call.
 	api.RetryOnce = []string{"tool_use_failed"}
 	return &Provider{API: api, key: key}
+}
+
+// NewCompatible returns a provider for another server that speaks the same
+// OpenAI-format API, such as Ollama, LM Studio, or llama.cpp's server running
+// on this Mac. Such a server needs no key; key may return "". Requests may take
+// up to 10 minutes, as a model on this Mac is slower than one in the cloud.
+func NewCompatible(name, baseURL string, key func(context.Context) (string, error)) *Provider {
+	api := httpapi.New(name, baseURL)
+	api.SetTimeout(10 * time.Minute)
+	return &Provider{API: api, key: key, askUsage: true}
 }
 
 type function struct {
@@ -59,6 +73,9 @@ type request struct {
 	Tools               []toolCall `json:"tools,omitempty"`
 	MaxCompletionTokens int        `json:"max_completion_tokens"`
 	Stream              bool       `json:"stream,omitempty"`
+	StreamOptions       *struct {
+		IncludeUsage bool `json:"include_usage"`
+	} `json:"stream_options,omitempty"`
 }
 
 type response struct {
@@ -102,11 +119,20 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 	}
 	wire := toRequest(req)
 	wire.Stream = req.OnText != nil
+	if wire.Stream && p.askUsage {
+		wire.StreamOptions = &struct {
+			IncludeUsage bool `json:"include_usage"`
+		}{true}
+	}
 	body, err := json.Marshal(wire)
 	if err != nil {
 		return none, fmt.Errorf("groq: encode request: %w", err)
 	}
-	header := http.Header{"Authorization": {"Bearer " + key}}
+	header := http.Header{}
+	// A server on this Mac takes no key; none is sent then.
+	if key != "" {
+		header.Set("Authorization", "Bearer "+key)
+	}
 	if wire.Stream {
 		return p.stream(ctx, header, key, body, req.OnText)
 	}

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -16,7 +18,7 @@ func TestModelsSayWhetherTheirProviderHasAKey(t *testing.T) {
 			return "", errors.New("no API key; run: security add-generic-password")
 		},
 	}
-	got := modelLister(keys, false)(context.Background())
+	got := modelLister(keys, false, nil)(context.Background())
 	if len(got) != len(catalog) {
 		t.Fatalf("models = %+v", got)
 	}
@@ -37,8 +39,43 @@ func TestModelsSayWhetherTheirProviderHasAKey(t *testing.T) {
 	}
 
 	// Under test, the stand-in models come first and are ready.
-	got = modelLister(keys, true)(context.Background())
+	got = modelLister(keys, true, nil)(context.Background())
 	if len(got) != len(catalog)+len(testModels) || got[0].ID != "fake:echo" || !got[0].Ready {
 		t.Errorf("test models = %+v", got)
+	}
+}
+
+func TestModelsOnThisMacAreOfferedWhenTheirServerRuns(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(`{"object":"list","data":[{"id":"qwen3.5:9b"},{"id":"gemma4:e4b"}]}`))
+	}))
+	list := localLister(server.URL + "/v1")
+	got := modelLister(nil, false, list)(context.Background())
+	if len(got) < 2 || got[0].ID != "local:gemma4:e4b" || got[1].ID != "local:qwen3.5:9b" || !got[1].Ready || got[1].Label != "Local · qwen3.5:9b" {
+		t.Fatalf("models = %+v", got)
+	}
+	// Asked again soon, the server is not asked again.
+	list(context.Background())
+	if asked != 1 {
+		t.Errorf("asked %d times", asked)
+	}
+	// No server: no local models, and nothing else changes.
+	server.Close()
+	if got := localLister(server.URL + "/v1")(context.Background()); len(got) != 0 {
+		t.Errorf("with no server: %+v", got)
+	}
+	t.Setenv("AETHER_TEST_MODELS", "1")
+	if url := defaultLocal(); url != "" {
+		t.Errorf("under test, a local server is looked for at %q", url)
+	}
+	t.Setenv("AETHER_LOCAL_URL", "http://127.0.0.1:1234/v1")
+	if url := defaultLocal(); url != "http://127.0.0.1:1234/v1" {
+		t.Errorf("AETHER_LOCAL_URL ignored: %q", url)
 	}
 }

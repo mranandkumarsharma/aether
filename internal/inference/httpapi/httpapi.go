@@ -56,6 +56,10 @@ func New(provider, baseURL string) *Client {
 	}
 }
 
+// SetTimeout bounds each request, such as longer for a model on this Mac,
+// which answers more slowly than a cloud one.
+func (c *Client) SetTimeout(d time.Duration) { c.http.Timeout = d }
+
 func sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-time.After(d):

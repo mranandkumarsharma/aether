@@ -100,6 +100,15 @@ if __name__ == "__main__":
     the Python environment.
 -   After changing a tool, run the script again to register it.
 
+## Use a model on this Mac
+
+Optional. If a model server that speaks the OpenAI format runs on this Mac,
+such as Ollama, its models appear in the pickers as **Local · NAME** (for
+example `local:qwen3.5:9b`), with no key. Aether looks at Ollama's address,
+`http://127.0.0.1:11434/v1`; give another with `aetherd -local URL` or
+`AETHER_LOCAL_URL`, or `-local ""` for none. Nothing else needs it, and
+`aether doctor` says which local models it sees.
+
 ## Use Gemini
 
 Store the key the same way, under `aether-gemini`, or set `GEMINI_API_KEY` for

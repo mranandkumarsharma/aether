@@ -96,3 +96,56 @@ func TestMalformedToolCallIsRetriedOnce(t *testing.T) {
 		t.Fatalf("calls = %d, err = %v", calls, err)
 	}
 }
+
+func TestACompatibleServerOnThisMac(t *testing.T) {
+	var auth, model string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		var body struct {
+			Model string `json:"model"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		model = body.Model
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hello from here"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}`))
+	}))
+	defer server.Close()
+	p := NewCompatible("local", server.URL, func(context.Context) (string, error) { return "", nil })
+	got, err := p.Generate(context.Background(), inference.GenerateRequest{Model: "qwen3.5:9b",
+		Messages: []inference.Message{{Role: inference.RoleUser, Text: "hi"}}})
+	if err != nil || got.Text != "hello from here" || model != "qwen3.5:9b" {
+		t.Fatalf("got %+v, %v, model %q", got, err, model)
+	}
+	if auth != "" {
+		t.Errorf("a key was sent: %q", auth)
+	}
+	if p.API.Provider != "local" {
+		t.Errorf("provider = %q", p.API.Provider)
+	}
+}
+
+func TestOnlyStandardServersAreAskedForUsage(t *testing.T) {
+	for _, standard := range []bool{true, false} {
+		var sent map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewDecoder(r.Body).Decode(&sent)
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, `data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}`+"\n\n"+`data: {"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":1}}`+"\n\ndata: [DONE]\n\n")
+		}))
+		p := New(func(context.Context) (string, error) { return "k", nil })
+		if standard {
+			p = NewCompatible("local", server.URL, func(context.Context) (string, error) { return "", nil })
+		}
+		p.API.BaseURL = server.URL
+		got, err := p.Generate(context.Background(), inference.GenerateRequest{Model: "m",
+			Messages: []inference.Message{{Role: inference.RoleUser, Text: "x"}}, OnText: func(string) {}})
+		server.Close()
+		_, asked := sent["stream_options"]
+		if err != nil || got.Text != "hi" || asked != standard {
+			t.Errorf("standard %v: %+v %v, asked %v", standard, got, err, asked)
+		}
+		if standard && got.Usage.InputTokens != 4 {
+			t.Errorf("usage = %+v", got.Usage)
+		}
+	}
+}

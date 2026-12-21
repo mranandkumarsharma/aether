@@ -95,6 +95,18 @@ func doctor(ctx context.Context, out io.Writer) error {
 		} else {
 			add(true, map[bool]string{true: "1 model can be used", false: fmt.Sprintf("%d models can be used", ready)}[ready == 1], "")
 		}
+		// A model on this Mac is optional: say what there is, never ask for it.
+		var local []string
+		for _, m := range models.Models {
+			if strings.HasPrefix(m.ID, "local:") {
+				local = append(local, strings.TrimPrefix(m.ID, "local:"))
+			}
+		}
+		if len(local) > 0 {
+			add(true, "Models on this Mac: "+strings.Join(local, ", "), "")
+		} else {
+			add(true, "No model server on this Mac (optional): install Ollama and pull a model to use one", "")
+		}
 	}
 
 	var agents api.AgentList

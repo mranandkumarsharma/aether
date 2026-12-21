@@ -51,6 +51,7 @@ func main() {
 func run(log *slog.Logger) error {
 	maxConcurrent := flag.Int("max-concurrent", 3, "maximum executions running at once")
 	notifyMe := flag.Bool("notify", false, "show a notification when something is waiting for you (macOS)")
+	localURL := flag.String("local", defaultLocal(), "address of an OpenAI-format model server on this Mac, such as Ollama's; empty for none")
 	limits := execution.DefaultLimits()
 	flag.DurationVar(&limits.MaxDuration, "max-duration", limits.MaxDuration, "maximum duration of one execution")
 	flag.IntVar(&limits.MaxTokens, "max-tokens", limits.MaxTokens, "tokens one execution may use, input and output; 0 for no limit")
@@ -135,7 +136,13 @@ func run(log *slog.Logger) error {
 		"groq":   groq.New(keys["groq"]),
 		"gemini": gemini.New(keys["gemini"]),
 	}
-	models := modelLister(keys, os.Getenv("AETHER_TEST_MODELS") == "1")
+	// A model on this Mac, if a server for one is running. Nothing needs it.
+	var onThisMac func(context.Context) []api.Model
+	if *localURL != "" {
+		providers["local"] = groq.NewCompatible("local", *localURL, func(context.Context) (string, error) { return "", nil })
+		onThisMac = localLister(*localURL)
+	}
+	models := modelLister(keys, os.Getenv("AETHER_TEST_MODELS") == "1", onThisMac)
 	// A stand-in model that makes no network calls, for the automated tests
 	// only.
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {

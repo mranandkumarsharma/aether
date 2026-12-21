@@ -67,6 +67,10 @@ const (
 	// StepWaitFile sleeps until a file is at Path, a full path, looking every
 	// few seconds, for at most Duration (an hour if empty).
 	StepWaitFile StepType = "wait_file"
+	// StepWaitURL watches a web page with an agent's web permission: once a
+	// person approves the watch, it looks every Every, for at most Duration,
+	// until the page changes, or holds Value if given.
+	StepWaitURL StepType = "wait_url"
 )
 
 // Step is one node of a definition. Which fields it uses depends on its type;
@@ -135,6 +139,9 @@ type Step struct {
 	// MaxIterations times.
 	Body          []Step `json:"body,omitempty"`
 	MaxIterations int    `json:"max_iterations,omitempty"`
+
+	// Every is how often a wait_url step looks at its page.
+	Every string `json:"every,omitempty"`
 
 	// Duration (such as 30m) or Until (a time in RFC 3339) sets how long a
 	// waiting step sleeps.

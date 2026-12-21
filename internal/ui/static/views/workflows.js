@@ -533,9 +533,11 @@ async function showWorkflowRun(id, sub) {
           step.child_run_id && step.type !== "parallel" && el("a", { href: "#workflows/" + step.child_run_id }, "Open its run"),
           step.type === "parallel" && step.child_run_id && step.child_run_id.split(",").map((id, i) =>
             el("a", { href: "#workflows/" + id, class: "branchlink" }, "Branch " + (i + 1)))),
-        step.state === "SLEEPING" && step.wake_at && el("p", { class: "muted" }, "Sleeping until " + new Date(step.wake_at).toLocaleString()),
+        step.state === "SLEEPING" && step.type !== "wait_url" && step.wake_at && el("p", { class: "muted" }, "Sleeping until " + new Date(step.wake_at).toLocaleString()),
+        step.state === "SLEEPING" && step.type === "wait_url" && el("p", { class: "muted" },
+          "Watching" + (step.wake_at ? "; next look at " + new Date(step.wake_at).toLocaleTimeString() : "") + "."),
         step.error && el("p", { class: "muted" }, step.error),
-        (step.type === "approval" || step.type === "ask") && step.prompt && el("pre", {}, step.prompt),
+        (step.type === "approval" || step.type === "ask" || (step.type === "wait_url" && waiting)) && step.prompt && el("pre", {}, step.prompt),
         waiting && step.wake_at && el("p", { class: "muted" }, "Waits until " + new Date(step.wake_at).toLocaleString() +
           (step.type === "approval" ? "; then it counts as denied." : "; then it takes its default answer, or fails.")),
         asking && answerBox(path, step),
@@ -548,6 +550,7 @@ async function showWorkflowRun(id, sub) {
         step.type === "agent" && step.output && markdown(step.output),
         step.type === "classify" && step.output && el("p", {}, "Kind: ", el("strong", {}, step.output)),
         step.type === "extract" && step.output && el("pre", {}, step.output),
+        step.type === "wait_url" && step.state === "DONE" && step.output && el("pre", {}, step.output),
         step.type === "parallel" && step.output && el("ol", { class: "branches" }, JSON.parse(step.output).map((a) => el("li", {}, markdown(a)))),
         (step.type === "tool" || step.type === "workflow") && step.output && el("pre", {}, step.output));
     })),

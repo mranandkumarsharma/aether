@@ -466,3 +466,18 @@ func Overlaps(writePaths, codeDirs []string) error {
 	}
 	return nil
 }
+
+// LookAt reads a web page for a workflow's watch, as the agent's web_fetch
+// would: the agent must have that tool, and what an admin granted applies,
+// checked at every look.
+func (r *Runtime) LookAt(ctx context.Context, a agent.Agent, address string) (string, error) {
+	if !slices.Contains(a.Tools, "web_fetch") {
+		return "", fmt.Errorf("the agent %s may not read web pages", a.Name)
+	}
+	if r.Ceiling != nil {
+		if err := r.Ceiling(a); err != nil {
+			return "", err
+		}
+	}
+	return r.Web.Look(ctx, a, address)
+}

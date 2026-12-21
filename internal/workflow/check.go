@@ -92,6 +92,7 @@ var fields = map[StepType][]string{
 	StepSleepFor:    {"duration"},
 	StepSleepUntil:  {"until"},
 	StepWaitFile:    {"path", "duration"},
+	StepWaitURL:     {"agent", "input", "every", "duration", "value"},
 }
 
 // present lists the optional fields a step has filled in.
@@ -117,6 +118,7 @@ func present(s *Step) []string {
 	add("value", s.Value != "")
 	add("value_type", s.ValueType != "")
 	add("path", s.Path != "")
+	add("every", s.Every != "")
 	add("separator", s.Separator != "")
 	add("condition", s.Condition != nil)
 	add("then", len(s.Then) > 0)
@@ -331,6 +333,26 @@ func (sc *scope) step(s *Step, depth int) error {
 		if err := templates(s.Message); err != nil {
 			return err
 		}
+	case StepWaitURL:
+		if s.Agent == "" || s.Input == "" {
+			return fail("a wait for a web page step needs an agent and the page's https address")
+		}
+		if err := templates(s.Input); err != nil {
+			return err
+		}
+		if s.Every != "" {
+			if d, err := time.ParseDuration(s.Every); err != nil || d < time.Minute || d > 24*time.Hour {
+				return fail("every, how often it looks, is from 1m to 24h, such as 15m")
+			}
+		}
+		if s.Duration != "" {
+			if d, err := time.ParseDuration(s.Duration); err != nil || d < time.Minute || d > maxSleep {
+				return fail("duration, how long it watches at most, is from 1m to 168h")
+			}
+		}
+		if len(s.Value) > 200 {
+			return fail("the text to wait for is at most 200 characters")
+		}
 	case StepWaitFile:
 		if s.Path == "" || len(s.Path) > 1024 {
 			return fail("a wait for a file step needs the file's full path, such as /Users/you/Downloads/report.pdf")
@@ -509,7 +531,7 @@ func (sc *scope) step(s *Step, depth int) error {
 	}
 	// What the step produces is not there for its own templates.
 	switch s.Type {
-	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract, StepParallel, StepWaitFile, StepApproval:
+	case StepAgent, StepTool, StepWorkflow, StepClassify, StepExtract, StepParallel, StepWaitFile, StepApproval, StepWaitURL:
 		sc.outputs[s.ID] = true
 		if s.Type == StepClassify && s.Name != "" {
 			sc.vars[s.Name] = true
@@ -701,7 +723,7 @@ func resolveAgents(ctx context.Context, agents Agents, d Definition) (map[string
 	pinned := make(map[string]string)
 	var problem error
 	walk(d.Steps, func(s *Step) {
-		if !usesAgent(s.Type) || problem != nil {
+		if (!usesAgent(s.Type) && s.Type != StepWaitURL) || problem != nil {
 			return
 		}
 		a, found := byName[s.Agent]
@@ -710,6 +732,8 @@ func resolveAgents(ctx context.Context, agents Agents, d Definition) (map[string
 			problem = fmt.Errorf("%w: no agent named %q", ErrInvalid, s.Agent)
 		case s.Type == StepTool && !slices.Contains(a.Tools, s.Tool):
 			problem = fmt.Errorf("%w: step %q: the agent %q has no tool %q", ErrInvalid, s.ID, s.Agent, s.Tool)
+		case s.Type == StepWaitURL && !slices.Contains(a.Tools, "web_fetch"):
+			problem = fmt.Errorf("%w: step %q: the agent %q may not read web pages", ErrInvalid, s.ID, s.Agent)
 		}
 		pinned[s.ID] = a.ID
 	})

@@ -56,6 +56,15 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
+	// An agent that may read web pages, for steps that watch one.
+	web, err := agent.New("web", "", "fake:echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	web.Tools, web.Options.Hosts = []string{"web_fetch"}, []string{"shop.example"}
+	if err := store.CreateAgent(ctx, web); err != nil {
+		t.Fatal(err)
+	}
 	// An agent that may read and write a folder, for steps that run its tools.
 	e := &env{store: store, now: time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC), docs: filepath.Join(base, "docs")}
 	if err := os.Mkdir(e.docs, 0o700); err != nil {

@@ -712,6 +712,38 @@ def undo_steps(t):
     names = page.locator(".flow .stephead strong").all_inner_texts()
     assert names == ["task1", "tool1", "task2"], names
 
+
+@section("a web page watch is approved once, then looks by itself")
+def watch_page(t):
+    t.agents("echoer")
+    t.call("PUT", "/v1/agents", {"name": "browser", "model": "fake:echo", "instructions": "x",
+                                 "tools": ["web_fetch"], "allowed_hosts": ["shop.example"]})
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("price-watch")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    add_step("wait_url")
+    inspector = page.locator(".inspector")
+    inspector.get_by_label("Agent", exact=True).select_option("browser")
+    inspector.get_by_label("Page to watch, an https address (may use values)").fill("https://shop.example/kettle")
+    inspector.get_by_label("Look every").fill("10m")
+    inspector.get_by_label("Wait for this text").fill("would read")
+    expect(page.locator(".node.wait_url .summary")).to_have_text("shop.example/kettle every 10m, until would read")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    watch = api("/v1/workflows")["workflows"][0]["steps"][1]
+    assert watch == {"id": "watch1", "type": "wait_url", "agent": "browser", "input": "https://shop.example/kettle",
+                     "every": "10m", "duration": "24h", "value": "would read"}, watch
+    run_it("go")
+    # It asks once, saying exactly what it will do.
+    expect(page.locator(".step.wait_url pre")).to_have_text(
+        'Watch https://shop.example/kettle every 10m, until it shows "would read", for at most 24h?', timeout=10000)
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Approve").click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=15000)
+    expect(page.locator(".step.wait_url pre")).to_contain_text("test: would read https://shop.example/kettle")
+
 @section("a switch sends the run down the matching case")
 def section_14(t):
     t.agents("echoer")

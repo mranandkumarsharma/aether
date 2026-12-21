@@ -23,9 +23,9 @@ function item(kind, where, title, at, href, open, ...body) {
 // A workflow's own approval and ask steps, answered here as on the run's page.
 function waitingSteps(run) {
   const path = "/v1/workflow-runs/" + enc(run.id);
-  return run.steps.filter((s) => s.state === "WAITING_FOR_APPROVAL" && (s.type === "ask" || s.type === "approval")).map((step) =>
+  return run.steps.filter((s) => s.state === "WAITING_FOR_APPROVAL" && ["ask", "approval", "wait_url"].includes(s.type)).map((step) =>
     el("div", { class: "card attention" },
-      el("h2", {}, step.type === "ask" ? "It asks you" : "Allow it to go on?"),
+      el("h2", {}, step.type === "ask" ? "It asks you" : step.type === "wait_url" ? "Allow this watch?" : "Allow it to go on?"),
       step.prompt && el("pre", {}, step.prompt),
       step.type === "ask" ? answerBox(path, step) : el("div", { class: "actions" },
         decision(button("Approve", { class: "primary" }), () => api("POST", path + "/decision", { step: step.id, decision: "approve" })),

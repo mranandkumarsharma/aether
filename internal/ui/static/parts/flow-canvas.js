@@ -59,6 +59,7 @@ export function summary(step) {
     case "split": return step.name ? step.name + " = " + short(step.value, 30) + " split " + (step.separator ? "at " + step.separator : "into lines") : "";
     case "join": return step.name ? step.name + " = " + short(step.value, 30) + " joined" : "";
     case "append": return step.name ? "add " + short(step.value, 30) + " to " + step.name : "";
+    case "wait_url": return /^https:\/\/./.test(step.input) ? short(step.input.replace(/^https:\/\//, ""), 34) + " every " + (step.every || "15m") + (step.value ? ", until " + short(step.value, 20) : ", until it changes") : "";
     case "wait_file": return step.path ? "until " + short(step.path, 40) + " is there, up to " + (step.duration || "1h") : "";
     case "if_else": return conditionText(step) ? "if " + conditionText(step) : "";
     case "switch": return step.value.trim() ? "on " + short(step.value, 34) + " · " + step.cases.length + (step.cases.length === 1 ? " case" : " cases") : "";

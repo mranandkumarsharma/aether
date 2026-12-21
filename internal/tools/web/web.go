@@ -107,6 +107,13 @@ type Client struct{ HTTP *http.Client }
 // NewClient connects only to public addresses.
 func NewClient() *Client { return &Client{HTTP: webClient()} }
 
+// Look reads a page as web_fetch does, with the same rules (https, an allowed
+// host, public addresses, text only), for a workflow's watch, which a person
+// approved once for its whole length.
+func (c *Client) Look(ctx context.Context, a agent.Agent, address string) (string, error) {
+	return c.fetch(ctx, a, toolkit.Args{"url": address}, execution.Call{})
+}
+
 const maxHosts = 20
 
 var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)

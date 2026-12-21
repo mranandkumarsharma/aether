@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"aether/internal/accounts"
+	"aether/internal/agent"
 	"aether/internal/api"
 	"aether/internal/attention"
 	"aether/internal/audit"
@@ -165,6 +166,7 @@ func run(log *slog.Logger) error {
 	sched := scheduler.New(engine, store, *maxConcurrent, log)
 
 	flows := workflow.NewRunner(store, engine, sched.Wake, log)
+	flows.Look = pageLooker(store, toolRuntime)
 
 	listener, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -281,4 +283,21 @@ func testMac(_ context.Context, program string, args ...string) (string, error) 
 		}
 	}
 	return fmt.Sprintf("test: would run %s with %q", filepath.Base(program), given), nil
+}
+
+// pageLooker reads web pages for workflows' watches, as each step's agent may.
+// Under test it reads nothing, and says what it would have read.
+func pageLooker(store interface {
+	GetAgent(ctx context.Context, id string) (agent.Agent, error)
+}, runtime *tools.Runtime) func(ctx context.Context, agentID, url string) (string, error) {
+	if os.Getenv("AETHER_TEST_MODELS") == "1" {
+		return func(_ context.Context, _, url string) (string, error) { return "test: would read " + url, nil }
+	}
+	return func(ctx context.Context, agentID, url string) (string, error) {
+		a, err := store.GetAgent(ctx, agentID)
+		if err != nil {
+			return "", err
+		}
+		return runtime.LookAt(ctx, a, url)
+	}
 }

@@ -327,6 +327,9 @@ step), and `{{vars.NAME}}`.
 -   **Data steps** shape values without a model: pick a value out of JSON
     (such as a web reply's `customer.email`), split text into a list, join a list
     into text, and add to a list (to gather each pass of a loop).
+-   **Wait for a web page** watches a page until it changes, or shows some
+    text, with an agent's web permission. You approve the watch once (what,
+    how often, how long); then it looks by itself.
 -   **Wait for a file** sleeps until a file appears, such as a download, for up
     to a time you set. An **after** trigger starts a workflow when another one
     is done (or fails), with its last answer as the input.

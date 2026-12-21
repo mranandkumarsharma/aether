@@ -47,6 +47,7 @@ var kinds = []Kind{
 	{StepApproval, CategoryBlocking, "Ask for approval", "Stop until a person approves or denies. Its answer is {{steps.ID.output}}, approved or denied; give it If denied steps to go on differently when denied, or the run stops."},
 	{StepAsk, CategoryBlocking, "Ask a person", "Stop until a person answers a question, in their own words or by picking an answer. The answer is {{vars.NAME}}."},
 	{StepSleepFor, CategoryBlocking, "Wait for a time", "Sleep for a duration, such as 30m."},
+	{StepWaitURL, CategoryBlocking, "Wait for a web page", "Watch a page with an agent's web permission until it changes, or shows some text. You approve the watch once; it looks every so often, for up to a time you set. The page's text is {{steps.ID.output}}."},
 	{StepWaitFile, CategoryBlocking, "Wait for a file", "Sleep until a file appears at a path, such as a download or an export, looking every few seconds, for up to a time you set. The path is {{steps.ID.output}}."},
 	{StepSleepUntil, CategoryBlocking, "Wait until", "Sleep until a date and time."},
 }

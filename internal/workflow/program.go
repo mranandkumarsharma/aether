@@ -193,6 +193,8 @@ type Action struct {
 	With     map[string]string
 	Branches []Branch
 	Until    time.Time
+	// Watch is a wait_url step's watch, as JSON, kept in its record.
+	Watch string
 }
 
 // Env is what carrying out a run needs from outside.
@@ -447,6 +449,30 @@ func (p *Program) enter(st *State, env Env, s *Step) (*Action, error) {
 		}
 		return &Action{Kind: ActionSleep, StepID: s.ID, Type: s.Type, Until: env.Now.Add(d)}, nil
 
+	case StepWaitURL:
+		address, err := sc.Render(s.Input)
+		if err != nil {
+			return nil, err
+		}
+		w := Watch{URL: strings.TrimSpace(address), Every: s.Every, For: s.Duration, Contains: s.Value}
+		if w.Every == "" {
+			w.Every = "5m"
+		}
+		if w.For == "" {
+			w.For = "24h"
+		}
+		if !strings.HasPrefix(w.URL, "https://") || len(w.URL) > 2048 {
+			return nil, fmt.Errorf("%q is not an https address", clip(w.URL, 80))
+		}
+		what := "until it changes"
+		if w.Contains != "" {
+			what = "until it shows " + strconv.Quote(w.Contains)
+		}
+		// A person approves the whole watch once, seeing exactly what it does.
+		text := "Watch " + w.URL + " every " + w.Every + ", " + what + ", for at most " + w.For + "?"
+		data, _ := json.Marshal(w)
+		return &Action{Kind: ActionApproval, StepID: s.ID, Type: s.Type, Text: text, AgentID: st.Agents[s.ID], Watch: string(data)}, nil
+
 	case StepWaitFile:
 		path, err := sc.Render(s.Path)
 		if err != nil {
@@ -526,7 +552,7 @@ func (p *Program) leave(st *State, env Env) (failed string, err error) {
 // Settle records that the step record at position finished well.
 func (p *Program) Settle(st *State, stepID string, position int) {
 	st.Open, st.Retries = nil, 0
-	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract || t == StepParallel || t == StepWaitFile || t == StepApproval {
+	if t := p.steps[stepID].Type; t == StepAgent || t == StepTool || t == StepWorkflow || t == StepClassify || t == StepExtract || t == StepParallel || t == StepWaitFile || t == StepApproval || t == StepWaitURL {
 		if st.Outputs == nil {
 			st.Outputs = map[string]int{}
 		}
@@ -940,4 +966,16 @@ func waitLimit(s *Step, now time.Time) time.Time {
 		return time.Time{}
 	}
 	return now.Add(d)
+}
+
+// Watch is what a wait_url step watches, kept in its record as JSON while it
+// waits: its address, how often and how long, the text it waits for, and a
+// hash of what it saw last.
+type Watch struct {
+	URL      string    `json:"url"`
+	Every    string    `json:"every"`
+	For      string    `json:"for"`
+	Contains string    `json:"contains,omitempty"`
+	Until    time.Time `json:"until,omitzero"`
+	Seen     string    `json:"seen,omitempty"`
 }

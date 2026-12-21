@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"aether/internal/execution"
@@ -123,6 +127,13 @@ type Runner struct {
 	// wakeAt is the earliest time a sleeping step seen in the last full pass
 	// is due: a retry, a sleep, a file wait's next look.
 	wakeAt time.Time
+	// Look reads a web page as an agent may, for a wait_url step; without it
+	// such a step fails. May be set only before Run.
+	Look func(ctx context.Context, agentID, url string) (string, error)
+	// looks holds the looks at pages under way or done but not yet taken, by
+	// run and step record: a look never holds up the other runs.
+	lookMu sync.Mutex
+	looks  map[string]*look
 	// FolderCheck, when set, says whether a folder may be watched, asked at
 	// every look, such as against what an admin granted. May be set only
 	// before Run.
@@ -258,7 +269,24 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		var settled, harmless bool
 		var failure string
 		var err error
-		if row.State == StepSleeping && row.Type == StepWaitFile {
+		if row.State == StepSleeping && row.Type == StepWaitURL {
+			// A watch looks again until the page changes or time is up.
+			if now.Before(row.WakeAt) {
+				r.noteWake(row.WakeAt)
+				return nil
+			}
+			var wrote bool
+			if settled, failure, wrote = r.lookAtPage(run.ID, &row, now); !settled && failure == "" {
+				if !wrote {
+					// A look is under way: it wakes the runner, which must then
+					// read this run although nothing was written.
+					r.noteWake(now)
+					return nil
+				}
+				move.Write, move.Engine = append(move.Write, row), st
+				return r.store.Advance(ctx, move)
+			}
+		} else if row.State == StepSleeping && row.Type == StepWaitFile {
 			// A wait for a file looks again until the file is there or time is up.
 			if now.Before(row.WakeAt) {
 				r.noteWake(row.WakeAt)
@@ -384,6 +412,9 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		// A person decides on this text, so nothing in it may be hidden. A
 		// time limit, if any, is when it stops waiting.
 		row.State, row.Prompt, row.WakeAt = StepWaiting, text.Reveal(action.Text), action.Until
+		if action.Watch != "" {
+			row.Output = action.Watch
+		}
 		move.To = RunWaiting
 	case ActionSleep:
 		row.State, row.WakeAt, row.Prompt = StepSleeping, action.Until, ""
@@ -681,7 +712,11 @@ func decide(ctx context.Context, store Store, stepID string, approve bool, why s
 			return fmt.Errorf("%w: step %q asks a question; answer it instead", ErrConflict, stepID)
 		}
 		move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning}
-		if approve {
+		if approve && row.Type == StepWaitURL {
+			// The watch begins: the runner looks at once, and its first look
+			// sets when the watch ends, by the runner's clock.
+			row.State, row.WakeAt = StepSleeping, time.Time{}
+		} else if approve {
 			row.State, row.Output = StepDone, "approved"
 			p.Settle(&st, stepID, row.Position)
 		} else if p.Denied(&st, stepID, row.Position) {
@@ -1036,4 +1071,81 @@ func Queued(ctx context.Context, store Store, run Run) (bool, error) {
 		return false, err
 	}
 	return store.AheadInLine(ctx, d.Name, run)
+}
+
+// look is one look at a page.
+type look struct {
+	done bool
+	text string
+	err  error
+}
+
+// lookAtPage takes the result of the last look at a watched page, or starts
+// one in the background. It says whether the watch is over (the page changed,
+// or shows its text), why it failed (time is up), and whether row changed and
+// must be written (a look with nothing new, for the next).
+func (r *Runner) lookAtPage(runID string, row *RunStep, now time.Time) (settled bool, failure string, wrote bool) {
+	var w Watch
+	if err := json.Unmarshal([]byte(row.Output), &w); err != nil {
+		return false, "the watch could not be read", false
+	}
+	if r.Look == nil {
+		return false, "web pages cannot be read here", false
+	}
+	key := runID + "/" + strconv.Itoa(row.Position)
+	r.lookMu.Lock()
+	if r.looks == nil {
+		r.looks = map[string]*look{}
+	}
+	l, found := r.looks[key]
+	if !found {
+		l = &look{}
+		r.looks[key] = l
+		agentID, address := row.AgentID, w.URL
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			text, err := r.Look(ctx, agentID, address)
+			r.lookMu.Lock()
+			l.done, l.text, l.err = true, text, err
+			r.lookMu.Unlock()
+			r.Wake()
+		}()
+	}
+	done, text, err := l.done, l.text, l.err
+	if done {
+		delete(r.looks, key)
+	}
+	r.lookMu.Unlock()
+	if !done {
+		return false, "", false
+	}
+	if w.Until.IsZero() {
+		length, _ := time.ParseDuration(w.For)
+		w.Until = now.Add(length)
+	}
+	sum := sha256.Sum256([]byte(text))
+	seen := hex.EncodeToString(sum[:8])
+	switch {
+	case err == nil && w.Contains != "" && strings.Contains(text, w.Contains),
+		err == nil && w.Contains == "" && w.Seen != "" && seen != w.Seen:
+		row.Output, row.Error = clip(text, 16000), ""
+		return true, "", true
+	case !w.Until.IsZero() && !now.Before(w.Until):
+		if w.Contains != "" {
+			return false, "the page did not show " + strconv.Quote(w.Contains) + " in time", true
+		}
+		return false, "the page did not change in time", true
+	}
+	// Nothing yet: keep what was seen, say why a look failed, look again later.
+	row.Error = ""
+	if err != nil {
+		row.Error = "the last look failed: " + err.Error()
+	} else if w.Seen == "" || w.Contains == "" {
+		w.Seen = seen
+	}
+	every, _ := time.ParseDuration(w.Every)
+	data, _ := json.Marshal(w)
+	row.Output, row.WakeAt = string(data), now.Add(every)
+	return false, "", true
 }

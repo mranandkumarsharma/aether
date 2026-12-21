@@ -156,6 +156,9 @@ function argFields(ctx, step) {
   return [...rows, el("p", { class: "muted" }, "Text may use values, such as {{input}} or {{steps.task1.output}}. ", asJSON)];
 }
 
+// text_ is a watch's address, which may use values.
+const text_ = (ctx, step) => text(ctx, step, step, "input", "Page to watch, an https address (may use values)", 1);
+
 // waitField is how long a step waits for a person; empty is for ever.
 function waitField(step, after) {
   const box = bound(textBox("for ever"), step, "duration");
@@ -315,6 +318,24 @@ function fieldsFor(ctx, step) {
           join: "Text, as {{vars." + (step.name || "text") + "}}.",
           append: "Each time this step runs, the value is added to the list {{vars." + (step.name || "results") + "}}. In a loop, it gathers every pass's answer.",
         }[step.type])];
+    }
+    case "wait_url": {
+      const readers = ctx.agents.filter((a) => a.tools.includes("web_fetch"));
+      const choose = el("select", { "aria-label": "Agent" }, el("option", { value: "" }, readers.length ? "Choose an agent…" : "No agent may read web pages"),
+        readers.map((a) => el("option", { value: a.name }, a.name)));
+      choose.value = step.agent;
+      choose.addEventListener("change", () => { step.agent = choose.value; ctx.changed(); });
+      const every = bound(textBox("15m"), step, "every");
+      every.setAttribute("aria-label", "Look every");
+      const most = bound(textBox("24h"), step, "duration");
+      most.setAttribute("aria-label", "Watch at most");
+      const text = bound(textBox("such as In stock"), step, "value");
+      text.setAttribute("aria-label", "Wait for this text");
+      return [field("Agent whose web permission it uses (the page's site must be one it may read)", choose),
+        text_(ctx, step),
+        el("div", { class: "two" }, field("Look every (1m to 24h)", every), field("Watch at most (up to 168h)", most)),
+        field("Wait for this text on the page (empty: until the page changes)", text),
+        el("p", { class: "muted" }, "When the run gets here, you approve the watch once, seeing what it will do; then it looks quietly. The page's text is {{steps." + step.id + ".output}}.")];
     }
     case "wait_file": {
       const path = bound(textBox("/Users/you/Downloads/report.pdf"), step, "path");

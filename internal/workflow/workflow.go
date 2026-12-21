@@ -141,6 +141,11 @@ type Step struct {
 	Duration string `json:"duration,omitempty"`
 	Until    string `json:"until,omitempty"`
 
+	// Undo runs if, after this step finished, the run fails with no handler:
+	// the undo steps of every finished step run, the latest first, and then
+	// the run ends failed. Agent, tool and workflow steps may have them.
+	Undo []Step `json:"undo,omitempty"`
+
 	// OnError runs if this step, or anything inside it that has no handler of
 	// its own, fails. The variables error and error_step describe the failure,
 	// and the run carries on after this step.

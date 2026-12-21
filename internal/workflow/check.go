@@ -68,12 +68,12 @@ func (sc *scope) template(text string) error {
 // fields lists the optional fields each type may use, besides id and type and
 // the on_error handler, which any step may have.
 var fields = map[StepType][]string{
-	StepAgent:       {"agent", "input", "retry"},
-	StepTool:        {"agent", "tool", "arguments", "retry"},
+	StepAgent:       {"agent", "input", "retry", "undo"},
+	StepTool:        {"agent", "tool", "arguments", "retry", "undo"},
 	StepClassify:    {"agent", "input", "options", "name", "retry"},
 	StepExtract:     {"agent", "input", "fields", "retry"},
 	StepParallel:    {"branches"},
-	StepWorkflow:    {"workflow", "input", "with", "returns"},
+	StepWorkflow:    {"workflow", "input", "with", "returns", "undo"},
 	StepApproval:    {"message", "else", "duration"},
 	StepAsk:         {"message", "options", "name", "duration", "value"},
 	StepSetVariable: {"name", "value", "value_type"},
@@ -132,6 +132,7 @@ func present(s *Step) []string {
 	add("duration", s.Duration != "")
 	add("until", s.Until != "")
 	add("retry", s.Retry != nil)
+	add("undo", len(s.Undo) > 0)
 	return out
 }
 
@@ -488,7 +489,7 @@ func (sc *scope) step(s *Step, depth int) error {
 	for _, c := range s.Cases {
 		blocks = append(blocks, inner{c.Steps, nil, false})
 	}
-	blocks = append(blocks, inner{s.Else, nil, false}, inner{s.Body, s.loopNames(), true})
+	blocks = append(blocks, inner{s.Else, nil, false}, inner{s.Body, s.loopNames(), true}, inner{s.Undo, nil, false})
 	for _, b := range blocks {
 		if len(b.steps) == 0 {
 			continue
@@ -606,7 +607,7 @@ func agentsByName(ctx context.Context, agents Agents) (map[string]agent.Agent, e
 
 // blocks are the lists of steps inside a step.
 func (s *Step) blocks() [][]Step {
-	out := [][]Step{s.Then, s.Else, s.Body, s.OnError}
+	out := [][]Step{s.Then, s.Else, s.Body, s.OnError, s.Undo}
 	for _, c := range s.Cases {
 		out = append(out, c.Steps)
 	}

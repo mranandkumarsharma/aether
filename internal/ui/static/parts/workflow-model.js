@@ -4,12 +4,12 @@
 // are sent.
 
 export const FIELDS = {
-  agent: ["agent", "input", "retry"],
-  tool: ["agent", "tool", "arguments", "retry"],
+  agent: ["agent", "input", "retry", "undo"],
+  tool: ["agent", "tool", "arguments", "retry", "undo"],
   classify: ["agent", "input", "options", "name", "retry"],
   extract: ["agent", "input", "fields", "retry"],
   parallel: ["branches"],
-  workflow: ["workflow", "input", "with", "returns"],
+  workflow: ["workflow", "input", "with", "returns", "undo"],
   approval: ["message", "else", "duration"],
   ask: ["message", "options", "name", "duration", "value"],
   set_variable: ["name", "value", "value_type"],
@@ -50,13 +50,13 @@ const blankRow = () => ({ left: "", op: "equals", right: "", ignore_case: false 
 let uids = 0;
 export const nextUid = () => "u" + ++uids;
 
-export const BLOCKS = ["then", "else", "body", "on_error"];
+export const BLOCKS = ["then", "else", "body", "on_error", "undo"];
 
 export function newStep(type, id) {
   const step = {
     uid: nextUid(), id, type, agent: "", workflow: "", with: "", returns: "", input: "", tool: "", arguments: "{}", message: "", name: "", value: "", value_type: "text",
     mode: "all", rows: [blankRow()], then: [], else: [], items: "", format: "lines", as: "", max_items: 50,
-    body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false,
+    body: [], max_iterations: 10, duration: type === "sleep_for" ? "5m" : "", until: "", on_error: [], handler: false, undo: [], undoing: false,
     cases: type === "switch" ? [{ match: "", steps: [] }, { match: "", steps: [] }] : [], ignore_case: false,
     options: type === "classify" ? "bug\nquestion\nother" : "", fields: type === "extract" ? "name, email" : "",
     branches: type === "parallel" ? [{ workflow: "", input: "{{input}}" }, { workflow: "", input: "{{input}}" }] : [],
@@ -71,7 +71,7 @@ export function newStep(type, id) {
 }
 
 // innerLists are the lists of steps inside a step, a switch's cases included.
-export const innerLists = (s) => [s.then, s.else, s.body, s.on_error, ...(s.cases || []).map((c) => c.steps)];
+export const innerLists = (s) => [s.then, s.else, s.body, s.on_error, s.undo || [], ...(s.cases || []).map((c) => c.steps)];
 
 // every step in a list, and in the blocks inside it
 export function* allSteps(steps) {
@@ -116,8 +116,9 @@ export function fromDefinition(s) {
     step.mode = s.condition.any && s.condition.any.length ? "any" : "all";
     step.rows = (s.condition[step.mode] || []).map((c) => ({ ...blankRow(), ...c }));
   }
-  for (const block of ["then", "else", "body", "on_error"]) step[block] = (s[block] || []).map(fromDefinition);
+  for (const block of ["then", "else", "body", "on_error", "undo"]) step[block] = (s[block] || []).map(fromDefinition);
   step.handler = step.on_error.length > 0;
+  step.undoing = step.undo.length > 0;
   return step;
 }
 
@@ -175,6 +176,8 @@ export function toDefinition(step) {
         out.retry = { max: Number(step.retry_max) };
         if (step.retry_wait.trim()) out.retry.wait = step.retry_wait.trim();
       }
+    } else if (field === "undo") {
+      if (step.undoing && step.undo.length) out.undo = step.undo.map(toDefinition);
     } else if (["then", "else", "body"].includes(field)) {
       if (step[field].length) out[field] = step[field].map(toDefinition);
     } else if (field === "max_items" || field === "max_iterations") {
@@ -289,6 +292,7 @@ export function scopes(root, params = []) {
         for (const name of names_(s.returns)) if (!variables.includes(name)) variables.push(name);
       }
       visit(s.on_error, [...locals, "error", "error_step", ...loop]);
+      visit(s.undo || [], locals);
     }
   };
   visit(root, []);

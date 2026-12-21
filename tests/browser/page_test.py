@@ -683,6 +683,35 @@ def break_step(t):
     page.get_by_text("Timeline").click()
     expect(page.locator(".timeline-bars .trow")).to_have_count(2)
 
+
+@section("undo steps run when the run fails later")
+def undo_steps(t):
+    t.agents("echoer", "assistant")
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("careful")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("make a draft")
+    page.get_by_label("Undo if the run fails later").check()
+    add_step("agent", "Undo task1")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_label("Instruction").fill("delete the draft")
+    add_step("tool")
+    tool = page.locator(".inspector")
+    tool.get_by_label("Agent", exact=True).select_option("assistant")
+    tool.get_by_label("Tool", exact=True).select_option("read_file")
+    tool.locator("textarea").fill('{"path": "work/missing.txt"}')
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    first = api("/v1/workflows")["workflows"][0]["steps"][0]
+    assert first["undo"][0]["input"] == "delete the draft", first
+    run_it("go")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Failed", timeout=15000)
+    expect(page.locator(".flow .step").last).to_contain_text("echo: delete the draft")
+    names = page.locator(".flow .stephead strong").all_inner_texts()
+    assert names == ["task1", "tool1", "task2"], names
+
 @section("a switch sends the run down the matching case")
 def section_14(t):
     t.agents("echoer")

@@ -38,6 +38,13 @@ type State struct {
 	// Failed is the step a run failed at, with no handler, so that it may be
 	// run again from there.
 	Failed string `json:"failed,omitempty"`
+	// Done lists the finished steps that have undo steps, in the order they
+	// finished. Undoing, the run is carrying out undo steps after failing for
+	// Failure, and ends failed when they are done.
+	Done     []string `json:"done,omitempty"`
+	Undoing  bool     `json:"undoing,omitempty"`
+	Failure  string   `json:"failure,omitempty"`
+	FailedAt string   `json:"failed_at,omitempty"`
 }
 
 // Frame is one block being carried out.
@@ -75,7 +82,7 @@ func Compile(d Definition) *Program {
 		for i := range steps {
 			s := &steps[i]
 			p.steps[s.ID], p.where[s.ID] = s, key
-			branches := map[string][]Step{"then": s.Then, "else": s.Else, "body": s.Body, "on_error": s.OnError}
+			branches := map[string][]Step{"then": s.Then, "else": s.Else, "body": s.Body, "on_error": s.OnError, "undo": s.Undo}
 			for i, c := range s.Cases {
 				branches[caseBlock(i)] = c.Steps
 			}
@@ -217,6 +224,10 @@ func (p *Program) Next(st *State, env Env) Action {
 			return Action{Kind: ActionFail, Text: "the workflow carried out too many steps without waiting for anything; check its loops"}
 		}
 		if len(st.Stack) == 0 {
+			if st.Undoing {
+				// The undo steps are done; the run ends as it was going to.
+				return Action{Kind: ActionFail, StepID: st.FailedAt, Text: st.Failure}
+			}
 			return Action{Kind: ActionDone}
 		}
 		top := &st.Stack[len(st.Stack)-1]
@@ -521,6 +532,9 @@ func (p *Program) Settle(st *State, stepID string, position int) {
 		}
 		st.Outputs[stepID] = position
 	}
+	if s := p.steps[stepID]; s != nil && len(s.Undo) > 0 && !st.Undoing {
+		st.Done = append(st.Done, stepID)
+	}
 }
 
 // RetryPolicy returns the retry setting of a step, if it has one.
@@ -565,7 +579,22 @@ func (p *Program) Fail(st *State, stepID, message string) (Action, bool) {
 		_ = st.set("error_step", mustJSON(stepID))
 		return Action{}, false
 	}
-	return Action{Kind: ActionFail, StepID: stepID, Text: fmt.Sprintf("step %s: %s", stepID, message)}, true
+	failure := fmt.Sprintf("step %s: %s", stepID, message)
+	if st.Undoing {
+		// An undo step failed too: stop, and say both.
+		return Action{Kind: ActionFail, StepID: st.FailedAt, Text: st.Failure + "; then undoing, " + failure}, true
+	}
+	if len(st.Done) > 0 {
+		// Undo what finished, the latest first, then end failed.
+		st.Undoing, st.Failure, st.FailedAt = true, failure, stepID
+		st.Stack = nil
+		for _, id := range st.Done {
+			st.Stack = append(st.Stack, Frame{Block: id + "/undo"})
+		}
+		st.Done = nil
+		return Action{}, false
+	}
+	return Action{Kind: ActionFail, StepID: stepID, Text: failure}, true
 }
 
 // label says where in the definition the stack is.

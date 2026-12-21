@@ -6,7 +6,7 @@ import { button, el } from "../core/dom.js";
 import { folding } from "../core/page.js";
 import { ago } from "./words.js";
 
-const NESTED = ["then", "else", "body", "on_error"];
+const NESTED = ["then", "else", "body", "on_error", "undo"];
 
 // Every step by its id, without the steps inside it, which are listed on their own.
 function flat(steps, out = new Map()) {

@@ -176,6 +176,9 @@ function stepBlock(ctx, step) {
     parts.push(el("div", { class: "loopbody" },
       lane(ctx, step.body, "Repeat, in " + step.id, step.type === "for_each" ? "For each " + (step.as || "item") : "While it holds")));
   }
+  if (step.undoing) {
+    parts.push(el("div", { class: "onerror undo" }, lane(ctx, step.undo, "Undo " + step.id, "Undo " + step.id + " if the run fails later")));
+  }
   if (step.handler) {
     parts.push(el("div", { class: "onerror" }, lane(ctx, step.on_error, "If " + step.id + " fails", "If " + step.id + " fails")));
   }

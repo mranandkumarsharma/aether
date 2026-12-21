@@ -65,6 +65,7 @@ other steps, so a definition is a tree.
 | Control | `split` / `join` | Make a list of the text in `value` (split at `separator`, one per line if empty; blanks dropped), or text of the JSON list in `value` (joined with `separator`, a new line if empty), as the variable `name`. |
 | Control | `append` | Add `value` to the list variable `name`, making it if need be: in a loop, it gathers each pass's answer. |
 | Blocking | `wait_file` | Sleep until a file is at `path` (a full path, or `~/`), looking every 3 s, for at most `duration` (1m to 168h; 1h if empty); the output is the path. No file in time fails the step. For a member, the folder must be one they may watch. |
+| Any action | `undo` block | On an agent, tool or workflow step: if the run later fails with no handler, the undo blocks of the steps that finished run, the latest first, then the run ends failed with its first reason (an undo step failing too is added to it). Inside a loop, a step's undo runs once per pass. |
 | Control | `break` / `continue` | Only inside a `for_each` or `while` body (refused elsewhere when saved): leave the innermost loop and go on after it, or end this pass and go on with the next. |
 | Control | `set_variable` | Keep a value as `{{vars.NAME}}`. Text, number, boolean, or JSON. |
 | Control | `if_else` | Run the `then` or the `else` steps. |

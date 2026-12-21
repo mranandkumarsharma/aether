@@ -146,6 +146,7 @@ Creating such an agent starts the server.
 | `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `q` (runs whose input, workflow name, or any step's prompt or output has the words), `limit` (at most 5000) | `200` `{runs}`, newest first, 50 unless `limit` |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
+| `GET /v1/workflow-runs/{id}` steps add `started_at`, `finished_at` | | when each step's record was made and first written done or failed (absent for steps from before) |
 | `GET /v1/workflow-runs/{id}` adds `queued: true` | | while the run waits its turn behind an earlier run of a one-at-a-time workflow |
 | `POST /v1/workflow-runs/{id}/retry` | | `200` Run: a failed run goes on from the step it failed at (the steps before are not run again; the failed try stays in its history); `409` for a run that is not failed, or did not fail at one of its steps |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |

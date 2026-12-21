@@ -678,6 +678,10 @@ def break_step(t):
     names = page.locator(".flow .stephead strong").all_inner_texts()
     assert names == ["task1", "task2"], names
     expect(page.locator(".flow .step").last).to_contain_text("echo: work on red")
+    # Each step says how long it took, and the timeline draws them.
+    expect(page.locator(".flow .steptime")).to_have_count(2)
+    page.get_by_text("Timeline").click()
+    expect(page.locator(".timeline-bars .trow")).to_have_count(2)
 
 @section("a switch sends the run down the matching case")
 def section_14(t):

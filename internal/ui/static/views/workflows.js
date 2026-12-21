@@ -18,7 +18,7 @@ import { allSteps, copyStep, describeTrigger, freeStepId, fromDefinition, locate
 import { flowchart, kindOf, refreshNode, refreshStart, summary } from "../parts/flow-canvas.js";
 import { closePicker, openPicker } from "../parts/node-picker.js";
 import { icon } from "../parts/icons.js";
-import { fact, idWithCopy, pageTitle, sideCard, strip, tickElapsed, tookOrGoing } from "../parts/activity.js";
+import { duration, fact, idWithCopy, pageTitle, sideCard, strip, tickElapsed, tookOrGoing } from "../parts/activity.js";
 
 // draft is the workflow being edited. It lives here, not in the page, so that
 // redrawing never loses what you typed.
@@ -458,6 +458,24 @@ function zoomBar(canvas) {
 
 // ---- A workflow run
 
+// timeline draws when each step of a run started and how long it took, as
+// bars along the run's time, to see which step was slow.
+function timeline(run) {
+  const timed = run.steps.filter((s) => s.started_at);
+  if (timed.length < 2) return null;
+  const start = new Date(timed[0].started_at).getTime();
+  const end = Math.max(...timed.map((s) => new Date(s.finished_at || Date.now()).getTime()), start + 1);
+  const rows = timed.map((s) => {
+    const from = new Date(s.started_at).getTime(), to = new Date(s.finished_at || Date.now()).getTime();
+    const bar = el("span", { class: "tbar " + (s.state === "FAILED" ? "failed" : s.finished_at ? "done" : "going") });
+    bar.style.left = (100 * (from - start)) / (end - start) + "%";
+    bar.style.width = Math.max(0.5, (100 * (to - from)) / (end - start)) + "%";
+    return el("div", { class: "trow" }, el("span", { class: "tname" }, s.id), el("span", { class: "ttrack" }, bar),
+      el("span", { class: "muted ttime" }, duration(to - from)));
+  });
+  return folding(run.id + "-timeline", { class: "more" }, "Timeline", el("div", { class: "timeline-bars" }, rows));
+}
+
 async function showWorkflowRun(id, sub) {
   const path = "/v1/workflow-runs/" + enc(id);
   const run = done.get(id) || (await api("GET", path));
@@ -505,6 +523,8 @@ async function showWorkflowRun(id, sub) {
         el("div", { class: "stephead" }, el("span", { class: "number" }, String(i + 1)), el("strong", {}, step.id),
           step.block && el("span", { class: "muted" }, step.block),
           pill(asking ? "NEEDS_ANSWER" : step.execution_state || step.child_state || step.state), el("span", { class: "grow" }),
+          step.started_at && el("span", { class: "muted steptime", title: "Started " + new Date(step.started_at).toLocaleString() },
+            step.finished_at ? duration(new Date(step.finished_at) - new Date(step.started_at)) : tookOrGoing(step.started_at, null, false)),
           step.execution_id && el("a", { href: "#runs/" + step.execution_id }, "Details"),
           step.child_run_id && step.type !== "parallel" && el("a", { href: "#workflows/" + step.child_run_id }, "Open its run"),
           step.type === "parallel" && step.child_run_id && step.child_run_id.split(",").map((id, i) =>
@@ -527,6 +547,7 @@ async function showWorkflowRun(id, sub) {
         step.type === "parallel" && step.output && el("ol", { class: "branches" }, JSON.parse(step.output).map((a) => el("li", {}, markdown(a)))),
         (step.type === "tool" || step.type === "workflow") && step.output && el("pre", {}, step.output));
     })),
+    timeline(run),
     variables.length ? folding(run.id + "-variables", { class: "more" }, "Variables",
       el("table", { class: "events" }, variables.map(([name, value]) => el("tr", {}, el("td", {}, name), el("td", {}, value))))) : null),
     sideCard("Details", [

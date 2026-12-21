@@ -53,6 +53,9 @@ type WorkflowStep struct {
 	Error string `json:"error,omitempty"`
 	// WakeAt is when a sleeping step resumes.
 	WakeAt *time.Time `json:"wake_at,omitempty"`
+	// StartedAt and FinishedAt time the step; absent when not known yet.
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	// ExecutionState shows when an agent step is waiting for a person.
 	ExecutionState string `json:"execution_state,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
@@ -526,6 +529,14 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 		if !st.WakeAt.IsZero() {
 			wake := st.WakeAt
 			step.WakeAt = &wake
+		}
+		if !st.StartedAt.IsZero() {
+			started := st.StartedAt
+			step.StartedAt = &started
+		}
+		if !st.FinishedAt.IsZero() {
+			finished := st.FinishedAt
+			step.FinishedAt = &finished
 		}
 		if st.State == workflow.StepRunning && st.ExecutionID != "" {
 			x, err := h.store.GetExecution(r.Context(), st.ExecutionID)

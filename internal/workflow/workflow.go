@@ -279,6 +279,9 @@ type RunStep struct {
 	Block string
 	// WakeAt is when a sleeping step resumes.
 	WakeAt time.Time
+	// StartedAt and FinishedAt are when the record was made, and when it was
+	// first written done or failed; the store keeps them. Zero if unknown.
+	StartedAt, FinishedAt time.Time
 	// ChildRunID is the run a workflow step started; for a parallel step, the
 	// runs it started, separated by commas.
 	ChildRunID string

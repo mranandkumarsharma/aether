@@ -794,3 +794,11 @@ code.totpkey { font-size:14px; letter-spacing:.04em; padding:3px 8px; user-selec
 ol.steps { padding-left:20px; margin:8px 0 12px; } ol.steps li { margin:6px 0; }
 .branchlink { margin-left:10px; } ol.branches { margin:6px 0 0; padding-left:20px; }
 .chatpicks { display:flex; gap:6px; flex-wrap:wrap; } .fixedmodel { margin:2px 0 0; font-weight:500; }
+.steptime { font-size:12px; margin-right:8px; }
+.timeline-bars { display:flex; flex-direction:column; gap:6px; padding:8px 0; }
+.trow { display:grid; grid-template-columns:120px 1fr 70px; align-items:center; gap:10px; font-size:12.5px; }
+.tname { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace, Menlo, monospace; }
+.ttrack { position:relative; height:10px; background:var(--soft); border-radius:5px; }
+.tbar { position:absolute; top:0; height:10px; border-radius:5px; background:var(--accent); }
+.tbar.failed { background:var(--bad); } .tbar.going { background:var(--wait); }
+.ttime { text-align:right; }

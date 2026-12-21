@@ -344,6 +344,8 @@ const (
 	runColumns    = `id, workflow_id, state, input, error, created_at, updated_at, trigger_id, parent_run_id, depth`
 	runDetailCols = runColumns + `, version, engine`
 	stepColumns   = `position, step_id, type, agent_id, state, execution_id, prompt, output, error, block, wake_at, child_run_id`
+	// stepTimes are kept by the database as steps are written, not given.
+	stepTimes = `, started_at, finished_at`
 )
 
 func scanRun(r row) (workflow.Run, error) {
@@ -375,10 +377,17 @@ func scanRunDetail(r row) (workflow.Run, error) {
 func scanStep(r row) (workflow.RunStep, error) {
 	var st workflow.RunStep
 	var wake sql.NullInt64
+	var started, finished int64
 	err := r.Scan(&st.Position, &st.ID, &st.Type, &st.AgentID, &st.State, &st.ExecutionID,
-		&st.Prompt, &st.Output, &st.Error, &st.Block, &wake, &st.ChildRunID)
+		&st.Prompt, &st.Output, &st.Error, &st.Block, &wake, &st.ChildRunID, &started, &finished)
 	if wake.Valid {
 		st.WakeAt = fromNanos(wake.Int64)
+	}
+	if started > 0 {
+		st.StartedAt = fromNanos(started)
+	}
+	if finished > 0 {
+		st.FinishedAt = fromNanos(finished)
 	}
 	return st, err
 }
@@ -418,7 +427,7 @@ func (s *Workflows) GetRun(ctx context.Context, id string) (workflow.Run, []work
 			return fmt.Errorf("read run: %w", err)
 		}
 		rows, err := tx.QueryContext(ctx,
-			`SELECT `+stepColumns+` FROM workflow_steps WHERE run_id = ? ORDER BY position`, id)
+			`SELECT `+stepColumns+stepTimes+` FROM workflow_steps WHERE run_id = ? ORDER BY position`, id)
 		if err != nil {
 			return fmt.Errorf("read steps: %w", err)
 		}
@@ -510,19 +519,27 @@ func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
 		if err != nil {
 			return err
 		}
+		now := time.Now().UnixNano()
 		for _, st := range a.Write {
 			var wake any
 			if !st.WakeAt.IsZero() {
 				wake = st.WakeAt.UnixNano()
 			}
+			// A step starts when its record is made, and finishes the first time
+			// it is written done or failed.
+			var finished int64
+			if st.State == workflow.StepDone || st.State == workflow.StepFailed {
+				finished = now
+			}
 			_, err := tx.ExecContext(ctx,
-				`INSERT INTO workflow_steps (run_id, `+stepColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO workflow_steps (run_id, `+stepColumns+stepTimes+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT (run_id, position) DO UPDATE SET step_id = excluded.step_id, type = excluded.type,
 				   agent_id = excluded.agent_id, state = excluded.state, execution_id = excluded.execution_id,
 				   prompt = excluded.prompt, output = excluded.output, error = excluded.error,
-				   block = excluded.block, wake_at = excluded.wake_at, child_run_id = excluded.child_run_id`,
+				   block = excluded.block, wake_at = excluded.wake_at, child_run_id = excluded.child_run_id,
+				   finished_at = CASE WHEN workflow_steps.finished_at = 0 THEN excluded.finished_at ELSE workflow_steps.finished_at END`,
 				a.RunID, st.Position, st.ID, st.Type, st.AgentID, st.State, st.ExecutionID,
-				st.Prompt, st.Output, st.Error, st.Block, wake, st.ChildRunID)
+				st.Prompt, st.Output, st.Error, st.Block, wake, st.ChildRunID, now, finished)
 			if err != nil {
 				return fmt.Errorf("write step: %w", err)
 			}

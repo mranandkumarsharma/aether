@@ -50,3 +50,20 @@ func TestAFailedRunGoesOnFromItsFailedStep(t *testing.T) {
 		t.Errorf("a completed run went again: %v", err)
 	}
 }
+
+func TestStepsAreTimed(t *testing.T) {
+	e := newEnv(t)
+	id := e.start(t, "x", agentStep("a", "echo", "one"), agentStep("b", "echo", "two"))
+	run, rows := e.drive(t, id)
+	if run.State != workflow.RunCompleted {
+		t.Fatalf("run %s", run.State)
+	}
+	for _, s := range rows {
+		if s.StartedAt.IsZero() || s.FinishedAt.IsZero() || s.FinishedAt.Before(s.StartedAt) {
+			t.Errorf("step %s: started %v, finished %v", s.ID, s.StartedAt, s.FinishedAt)
+		}
+	}
+	if rows[1].StartedAt.Before(rows[0].StartedAt) {
+		t.Error("the second step started before the first")
+	}
+}

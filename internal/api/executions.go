@@ -80,12 +80,17 @@ func (h *runAPI) routes() []route {
 }
 
 func (h *runAPI) list(w http.ResponseWriter, r *http.Request) {
-	all, err := h.store.ListRecentExecutions(r.Context(), recentLimit)
+	direct := r.URL.Query().Get("scope") == "direct"
+	limit, ok := h.listLimit(w, r, map[bool]int{true: 200, false: recentLimit}[direct])
+	if !ok {
+		return
+	}
+	all, err := h.store.ListRecentExecutions(r.Context(), limit)
 	// ?scope=direct lists only the runs started on their own, neither a
 	// chat's turn nor a workflow's step; q keeps those whose task or answer
 	// has the words.
-	if r.URL.Query().Get("scope") == "direct" {
-		all, err = h.store.SearchDirectExecutions(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), 200)
+	if direct {
+		all, err = h.store.SearchDirectExecutions(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), limit)
 	}
 	if err != nil {
 		h.error(w, err)

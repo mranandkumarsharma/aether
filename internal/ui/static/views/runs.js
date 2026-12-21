@@ -28,6 +28,9 @@ const hrefOf = (x) => (fromOf(x) ? fromOf(x).href(x.source) : "#runs/" + x.id);
 // it to one kind; one search box asks the daemon, which looks in every message
 // of a chat, every step of a workflow run, and a run's task, answer, and agent.
 const KINDS = [["all", "All"], ["chats", "Chats"], ["workflows", "Workflow runs"], ["direct", "Single runs"]];
+// How many of each kind are asked for; "Show more" asks for more.
+const PAGE = 200;
+let wanted = PAGE;
 // Whether the chats shown are the archived ones in place of the others.
 let archived = false;
 let typing;
@@ -37,7 +40,7 @@ function searchBox() {
   box.value = historySearch.text;
   box.addEventListener("input", () => {
     clearTimeout(typing);
-    typing = setTimeout(() => { historySearch.text = box.value.trim(); refresh(); }, 250);
+    typing = setTimeout(() => { historySearch.text = box.value.trim(); wanted = PAGE; refresh(); }, 250);
   });
   return box;
 }
@@ -45,7 +48,7 @@ function searchBox() {
 function kindChips(current, counts) {
   return el("nav", { class: "kchips", "aria-label": "Kinds of history" }, KINDS.map(([key, words]) =>
     el("a", { class: "kchip" + (key === current ? " on" : ""), href: key === "all" ? "#runs" : "#runs/" + key,
-      "aria-current": key === current ? "page" : false }, words, el("span", { class: "n" }, String(counts[key])))));
+      "aria-current": key === current ? "page" : false }, words, el("span", { class: "n" }, counts[key]))));
 }
 
 function archivedToggle() {
@@ -96,15 +99,21 @@ export async function showRuns(id) {
   const kind = KINDS.some(([key]) => key === id) ? id : id ? "" : "all";
   if (!kind) return showRun(id, all);
   const search = historySearch.text;
-  const q = search ? "q=" + enc(search) + "&" : "";
-  const [chats, flowRuns, direct] = await Promise.all([
+  const q = (search ? "q=" + enc(search) + "&" : "") + "limit=" + wanted + "&";
+  const [chats, flowRuns, rawDirect] = await Promise.all([
     api("GET", "/v1/chats?" + q + (archived ? "archived=true" : "")).then((r) => r.chats),
-    api("GET", "/v1/workflow-runs?summary=true&limit=200&" + q).then((r) => r.runs),
-    api("GET", "/v1/executions?summary=true&scope=direct&" + q).then((r) => realRuns(r.executions)),
+    api("GET", "/v1/workflow-runs?summary=true&" + q).then((r) => r.runs),
+    api("GET", "/v1/executions?summary=true&scope=direct&" + q).then((r) => r.executions),
   ]);
+  const direct = await realRuns(rawDirect);
+  // A kind that filled what was asked for may have more, older ones.
+  const full = { chats: chats.length >= wanted, workflows: flowRuns.length >= wanted, direct: rawDirect.length >= wanted };
   if (route().view !== "runs" || route().id !== id) return;
-  const counts = { chats: chats.length, workflows: flowRuns.length, direct: direct.length };
-  counts.all = counts.chats + counts.workflows + counts.direct;
+  const n = { chats: chats.length, workflows: flowRuns.length, direct: direct.length };
+  const counts = Object.fromEntries(Object.entries(n).map(([k, v]) => [k, v + (full[k] ? "+" : "")]));
+  counts.all = n.chats + n.workflows + n.direct + (full.chats || full.workflows || full.direct ? "+" : "");
+  const shownKinds = kind === "all" ? ["chats", "workflows", "direct"] : [kind];
+  const more = shownKinds.some((k) => full[k]);
   const items = [
     ...(kind === "all" || kind === "chats" ? chats.map((c) => ({ kind: "chat", href: "#chat/" + c.id, title: c.title,
       sub: "Chat with " + (agentNames.get(c.agent_id) || "a removed agent") + " · " + (c.turns || 0) + ((c.turns || 0) === 1 ? " message" : " messages"),
@@ -113,18 +122,21 @@ export async function showRuns(id) {
       sub: r.input ? "Input: " + r.input : "No input", state: r.state, at: r.created_at, extra: r.version ? "v" + r.version : "" })) : []),
     ...(kind === "all" || kind === "direct" ? direct.map((x) => ({ kind: "direct", href: "#runs/" + x.id, title: x.input,
       sub: (agentNames.get(x.agent_id) || "removed agent") + (finished(x.state) ? " · took " + took(x) : " · still going"), state: x.state, at: x.created_at })) : []),
-  ].sort((a, b) => (a.at < b.at ? 1 : -1));
+  ].sort((a, b) => (a.at < b.at ? 1 : -1))
+    // Past the newest `wanted`, a kind that has more could leave a gap.
+    .slice(0, more ? wanted : undefined);
   const none = search ? "Nothing in your history has that."
     : kind === "chats" && archived ? "No archived chats."
       : kind === "chats" ? "No chats yet." : kind === "workflows" ? "No workflow runs yet." : kind === "direct" ? "No runs on their own yet." : "Nothing has happened yet.";
   const waitingNow = [...flowRuns, ...direct].filter((x) => ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"].includes(x.state)).length;
-  draw(detail, ["history", kind, search, archived, items.map((i) => [i.href, i.state, i.match, ago(i.at)])], () => el("div", { class: "page" },
-    pageTitle("run", "clock", "History", [fact(counts.all, counts.all === 1 ? "thing" : "things") , waitingNow ? fact(waitingNow, "need you") : null].filter(Boolean)),
+  draw(detail, ["history", kind, search, archived, wanted, more, items.map((i) => [i.href, i.state, i.match, ago(i.at)])], () => el("div", { class: "page" },
+    pageTitle("run", "clock", "History", [fact(counts.all, counts.all === 1 ? "thing" : "things"), waitingNow ? fact(waitingNow, "need you") : null].filter(Boolean)),
     el("div", { class: "historybar" }, searchBox(), el("div", { class: "chiprow" }, kindChips(kind, counts),
       el("span", { class: "grow" }), kind === "chats" && archivedToggle(),
       kind === "direct" && direct.length > 0 && filterTabs("runs", () => detail.querySelector(".timeline"), { box: false }))),
     items.length
-      ? el("section", { class: "card flush timeline runtable" }, timeline(items), nothingMatches())
+      ? el("section", { class: "card flush timeline runtable" }, timeline(items), nothingMatches(),
+        more && el("div", { class: "showmore" }, button("Show older", { onclick: () => { wanted += PAGE; refresh(); } })))
       : el("p", { class: "muted pad nothing" }, none),
     kind === "direct" && direct.length > 0 && cleanupCard()));
   if (kind === "direct") applyFilter("runs");

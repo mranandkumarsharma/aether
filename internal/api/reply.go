@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"aether/internal/accounts"
 	"aether/internal/agent"
@@ -87,4 +88,19 @@ func brief(s string) string {
 		count++
 	}
 	return s
+}
+
+// listLimit reads ?limit for a list: def when absent, at most maxListLimit.
+// ok is false, with the answer written, when it is not a positive number.
+func (h replier) listLimit(w http.ResponseWriter, r *http.Request, def int) (int, bool) {
+	v := r.URL.Query().Get("limit")
+	if v == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		h.fail(w, http.StatusBadRequest, "invalid_request", "limit must be a positive number")
+		return 0, false
+	}
+	return min(n, maxListLimit), true
 }

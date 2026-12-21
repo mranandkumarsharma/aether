@@ -114,7 +114,11 @@ func (h *chatAPI) routes() []route {
 // archived=true, which lists only them.
 func (h *chatAPI) list(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	all, err := h.store.SearchChats(r.Context(), q, r.URL.Query().Get("archived") == "true", maxChats)
+	limit, ok := h.listLimit(w, r, maxChats)
+	if !ok {
+		return
+	}
+	all, err := h.store.SearchChats(r.Context(), q, r.URL.Query().Get("archived") == "true", limit)
 	if err != nil {
 		h.error(w, err)
 		return

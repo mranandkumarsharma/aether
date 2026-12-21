@@ -19,6 +19,8 @@ const (
 	maxEventsPage = 500
 	maxQueued     = 100
 	recentLimit   = 50
+	// maxListLimit is the most a list gives at once, however much is asked for.
+	maxListLimit = 5000
 )
 
 // Store is everything the features need together. Each is handed only its own

@@ -780,3 +780,4 @@ kbd { font:11px ui-monospace, Menlo, monospace; padding:1px 6px; border-radius:5
 .pagehead .words .sub { font-size:13px; color:var(--muted); margin-top:2px; }
 ul.memories { margin:0; padding-left:18px; } ul.memories li { margin:4px 0; }
 .agentcard .actions .quiet { box-shadow:none; }
+.showmore { display:flex; justify-content:center; padding:12px; border-top:1px solid var(--line); }

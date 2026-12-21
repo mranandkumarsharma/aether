@@ -140,7 +140,7 @@ Creating such an agent starts the server.
 | `PUT /v1/workflows` (token only) | `{name, steps, triggers?}` | `200` Workflow |
 | `GET /v1/workflows` | | `200` `{workflows}` |
 | `POST /v1/workflows/{id}/runs` | `{input}` | `202` Run |
-| `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `q` (runs whose input, workflow name, or any step's prompt or output has the words), `limit` (at most 200) | `200` `{runs}`, newest first, 50 unless `limit` |
+| `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `q` (runs whose input, workflow name, or any step's prompt or output has the words), `limit` (at most 5000) | `200` `{runs}`, newest first, 50 unless `limit` |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |
@@ -310,6 +310,10 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
     request is retried, and is empty at all other times.
 -   At most 100 executions may be queued; further ones get `429 queue_full`.
 -   Request bodies are limited to 1 MiB. Unknown fields are rejected.
+-   Lists take `limit`, a positive number, at most 5000 (`400` otherwise):
+    `GET /v1/chats` (200 unless given), `GET /v1/executions` (50; 200 with
+    `scope=direct`), `GET /v1/workflow-runs` (50). A list that comes back
+    full may have more; ask again with a larger `limit`.
 -   An events page holds at most 500 events. Repeat with `after` set to the last
     sequence received until the page is empty.
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed

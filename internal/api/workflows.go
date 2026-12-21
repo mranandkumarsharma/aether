@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -437,14 +436,9 @@ func (h *workflowAPI) startRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
-	limit := recentLimit
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			h.fail(w, http.StatusBadRequest, "invalid_request", "limit must be a positive number")
-			return
-		}
-		limit = min(n, 200)
+	limit, ok := h.listLimit(w, r, recentLimit)
+	if !ok {
+		return
 	}
 	var runs []workflow.Run
 	var err error

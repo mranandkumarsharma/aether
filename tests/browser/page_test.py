@@ -840,6 +840,22 @@ def section_19(t):
     assert shown < total, (shown, total)
     page.locator(".filtertabs .tab", has_text="All").click()
     expect(page.locator(".timeline a.hrow[data-state]:visible")).to_have_count(total)
+    # More than a page: the oldest come with "Show older".
+    page.evaluate("""async () => {
+        const headers = { "Content-Type": "application/json", Authorization: "Aether-Session " + sessionStorage.getItem("aether-session") };
+        const a = (await (await fetch("/v1/agents", { headers })).json()).agents.find((x) => x.name === "solo");
+        for (let i = 0; i < 200; i++) {
+            // The queue has a limit; wait for room when it is full.
+            while ((await fetch("/v1/agents/" + a.id + "/executions", { method: "POST", headers, body: JSON.stringify({ input: "many " + i }) })).status === 429)
+                await new Promise((r) => setTimeout(r, 100));
+        }
+    }""")
+    page.goto(base + "#runs/direct")
+    expect(page.locator(".timeline a.hrow")).to_have_count(200)
+    expect(page.locator(".kchip.on .n")).to_have_text("200+")
+    page.get_by_role("button", name="Show older").click()
+    expect(page.locator(".timeline a.hrow")).to_have_count(total + 200)
+    expect(page.get_by_role("button", name="Show older")).to_have_count(0)
     page.get_by_label("Days").fill("3650")
     page.get_by_role("button", name="Delete them…").click()
     expect(page.get_by_text("Nothing finished more than 3650 days ago.")).to_be_visible()

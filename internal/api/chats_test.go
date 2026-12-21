@@ -240,3 +240,27 @@ func TestModelsAreListedForThePage(t *testing.T) {
 		t.Errorf("models = %+v", got)
 	}
 }
+
+func TestListsTakeALimit(t *testing.T) {
+	s := newServer(t)
+	h := s.Handler()
+	ag := decodeAs[Agent](t, call(h, "POST", "/v1/agents", "secret", `{"name":"e","model":"fake:echo","instructions":"x"}`), http.StatusCreated)
+	for _, m := range []string{"one", "two", "three"} {
+		call(h, "POST", "/v1/chats", "secret", `{"agent_id":"`+ag.ID+`","message":"`+m+`"}`)
+		call(h, "POST", "/v1/agents/"+ag.ID+"/executions", "secret", `{"input":"`+m+`"}`)
+	}
+	if got := decodeAs[ChatList](t, call(h, "GET", "/v1/chats?limit=2", "secret", ""), http.StatusOK).Chats; len(got) != 2 {
+		t.Errorf("chats with limit 2 = %d", len(got))
+	}
+	if got := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct&limit=1", "secret", ""), http.StatusOK).Executions; len(got) != 1 {
+		t.Errorf("direct runs with limit 1 = %d", len(got))
+	}
+	if got := decodeAs[ExecutionList](t, call(h, "GET", "/v1/executions?scope=direct", "secret", ""), http.StatusOK).Executions; len(got) != 3 {
+		t.Errorf("direct runs = %d", len(got))
+	}
+	for _, path := range []string{"/v1/chats?limit=0", "/v1/executions?limit=x", "/v1/workflow-runs?limit=-1"} {
+		if rec := call(h, "GET", path, "secret", ""); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d", path, rec.Code)
+		}
+	}
+}

@@ -146,6 +146,7 @@ Creating such an agent starts the server.
 | `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `q` (runs whose input, workflow name, or any step's prompt or output has the words), `limit` (at most 5000) | `200` `{runs}`, newest first, 50 unless `limit` |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
+| `GET /v1/workflow-runs/{id}` adds `queued: true` | | while the run waits its turn behind an earlier run of a one-at-a-time workflow |
 | `POST /v1/workflow-runs/{id}/retry` | | `200` Run: a failed run goes on from the step it failed at (the steps before are not run again; the failed try stays in its history); `409` for a run that is not failed, or did not fail at one of its steps |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |
 | `POST /v1/workflow-runs/{id}/answer` | `{step, answer}` (an ask step; one of its options if it has any) | `200` Run |
@@ -206,7 +207,7 @@ not look). `next_at` is present once an enabled timer has been seen running. A
 webhook has `url`, and `secret_at` once it has a secret; the secret itself is
 never shown again.
 
-A workflow may have `limits`, `{max_minutes?, max_tokens?}`, with 0 or absent for
+A workflow may have `limits`, `{max_minutes?, max_tokens?, one_at_a_time?}`, with 0 or absent for
 no limit: a run still going after `max_minutes` (up to 10080), or whose own steps
 have used `max_tokens` (1000 to 10000000), is failed with a reason that names the
 limit, and what it started is cancelled.

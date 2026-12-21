@@ -621,6 +621,38 @@ def run_again(t):
     steps = [s["id"] + ":" + s["state"] for s in t.api("/v1/workflow-runs/" + run["id"])["steps"]]
     assert steps == ["first:DONE", "load:FAILED", "load:DONE", "after:DONE"], steps
 
+
+@section("one run at a time: a second run waits its turn")
+def one_at_a_time(t):
+    t.agents("echoer")
+    page, base, api, run_it = t.page, t.base, t.api, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("serial")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    t.add_step("approval")
+    page.get_by_label("Question for you").fill("Go on?")
+    page.locator(".canvas").click(position={"x": 8, "y": 8})
+    page.get_by_label("One run at a time").check()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    flow = api("/v1/workflows")["workflows"][0]
+    assert flow["limits"].get("one_at_a_time") is True, flow
+    first = t.call("POST", "/v1/workflows/" + flow["id"] + "/runs", {"input": "one"})
+    second = t.call("POST", "/v1/workflows/" + flow["id"] + "/runs", {"input": "two"})
+    page.goto(base + "#workflows/" + first["id"])
+    expect(page.locator(".step.approval pre")).to_have_text("Go on?", timeout=10000)
+    page.goto(base + "#workflows/" + second["id"])
+    expect(page.locator(".pagehead .pill").first).to_have_text("Queued")
+    expect(page.get_by_text("Waits its turn")).to_be_visible()
+    # The first finishes; the second begins.
+    page.goto(base + "#workflows/" + first["id"])
+    page.wait_for_timeout(1000)
+    page.get_by_role("button", name="Approve").click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    page.goto(base + "#workflows/" + second["id"])
+    expect(page.locator(".step.approval pre")).to_have_text("Go on?", timeout=10000)
+
 @section("a switch sends the run down the matching case")
 def section_14(t):
     t.agents("echoer")

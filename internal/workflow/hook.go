@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// maxInLine is how many runs of a one-at-a-time workflow may wait for their
+// turn before a webhook call is turned away.
+const maxInLine = 100
+
 // hookStarts lets one webhook call at a time decide whether to start a run,
 // so that two calls at once cannot both start one.
 var hookStarts sync.Mutex
@@ -30,6 +34,14 @@ func StartFromHook(ctx context.Context, store Store, d Definition, t Trigger, bo
 	if !found {
 		if err := store.StartTimer(ctx, key, t.Spec(), now); err != nil {
 			return Run{}, err
+		}
+	} else if d.Limits.OneAtATime {
+		// The call waits in line, up to a point.
+		if n, err := store.Unfinished(ctx, d.Name); err != nil {
+			return Run{}, err
+		} else if n >= maxInLine {
+			logHook(ctx, store, key, TimerEvent{At: now, Outcome: TimerSkipped, Detail: fmt.Sprintf("%d runs already waiting", n)})
+			return Run{}, fmt.Errorf("%w: %d runs already waiting", ErrBusy, n)
 		}
 	} else if timer.LastRun != "" {
 		last, _, err := store.GetRun(ctx, timer.LastRun)

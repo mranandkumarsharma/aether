@@ -34,7 +34,7 @@ function newDraft(key, definition) {
   const limits = definition ? definition.limits : {};
   const made = {
     key, id: definition ? definition.id : "", name: definition ? definition.name : "", params, steps, triggers, version: 0,
-    minutes: String(limits.max_minutes || ""), tokens: String(limits.max_tokens || ""),
+    minutes: String(limits.max_minutes || ""), tokens: String(limits.max_tokens || ""), oneAtATime: !!limits.one_at_a_time,
     // A new workflow opens on its first step; a saved one on its settings and Run.
     selected: definition ? "" : steps[0].uid, history: [], future: [], scroll: { canvas: 0, inspector: 0 }, zoom: 1,
   };
@@ -312,6 +312,11 @@ function workflowPanel(agentList, versions) {
         bound(el("input", { type: "number", min: 1, max: 10080, placeholder: "no limit", "aria-label": "Minutes limit" }), draft, "minutes")),
       field("Stop a run after this many tokens",
         bound(el("input", { type: "number", min: 1000, max: 10000000, placeholder: "no limit", "aria-label": "Tokens limit" }), draft, "tokens"))),
+    (() => {
+      const one = el("input", { type: "checkbox", checked: draft.oneAtATime, "aria-label": "One run at a time" });
+      one.addEventListener("change", () => { draft.oneAtATime = one.checked; });
+      return el("label", { class: "inline" }, one, "One run at a time: a run started while another is going waits its turn (webhook calls too)");
+    })(),
     versions.length > 1 && versionsPanel(versions, restore),
     el("div", { class: "keys muted" },
       el("strong", {}, "Keys"), " ⌘S save · ⌘Z undo · ⇧⌘Z redo · ⌘D duplicate · ⌫ delete the selected step · Esc back here"));
@@ -345,7 +350,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
       return out;
     });
     const saved = await api("PUT", "/v1/workflows", { name: draft.name.trim(), params: names_(draft.params),
-      limits: { max_minutes: Number(draft.minutes) || 0, max_tokens: Number(draft.tokens) || 0 },
+      limits: { max_minutes: Number(draft.minutes) || 0, max_tokens: Number(draft.tokens) || 0, ...(draft.oneAtATime ? { one_at_a_time: true } : {}) },
       steps: draft.steps.map(toDefinition), triggers });
     // Kept on the draft, since saving redraws the page.
     const history = [...draft.history, draft.lastSnap];
@@ -474,7 +479,7 @@ async function showWorkflowRun(id, sub) {
   draw(detail, [run, pending, tab], () => el("div", { class: "page broad" },
     el("a", { class: "backlink", href: "#workflows/" + run.workflow_id + "/runs" }, icon("back", 14), "Runs of " + run.name),
     el("div", { class: "pagehead" }, el("h1", {}, run.name),
-      pill(run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
+      pill(run.queued ? "QUEUED" : run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Open the workflow"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel")),
       // A failed run may go on from its failed step, once what it needed is fixed.
@@ -488,6 +493,7 @@ async function showWorkflowRun(id, sub) {
     tab === "trigger" ? triggerTab(run) :
     el("div", { class: "runlayout" }, el("div", { class: "main" },
     el("div", { class: "you" }, run.input),
+    run.queued && el("p", { class: "muted" }, "Waits its turn: this workflow runs one at a time, and an earlier run of it is still going."),
     run.error && el("div", { class: "card" }, el("pre", {}, run.error)),
     el("div", { class: "flow" }, run.steps.map((step, i) => {
       const answer = (value) => () => api("POST", path + "/decision", { step: step.id, decision: value });

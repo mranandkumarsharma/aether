@@ -317,6 +317,10 @@ type Limits struct {
 	// limits of their own. It is checked as the run is looked at, so a step in
 	// progress may take it over before the run stops.
 	MaxTokens int `json:"max_tokens,omitempty"`
+	// OneAtATime makes later runs wait in line until the earlier ones have
+	// finished: started by hand, by a webhook, a folder or another workflow.
+	// Runs a workflow step starts do not wait, so none can wait for itself.
+	OneAtATime bool `json:"one_at_a_time,omitempty"`
 }
 
 const (

@@ -342,6 +342,8 @@ step), and `{{vars.NAME}}`.
 -   **Classify** and **extract** steps have an agent sort a text into one of
     the kinds you list, or take named fields out of it as variables; an answer
     of the wrong shape fails the step.
+-   A workflow can run **one at a time**: a run started while another is
+    going waits its turn, and webhook calls queue instead of being refused.
 -   A failed run can **run again from its failed step** (on its page, or
     `aether workflow retry RUN_ID`), once what it needed is fixed.
 -   Approvals and questions may **wait at most** a time you set: then an

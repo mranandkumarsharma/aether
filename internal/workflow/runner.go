@@ -59,6 +59,12 @@ type Store interface {
 	Advance(ctx context.Context, a Advance) error
 	// The timers of workflows.
 	ListWorkflows(ctx context.Context) ([]Definition, error)
+	// AheadInLine says whether a run of the workflow of a name, of any
+	// version, started before the run given and has not finished.
+	AheadInLine(ctx context.Context, workflowName string, run Run) (bool, error)
+	// Unfinished counts the runs of the workflow of a name, of any version,
+	// that have not finished and were not started by another run.
+	Unfinished(ctx context.Context, workflowName string) (int, error)
 	// Followers returns the current workflows whose switched-on after
 	// trigger follows the workflow of a name.
 	Followers(ctx context.Context, workflowName string) ([]Definition, error)
@@ -233,6 +239,10 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 	}
 	if run.State != RunRunning {
 		return nil
+	}
+	// One at a time: a run that has not begun waits its turn.
+	if waits, err := r.waitsInLine(ctx, d, run, rows); err != nil || waits {
+		return err
 	}
 	p := Compile(d)
 	st := p.Resume(run, rows)
@@ -1001,4 +1011,29 @@ func RunAgain(ctx context.Context, store Store, runID string) error {
 	top.At--
 	st.Failed, st.Open, st.Retries, st.Work = "", nil, 0, 0
 	return store.Advance(ctx, Advance{RunID: run.ID, Version: run.Version, From: RunFailed, To: RunRunning, Engine: st})
+}
+
+// waitsInLine says whether a run of a one-at-a-time workflow has not begun and
+// an earlier run of it has not finished.
+func (r *Runner) waitsInLine(ctx context.Context, d Definition, run Run, rows []RunStep) (bool, error) {
+	if !d.Limits.OneAtATime || len(rows) > 0 || run.ParentRunID != "" {
+		return false, nil
+	}
+	return r.store.AheadInLine(ctx, d.Name, run)
+}
+
+// Queued says whether a run is waiting its turn behind an earlier one.
+func Queued(ctx context.Context, store Store, run Run) (bool, error) {
+	if run.State != RunRunning || run.ParentRunID != "" {
+		return false, nil
+	}
+	_, rows, err := store.GetRun(ctx, run.ID)
+	if err != nil || len(rows) > 0 {
+		return false, err
+	}
+	d, err := store.GetWorkflow(ctx, run.WorkflowID)
+	if err != nil || !d.Limits.OneAtATime {
+		return false, err
+	}
+	return store.AheadInLine(ctx, d.Name, run)
 }

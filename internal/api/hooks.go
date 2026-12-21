@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -108,7 +109,7 @@ func (h *workflowAPI) hook(w http.ResponseWriter, r *http.Request) {
 	run, err := workflow.StartFromHook(ctx, h.store, d, t, string(body), now)
 	if errors.Is(err, workflow.ErrBusy) {
 		w.Header().Set("Retry-After", "10")
-		h.fail(w, http.StatusTooManyRequests, "busy", "the last run this webhook started is still going; try again later")
+		h.fail(w, http.StatusTooManyRequests, "busy", "the workflow is busy ("+strings.TrimPrefix(err.Error(), workflow.ErrBusy.Error()+": ")+"); try again later")
 		return
 	}
 	if err != nil {

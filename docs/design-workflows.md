@@ -332,6 +332,7 @@ this Mac, and Aether listens only on loopback.
 | Retries of a step | 5, each after 1 second to 1 hour |
 | Runs inside one another | 3 deep |
 | Time of one run | optional `limits.max_minutes`, up to 7 days |
+| Runs at once | optional `limits.one_at_a_time`: later runs wait their turn, in the order made (webhook calls too, up to 100); runs a workflow step starts never wait |
 | Tokens of one run | optional `limits.max_tokens`, 1,000 to 10,000,000 |
 | Tokens of one execution | 200,000 (`aetherd -max-tokens`, 0 for none) |
 | Timers on a workflow | 5, each 1 minute to 7 days |

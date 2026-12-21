@@ -130,6 +130,38 @@ func (s *Workflows) ListWorkflows(ctx context.Context) ([]workflow.Definition, e
 	return out, rows.Err()
 }
 
+// AheadInLine says whether a run of the workflow of a name, of any of its
+// versions, was stored before run and has not finished: the line is the order
+// runs were made in (rowid). Older versions are kept under "name~id".
+func (s *Workflows) AheadInLine(ctx context.Context, workflowName string, run workflow.Run) (bool, error) {
+	var ahead bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
+		   WHERE (w.name = ?1 OR (instr(w.name, '~') > 0 AND substr(w.name, 1, instr(w.name, '~') - 1) = ?1))
+		     AND r.state IN (?2, ?3) AND r.id != ?4 AND r.parent_run_id = ''
+		     AND r.rowid < (SELECT rowid FROM workflow_runs WHERE id = ?4))`,
+		workflowName, workflow.RunRunning, workflow.RunWaiting, run.ID).Scan(&ahead)
+	if err != nil {
+		return false, fmt.Errorf("read the line of runs: %w", err)
+	}
+	return ahead, nil
+}
+
+// Unfinished counts the runs of the workflow of a name, of any version, that
+// have not finished and were not started by another run.
+func (s *Workflows) Unfinished(ctx context.Context, workflowName string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
+		   WHERE (w.name = ?1 OR (instr(w.name, '~') > 0 AND substr(w.name, 1, instr(w.name, '~') - 1) = ?1))
+		     AND r.state IN (?2, ?3) AND r.parent_run_id = ''`,
+		workflowName, workflow.RunRunning, workflow.RunWaiting).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count runs: %w", err)
+	}
+	return n, nil
+}
+
 // Followers returns the current workflows with a switched-on after trigger
 // that follows the workflow of a name. The database finds them, so a finished
 // run does not read every workflow.

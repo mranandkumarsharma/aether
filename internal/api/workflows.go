@@ -66,6 +66,9 @@ type WorkflowStep struct {
 }
 
 type WorkflowRun struct {
+	// Queued says the run waits for an earlier run of its one-at-a-time
+	// workflow to finish; it is given only when one run is asked for.
+	Queued     bool      `json:"queued,omitempty"`
 	ID         string    `json:"id"`
 	WorkflowID string    `json:"workflow_id"`
 	Name       string    `json:"name"`
@@ -496,6 +499,10 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 		return
 	}
 	out := toRun(run, &d)
+	if out.Queued, err = workflow.Queued(r.Context(), h.store, run); err != nil {
+		h.error(w, err)
+		return
+	}
 	for _, st := range steps {
 		step := WorkflowStep{
 			Position: st.Position, ID: st.ID, Type: string(st.Type), State: string(st.State),

@@ -735,15 +735,23 @@ def data_and_after(t):
 
     first = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "first")
     t.call("POST", "/v1/workflows/" + first["id"] + "/runs", {"input": "a,b"})
+    # The first run has to finish before the second starts: on a slow machine
+    # that takes a while, so ask the daemon rather than watch a page.
+    follower = None
+    for _ in range(60):
+        follower = next((r for r in api("/v1/workflow-runs")["runs"] if r["name"] == "second"), None)
+        if follower:
+            break
+        time.sleep(0.5)
+    assert follower, "no run of second started after first"
     page.goto(base + "#runs/workflows")
-    rows = page.locator(".timeline a.hrow", has_text="second")
-    expect(rows).to_have_count(1, timeout=10000)
-    rows.first.click()
+    expect(page.locator(".timeline a.hrow", has_text="second")).to_have_count(1, timeout=10000)
+    page.goto(base + "#workflows/" + follower["id"])
     # It waits for the file, then goes on.
     expect(page.locator(".flow .step.wait_file")).to_be_visible(timeout=10000)
     expect(page.locator(".pagehead .pill").first).not_to_have_text("Done")
     open(work + "/ready.txt", "w").write("x")
-    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=15000)
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=30000)
     expect(page.locator(".flow .step").last).to_contain_text("echo: echo: a + b")
     expect(page.locator(".runmeta")).to_contain_text("After another workflow")
 

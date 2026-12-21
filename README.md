@@ -310,6 +310,9 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
+-   A **code** step (Run code, admins only) runs a short Python program on its
+    input in a sandbox: no network, no file changes, and it reads only the
+    folders its agent may read.
 -   **Classify** and **extract** steps have an agent sort a text into one of
     the kinds you list, or take named fields out of it as variables; an answer
     of the wrong shape fails the step.

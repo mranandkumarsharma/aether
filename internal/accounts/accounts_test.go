@@ -186,6 +186,10 @@ func TestGrantsDecideWhatAMembersAgentsReach(t *testing.T) {
 	if err := g.Allow(agent.Agent{Tools: []string{"notify"}}); err != nil {
 		t.Errorf("notify, granted: %v", err)
 	}
+	// Running code is for admins, whatever is granted.
+	if err := g.Allow(agent.Agent{Tools: []string{"run_python"}}); err == nil {
+		t.Error("a member's agent may run code")
+	}
 	for why, bad := range map[string]Grants{
 		"relative":     {Read: []string{"docs"}},
 		"the disk":     {Read: []string{"/"}},

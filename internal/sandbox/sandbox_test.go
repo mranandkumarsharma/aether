@@ -121,3 +121,34 @@ func TestForFindsRealFolders(t *testing.T) {
 		t.Error("a relative folder was taken")
 	}
 }
+
+func TestHideHomeAndNoNetwork(t *testing.T) {
+	root := real(t, t.TempDir())
+	p := Policy{Writable: []string{root + "/work"}, Readable: []string{root + "/home/shared"}, Tmp: root + "/tmp",
+		Home: root + "/home", Protected: root + "/aether", Network: None, HideHome: true}
+	for _, dir := range []string{root + "/work", root + "/tmp", root + "/home/private", root + "/home/shared", p.Protected} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(root+"/home/private/notes.txt", []byte("private"), 0o600)
+	os.WriteFile(root+"/home/shared/data.txt", []byte("shared"), 0o600)
+	if out, err := run(t, p, "cat "+root+"/home/shared/data.txt"); err != nil || out != "shared" {
+		t.Errorf("reading a readable folder: %q, %v", out, err)
+	}
+	if out, err := run(t, p, "cat "+root+"/home/private/notes.txt"); err == nil || !strings.Contains(out, "not permitted") {
+		t.Errorf("read the rest of home: %q", out)
+	}
+	if out, err := run(t, p, "echo x > y && cat y"); err != nil || out != "x\n" {
+		t.Errorf("its own folder: %q, %v", out, err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	if out, err := run(t, p, "/usr/bin/nc -v -z -G 2 127.0.0.1 "+port); err == nil || !strings.Contains(out, "not permitted") {
+		t.Errorf("None reached loopback: %q, %v", out, err)
+	}
+}

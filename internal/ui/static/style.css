@@ -788,3 +788,4 @@ ul.memories { margin:0; padding-left:18px; } ul.memories li { margin:4px 0; }
 .tcard .tint { display:inline-grid; place-items:center; width:32px; height:32px; border-radius:9px; flex:none; }
 .tcard .words { display:flex; flex-direction:column; gap:3px; font-weight:400; }
 .tcard .words .muted { font-size:12.5px; line-height:1.4; }
+textarea.code { font:12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; tab-size:4; }

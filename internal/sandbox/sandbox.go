@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -37,6 +38,8 @@ const (
 	Loopback Network = iota
 	// Any allows every computer.
 	Any
+	// None allows no network at all, not even this Mac's loopback address.
+	None
 )
 
 // Policy is what one program may do.
@@ -47,6 +50,10 @@ type Policy struct {
 	// Protected is Aether's data folder, which it may neither read nor write.
 	Protected string
 	Network   Network
+	// HideHome refuses reading anything in the home folder but Readable,
+	// besides the refusals every policy has.
+	HideHome bool
+	Readable []string
 	// Home and Tmp are the user's home and temporary folders; For fills them in.
 	Home, Tmp string
 }
@@ -64,9 +71,11 @@ func For(protected string, network Network, writable ...string) (Policy, error) 
 			*dir = real
 		}
 	}
-	for i, dir := range p.Writable {
-		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			p.Writable[i] = real
+	for _, list := range [][]string{p.Writable, p.Readable} {
+		for i, dir := range list {
+			if real, err := filepath.EvalSymlinks(dir); err == nil {
+				list[i] = real
+			}
 		}
 	}
 	// The per-user temporary folder, .../T, sits beside the per-user cache,
@@ -91,7 +100,7 @@ func (p Policy) Wrap(argv []string) ([]string, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("nothing to run")
 	}
-	for _, dir := range append([]string{p.Tmp, p.Home, p.Protected}, p.Writable...) {
+	for _, dir := range slices.Concat([]string{p.Tmp, p.Home, p.Protected}, p.Writable, p.Readable) {
 		if !filepath.IsAbs(dir) {
 			return nil, errors.New("the sandbox needs absolute folders")
 		}
@@ -99,6 +108,9 @@ func (p Policy) Wrap(argv []string) ([]string, error) {
 	out := []string{Exec, "-p", p.profile(), "-D", "TMP=" + p.Tmp, "-D", "HOME=" + p.Home, "-D", "AETHER=" + p.Protected}
 	for i, dir := range p.Writable {
 		out = append(out, "-D", fmt.Sprintf("W%d=%s", i, dir))
+	}
+	for i, dir := range p.Readable {
+		out = append(out, "-D", fmt.Sprintf("R%d=%s", i, dir))
 	}
 	return append(out, argv...), nil
 }
@@ -119,12 +131,25 @@ func (p Policy) profile() string {
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")
   (regex #"^/dev/fd/[0-9]+$") (regex #"^/dev/ttys[0-9]+$"))
 `)
-	if p.Network == Loopback {
+	switch p.Network {
+	case Loopback:
 		b.WriteString(`
 (deny network*)
 (allow network-outbound (remote ip "localhost:*"))
 (allow network-bind network-inbound (local ip "localhost:*"))
 `)
+	case None:
+		b.WriteString("\n(deny network*)\n")
+	}
+	if p.HideHome {
+		b.WriteString("\n(deny file-read* (subpath (param \"HOME\")))\n(allow file-read*\n")
+		for i := range p.Readable {
+			fmt.Fprintf(&b, "  (subpath (param \"R%d\"))\n", i)
+		}
+		for i := range p.Writable {
+			fmt.Fprintf(&b, "  (subpath (param \"W%d\"))\n", i)
+		}
+		b.WriteString("  (subpath (string-append (param \"HOME\") \"/Library/Caches\")))\n")
 	}
 	b.WriteString(`
 (deny file-read* file-write*

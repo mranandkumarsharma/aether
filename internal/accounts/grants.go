@@ -122,6 +122,9 @@ func (g Grants) Allow(a agent.Agent) error {
 			return fmt.Errorf("an admin has not allowed the command %s", c.Name)
 		}
 	}
+	if slices.Contains(a.Tools, "run_python") {
+		return errors.New("running code is for admins")
+	}
 	if slices.Contains(a.Tools, "notify") && !g.Notify {
 		return errors.New("an admin has not allowed notifications")
 	}

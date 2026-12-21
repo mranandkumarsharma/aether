@@ -19,6 +19,7 @@ import (
 	"aether/internal/mcp"
 	"aether/internal/text"
 	"aether/internal/tools/clock"
+	"aether/internal/tools/code"
 	"aether/internal/tools/command"
 	"aether/internal/tools/edit"
 	"aether/internal/tools/files"
@@ -73,7 +74,7 @@ func New(protected string, memory recall.Memory) (*Runtime, error) {
 	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient(), Trash: organize.NewTrash()}
 	r.tools = slices.Concat(files.Tools(guard), edit.Tools(guard), recall.Tools(memory), git.Tools(guard),
 		web.Tools(r.Web), command.Tools(guard), skills.Tools(), organize.Tools(guard, r.Trash), clock.Tools(),
-		notify.Tools(notify.Desktop))
+		notify.Tools(notify.Desktop), code.Tools(guard.Protected()))
 	return r, nil
 }
 

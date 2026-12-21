@@ -614,6 +614,28 @@ def ai_steps(t):
     expect(page.locator(".flow .step").nth(0)).to_contain_text("Kind: question")
     expect(page.locator(".flow .step").nth(1)).to_contain_text('"email":"question@example.com"')
 
+
+@section("a code step runs Python in a sandbox")
+def code_step(t):
+    t.call("PUT", "/v1/agents", {"name": "coder", "model": "fake:echo", "instructions": "x", "tools": ["run_python"]})
+    page, base, api, add_step, run_it = t.page, t.base, t.api, t.add_step, t.run_it
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("counter")
+    add_step("run_python")
+    inspector = page.locator(".inspector")
+    inspector.get_by_label("Agent", exact=True).select_option("coder")
+    inspector.get_by_label("Python code").fill("import sys\nwords = sys.stdin.read().split()\nprint(len(words), 'words, last', words[-1])")
+    page.locator(".node.agent").click()
+    page.get_by_role("button", name="Delete step").click()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    step = api("/v1/workflows")["workflows"][0]["steps"][0]
+    assert step["tool"] == "run_python" and step["arguments"]["input"] == "{{input}}", step
+    run_it("one two three")
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=15000)
+    expect(page.locator(".flow .step").first).to_contain_text("3 words, last three")
+
 @section("an ask step waits for an answer that later steps use")
 def section_15(t):
     t.agents("echoer")

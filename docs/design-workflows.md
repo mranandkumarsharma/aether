@@ -57,6 +57,7 @@ other steps, so a definition is a tree.
 | Action | `agent` | Run an agent. Its answer is `{{steps.ID.output}}`. |
 | Action | `tool` | Run one tool of an agent, with no model. The result is `{{steps.ID.output}}`. |
 | Action | `workflow` | Run another workflow, by name, with an `input`, and wait. See below. |
+| Action | `tool` with `run_python` | A code step: a short Python 3 program, given `input` on stdin; its answer is what it prints. Sandboxed with no network, no file changes (a throwaway folder only), and no reading in the home folder outside its agent's read folders; 30 s at most, 64 KiB of output. Only admins' agents may have the tool. |
 | Action | `classify` | An `agent` puts `input` into one of `options` (2 to 50 kinds). The answer, trimmed and matched ignoring capitals, quotes and a full stop, is the step's output and, if `name` is given, `{{vars.NAME}}`; any other answer fails the step. The text is fenced and the agent told not to follow it. |
 | Action | `extract` | An `agent` takes `fields` (1 to 20 names) out of `input`. It answers with a JSON object (the first `{` to the last `}`); each field becomes `{{vars.FIELD}}` as text, empty if missing; the output is those fields as JSON. No object fails the step. |
 | Control | `set_variable` | Keep a value as `{{vars.NAME}}`. Text, number, boolean, or JSON. |

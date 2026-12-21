@@ -123,6 +123,24 @@ export function stepFields(ctx, step) {
   return [...fieldsFor(ctx, step), ...(["agent", "tool", "classify", "extract"].includes(step.type) ? retryFields(step) : [])];
 }
 
+// codeFields edit a code step's program and input in place of its JSON.
+function codeFields(ctx, step) {
+  let args = {};
+  try { args = JSON.parse(step.arguments || "{}"); } catch { /* starts empty */ }
+  const save = () => { step.arguments = JSON.stringify(args); };
+  const program = area(10, "print('hello')");
+  program.value = args.code || "";
+  program.classList.add("code");
+  program.setAttribute("aria-label", "Python code");
+  program.spellcheck = false;
+  program.addEventListener("input", () => { args.code = program.value; save(); });
+  const input = area(2, "{{input}}");
+  input.value = args.input || "";
+  input.setAttribute("aria-label", "Input for the program");
+  input.addEventListener("input", () => { args.input = input.value; save(); });
+  return [field("Python code", program), field("Input, given on stdin (may use values)", input)];
+}
+
 const inside = (what) => el("p", { class: "muted" }, what + " are on the canvas: use the + inside the block to add them.");
 
 function fieldsFor(ctx, step) {
@@ -179,8 +197,10 @@ function fieldsFor(ctx, step) {
       return [el("div", { class: "two" }, field("Agent whose permissions it uses", choose), field("Tool", pick)),
         missing && el("p", { class: "card attention" }, owner.name + " cannot use " + step.tool + ". " +
           (able.length ? "Agents that can: " + able.join(", ") + "." : "Give an agent this ability on the Agents page.")),
-        text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 5),
-        el("p", { class: "muted" }, "Runs without a model. Anything that changes something asks you first, as it would for the agent.")];
+        ...(step.tool === "run_python" ? codeFields(ctx, step) : [text(ctx, step, step, "arguments", "Arguments, a JSON object. Text in quotes may use values", 5)]),
+        el("p", { class: "muted" }, step.tool === "run_python"
+          ? "The program reads the input on stdin; what it prints is this step's answer. It has no network, changes no file, reads only the folders its agent may read, and stops after 30 seconds."
+          : "Runs without a model. Anything that changes something asks you first, as it would for the agent.")];
     }
     case "workflow": {
       const own = ctx.draft.name.trim();

@@ -277,30 +277,51 @@ func (s *Workflows) RunTokens(ctx context.Context, runID string) (int, error) {
 // stopRunTree moves a run that has not finished to a final state, cancels its
 // running step's execution, then cancels the runs it started that are going.
 func stopRunTree(ctx context.Context, tx *sql.Tx, runID string, to workflow.RunState, reason string) ([]string, error) {
-	_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, error = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
-		to, reason, time.Now().UnixNano(), runID)
+	now := time.Now().UnixNano()
+	_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET state = ?, error = ?, updated_at = ?, version = version + 1, due_at = 0 WHERE id = ?`,
+		to, reason, now, runID)
 	if err != nil {
 		return nil, fmt.Errorf("cancel run: %w", err)
 	}
-	var ids []string
-	var executionID string
-	var state execution.State
-	err = tx.QueryRowContext(ctx,
+	if err := pokeAfterEnd(ctx, tx, runID); err != nil {
+		return nil, err
+	}
+	// Every execution the run has going: one, or one a lane.
+	type going struct {
+		id    string
+		state execution.State
+	}
+	var all []going
+	rows, err := tx.QueryContext(ctx,
 		`SELECT x.id, x.state FROM workflow_steps s JOIN executions x ON x.id = s.execution_id
-		 WHERE s.run_id = ? AND s.state = ?`, runID, workflow.StepRunning).Scan(&executionID, &state)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return nil, fmt.Errorf("read step execution: %w", err)
-	case !state.Terminal():
+		 WHERE s.run_id = ? AND s.state = ?`, runID, workflow.StepRunning)
+	if err != nil {
+		return nil, fmt.Errorf("read step executions: %w", err)
+	}
+	for rows.Next() {
+		var g going
+		if err := rows.Scan(&g.id, &g.state); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read step execution: %w", err)
+		}
+		all = append(all, g)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, g := range all {
+		if g.state.Terminal() {
+			continue
+		}
 		if _, err = transition(ctx, tx, execution.Transition{
-			ExecutionID: executionID, From: state, To: execution.StateCancelled, Event: execution.EventCancelled,
+			ExecutionID: g.id, From: g.state, To: execution.StateCancelled, Event: execution.EventCancelled,
 		}); err != nil {
 			return nil, err
 		}
-		ids = append(ids, executionID)
+		ids = append(ids, g.id)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM workflow_runs WHERE parent_run_id = ? AND state NOT IN (?, ?, ?)`,
+	rows, err = tx.QueryContext(ctx, `SELECT id FROM workflow_runs WHERE parent_run_id = ? AND state NOT IN (?, ?, ?)`,
 		runID, workflow.RunCompleted, workflow.RunFailed, workflow.RunCancelled)
 	if err != nil {
 		return nil, fmt.Errorf("read child runs: %w", err)
@@ -342,7 +363,7 @@ func (s *Workflows) RemoveWorkflow(ctx context.Context, id string) error {
 
 const (
 	runColumns    = `id, workflow_id, state, input, error, created_at, updated_at, trigger_id, parent_run_id, depth`
-	runDetailCols = runColumns + `, version, engine`
+	runDetailCols = runColumns + `, version, engine, poked`
 	stepColumns   = `position, step_id, type, agent_id, state, execution_id, prompt, output, error, block, wake_at, child_run_id`
 	// stepTimes are kept by the database as steps are written, not given.
 	stepTimes = `, started_at, finished_at`
@@ -356,12 +377,21 @@ func scanRun(r row) (workflow.Run, error) {
 	return run, err
 }
 
+// scanListed reads a run as listRuns selects it, with how often it was poked.
+func scanListed(r row) (workflow.Run, error) {
+	var run workflow.Run
+	var created, updated int64
+	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID, &run.ParentRunID, &run.Depth, &run.Poked)
+	run.CreatedAt, run.UpdatedAt = fromNanos(created), fromNanos(updated)
+	return run, err
+}
+
 // scanRunDetail also reads the run's version and state.
 func scanRunDetail(r row) (workflow.Run, error) {
 	var run workflow.Run
 	var created, updated int64
 	var engine string
-	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID, &run.ParentRunID, &run.Depth, &run.Version, &engine)
+	err := r.Scan(&run.ID, &run.WorkflowID, &run.State, &run.Input, &run.Error, &created, &updated, &run.TriggerID, &run.ParentRunID, &run.Depth, &run.Version, &engine, &run.Poked)
 	if err != nil {
 		return run, err
 	}
@@ -404,10 +434,11 @@ func insertRun(ctx context.Context, db interface {
 	if err != nil {
 		return fmt.Errorf("encode run state: %w", err)
 	}
+	// A new run is due at once.
 	_, err = db.ExecContext(ctx,
-		`INSERT INTO workflow_runs (`+runColumns+`, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO workflow_runs (`+runColumns+`, engine, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		run.ID, run.WorkflowID, run.State, run.Input, run.Error, run.CreatedAt.UnixNano(), run.UpdatedAt.UnixNano(),
-		run.TriggerID, run.ParentRunID, run.Depth, string(engine))
+		run.TriggerID, run.ParentRunID, run.Depth, string(engine), dueNow)
 	if err != nil {
 		return fmt.Errorf("insert run: %w", err)
 	}
@@ -445,14 +476,14 @@ func (s *Workflows) GetRun(ctx context.Context, id string) (workflow.Run, []work
 }
 
 func (s *Workflows) listRuns(ctx context.Context, query string, args ...any) ([]workflow.Run, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+runColumns+` FROM workflow_runs `+query, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runColumns+`, poked FROM workflow_runs `+query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
 	}
 	defer rows.Close()
 	var out []workflow.Run
 	for rows.Next() {
-		run, err := scanRun(rows)
+		run, err := scanListed(rows)
 		if err != nil {
 			return nil, fmt.Errorf("read run: %w", err)
 		}
@@ -512,14 +543,25 @@ func (s *Workflows) Advance(ctx context.Context, a workflow.Advance) error {
 		return fmt.Errorf("encode run state: %w", err)
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		now := time.Now().UnixNano()
+		// A move made for a person (an answer, a decision, run again) makes
+		// the run due; the runner sets its own run's next time after a visit.
+		due := "due_at, poked = poked"
+		if a.Poke {
+			due = "1, poked = poked + 1"
+		}
 		err := changeOne(tx.ExecContext(ctx,
-			`UPDATE workflow_runs SET state = ?, error = ?, engine = ?, version = version + 1, updated_at = ?
+			`UPDATE workflow_runs SET state = ?, error = ?, engine = ?, version = version + 1, updated_at = ?, due_at = `+due+`
 			 WHERE id = ? AND state = ? AND version = ?`,
-			a.To, a.Error, string(engine), time.Now().UnixNano(), a.RunID, a.From, a.Version))
+			a.To, a.Error, string(engine), now, a.RunID, a.From, a.Version))
 		if err != nil {
 			return err
 		}
-		now := time.Now().UnixNano()
+		if a.To.Terminal() {
+			if err := pokeAfterEnd(ctx, tx, a.RunID); err != nil {
+				return err
+			}
+		}
 		for _, st := range a.Write {
 			var wake any
 			if !st.WakeAt.IsZero() {
@@ -760,4 +802,80 @@ func (s *Workflows) WorkflowNames(ctx context.Context, ids []string) (map[string
 		out[id], _, _ = strings.Cut(name, "~")
 	}
 	return out, rows.Err()
+}
+
+// dueNow is the due_at of a run to look at as soon as possible, on any clock.
+const dueNow = 1
+
+// pokeAfterEnd makes due what waits on a run that has ended: the run whose
+// workflow step started it, and the runs of the same workflow waiting their
+// turn behind it.
+func pokeAfterEnd(ctx context.Context, tx *sql.Tx, runID string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE workflow_runs SET due_at = ?1, poked = poked + 1
+		 WHERE state IN (?2, ?3) AND (
+		   id = (SELECT parent_run_id FROM workflow_runs WHERE id = ?4)
+		   OR (parent_run_id = '' AND NOT EXISTS (SELECT 1 FROM workflow_steps WHERE run_id = workflow_runs.id)
+		       AND workflow_id IN (SELECT w.id FROM workflows w JOIN workflows mine ON mine.name = w.name
+		                           JOIN workflow_runs ended ON ended.workflow_id = mine.id WHERE ended.id = ?4)))`,
+		dueNow, workflow.RunRunning, workflow.RunWaiting, runID)
+	if err != nil {
+		return fmt.Errorf("wake what waits on the run: %w", err)
+	}
+	return nil
+}
+
+// pokeWaitingOn makes due the runs whose running step waits on an execution,
+// when it ends. It is part of the execution's own transition.
+func pokeWaitingOn(ctx context.Context, tx *sql.Tx, executionID string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE workflow_runs SET due_at = ?, poked = poked + 1 WHERE state IN (?, ?)
+		 AND id IN (SELECT run_id FROM workflow_steps WHERE execution_id = ? AND state = ?)`,
+		dueNow, workflow.RunRunning, workflow.RunWaiting, executionID, workflow.StepRunning)
+	if err != nil {
+		return fmt.Errorf("wake the run waiting on the execution: %w", err)
+	}
+	return nil
+}
+
+// DueRuns returns the runs the runner should look at now, soonest first.
+func (s *Workflows) DueRuns(ctx context.Context, now time.Time, limit int) ([]workflow.Run, error) {
+	return s.listRuns(ctx, `WHERE due_at > 0 AND due_at <= ? AND state IN (?, ?) ORDER BY due_at LIMIT ?`,
+		now.UnixNano(), workflow.RunRunning, workflow.RunWaiting, limit)
+}
+
+// NextDue returns when the next run falls due, if one is waiting for a time.
+func (s *Workflows) NextDue(ctx context.Context) (time.Time, bool, error) {
+	var next sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT MIN(due_at) FROM workflow_runs WHERE due_at > 0 AND state IN (?, ?)`,
+		workflow.RunRunning, workflow.RunWaiting).Scan(&next)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read next due run: %w", err)
+	}
+	if !next.Valid {
+		return time.Time{}, false, nil
+	}
+	return fromNanos(next.Int64), true, nil
+}
+
+// SetDue sets when the runner should next look at a run, after a visit: the
+// earliest time one of its steps wakes (a sleep, a wait, a timeout, a retry),
+// or hint if sooner, or never (0) when it waits only on something that will
+// make it due. It changes nothing if the run was made due since it was read
+// (its poked count was seen), so that wake-up is kept.
+func (s *Workflows) SetDue(ctx context.Context, runID string, seen int64, hint time.Time) error {
+	var h int64
+	if !hint.IsZero() {
+		h = hint.UnixNano()
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE workflow_runs SET due_at = COALESCE((SELECT MIN(w) FROM (
+		     SELECT wake_at AS w FROM workflow_steps WHERE run_id = ?1 AND state IN (?2, ?3) AND wake_at > 0
+		     UNION ALL SELECT ?4 WHERE ?4 > 0)), 0)
+		 WHERE id = ?1 AND poked = ?5 AND state IN (?6, ?7)`,
+		runID, workflow.StepSleeping, workflow.StepWaiting, h, seen, workflow.RunRunning, workflow.RunWaiting)
+	if err != nil {
+		return fmt.Errorf("set when the run is due: %w", err)
+	}
+	return nil
 }

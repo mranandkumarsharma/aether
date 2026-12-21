@@ -143,6 +143,45 @@ A step that waits is settled on a later look: an execution that finished, a
 sleep whose time has come, or a person's answer, which is recorded by the API
 and picked up by the runner.
 
+### Which runs the runner looks at
+
+The runner reads a run only when something may have moved it on. Each run has
+a **due time** (`due_at`):
+
+-   **1 means now.** Whatever can move a run on sets it to 1 in its own
+    transaction: an execution the run waits on ending (inside the execution's
+    transition), a child run ending (its parent), a run ending (the runs of
+    the same workflow waiting their turn behind it), and a person answering,
+    deciding or running it again.
+-   **A time** means the earliest wake of one of its steps: a sleep, a file or
+    page wait's next look, a wait limit, a retry's pause, a time limit.
+-   **0** means not until one of those happens.
+
+A pass reads only the runs that are due (an indexed query, at most 500). After
+each visit it sets the run's next due time from its steps. That update applies
+only if nothing poked the run in the meantime (a `poked` counter, checked like
+the version), so a wake-up that arrives during a visit is never lost.
+
+The scheduler wakes the runner as soon as an execution stops, so the next step
+starts at once rather than at the next half-second tick. Once a minute the
+runner still reads every active run, as a safety net and to notice token limits
+while a run waits on a long execution. Definitions are compiled once per
+version and kept.
+
+Measured with `TestLoad` (the real runner, scheduler and database, with runs
+blocked inside an agent step waiting for an approval, and three-step runs that
+must finish):
+
+| Waiting / finishing | Before: all done, runs read a step | After |
+|---|---|---|
+| 200 / 50 | 1.33 s, 7.0 | 174 ms, 1.3 |
+| 1,000 / 50 | 1.36 s, 34.9 | 210 ms, 1.3 |
+| 3,000 / 100 | 1.25 s, 50.9 | 632 ms, 1.3 |
+
+Before, every change anywhere led to reading every active run, so the work grew
+with the number of waiting runs. Now it is about one read per step, whatever
+else is waiting. The test fails above two reads a step.
+
 ### Failure and recovery
 
 | Stopped while | Result |

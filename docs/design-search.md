@@ -74,7 +74,7 @@ The index sits behind a small interface (`Add`, `Remove`, `Search(query, k,
 filter)`), so a server like Qdrant could replace it later without changing
 the tool, the scanner or the API.
 
-## 3. Data model (migration `0025_search.sql`, in each account's database)
+## 3. Data model (migration `0026_search.sql`, in each account's database)
 
 ```sql
 -- A folder chosen for indexing, and how.

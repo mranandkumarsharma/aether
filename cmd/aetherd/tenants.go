@@ -110,6 +110,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	log := t.log.With("account", name)
 	sched := scheduler.New(engine, store, t.most, log)
 	flows := workflow.NewRunner(store, engine, sched.Wake, log)
+	sched.Finished = flows.Wake
 	flows.Look = pageLooker(store, runtime)
 	flows.FolderCheck = func(folder string) error {
 		g, err := t.grants(name)

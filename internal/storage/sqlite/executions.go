@@ -228,6 +228,10 @@ func transition(ctx context.Context, tx *sql.Tx, t execution.Transition) (execut
 		if err := closeInvocations(ctx, tx, t.ExecutionID, now); err != nil {
 			return out, err
 		}
+		// A workflow step waiting on this execution can go on.
+		if err := pokeWaitingOn(ctx, tx, t.ExecutionID); err != nil {
+			return out, err
+		}
 	}
 	if err := insertInvocations(ctx, tx, t.Invocations); err != nil {
 		return out, err

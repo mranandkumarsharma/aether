@@ -123,3 +123,30 @@ func TestWhatALaneMayHold(t *testing.T) {
 		}
 	}
 }
+
+func TestCancellingARunStopsEveryLane(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	id := e.start(t, "go", together("both",
+		lane("left", agentStep("l1", "echo", "left")),
+		lane("right", agentStep("r1", "echo", "right"))))
+	if err := e.runner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	queued, _ := e.store.ListExecutions(ctx, execution.StateQueued)
+	if len(queued) != 2 {
+		t.Fatalf("queued = %d, want one a lane", len(queued))
+	}
+	stopped, err := e.store.CancelRun(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stopped) != 2 {
+		t.Fatalf("cancelled %d executions, want both lanes'", len(stopped))
+	}
+	for _, x := range queued {
+		if got, _ := e.store.GetExecution(ctx, x.ID); got.State != execution.StateCancelled {
+			t.Errorf("execution %s is %s", x.ID, got.State)
+		}
+	}
+}

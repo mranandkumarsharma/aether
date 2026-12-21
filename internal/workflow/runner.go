@@ -37,6 +37,9 @@ type Advance struct {
 	Write []RunStep
 	// Starts are executions to create with the records.
 	Starts []Start
+	// Poke makes the run due at once: set for a move made for a person, such
+	// as an answer. The runner sets its runs' next time after each visit.
+	Poke bool
 	// Child, if set, is a run to create with the records; Children are more,
 	// for a parallel step.
 	Child    *Run
@@ -55,6 +58,11 @@ type Store interface {
 	GetRun(ctx context.Context, id string) (Run, []RunStep, error)
 	// ActiveRuns returns runs that the runner can advance.
 	ActiveRuns(ctx context.Context) ([]Run, error)
+	// DueRuns returns the runs to look at now, at most limit, soonest first.
+	DueRuns(ctx context.Context, now time.Time, limit int) ([]Run, error)
+	// SetDue sets when a run is next due after a visit, unless it was made due
+	// since it was read (seen): the earliest wake of its steps, or hint.
+	SetDue(ctx context.Context, runID string, seen int64, hint time.Time) error
 	// WaitingRuns returns runs waiting for a person, which are held to their
 	// limits but otherwise left alone.
 	WaitingRuns(ctx context.Context) ([]Run, error)
@@ -120,13 +128,21 @@ type Runner struct {
 	// trouble is the last problem each folder trigger had looking, so that one
 	// is recorded once rather than at every look.
 	trouble map[string]string
-	// seen is the store's change version at the last full pass, and full when
-	// that pass was: with nothing written since, only time can move a run on.
-	seen string
-	full time.Time
-	// wakeAt is the earliest time a sleeping step seen in the last full pass
-	// is due: a retry, a sleep, a file wait's next look.
+	// swept is when every active run was last read, the safety net under
+	// due times.
+	swept time.Time
+	// wakeAt is the earliest time the run being visited asked to be looked at
+	// again, apart from its steps' own wake times: a look at a page under way,
+	// a time limit.
 	wakeAt time.Time
+	// programs keeps definitions and their compiled programs by workflow ID,
+	// which never change: a version is a new ID.
+	programMu sync.Mutex
+	programs  map[string]compiled
+	// poked is the poke count of the run being visited, as last read, and
+	// visiting the run.
+	poked    int64
+	visiting Run
 	// Look reads a web page as an agent may, for a wait_url step; without it
 	// such a step fails. May be set only before Run.
 	Look func(ctx context.Context, agentID, url string) (string, error)
@@ -182,35 +198,12 @@ func (r *Runner) Tick(ctx context.Context) error {
 	if err := r.fireTimers(ctx); err != nil {
 		failures = append(failures, err)
 	}
-	// Reading every run is the costly part. Nothing written since the last
-	// full pass means nothing settled and nothing new started; only time can
-	// matter (a sleep, a file wait, a limit), so look again at most every
-	// idlePass meanwhile.
-	versioned, ok := r.store.(interface{ ChangeVersion() string })
-	if ok {
-		v := versioned.ChangeVersion()
-		due := r.full.Add(idlePass)
-		if !r.wakeAt.IsZero() && r.wakeAt.Before(due) {
-			due = r.wakeAt
-		}
-		if v == r.seen && r.now().Before(due) {
-			return errors.Join(failures...)
-		}
-		r.seen, r.full, r.wakeAt = v, r.now(), time.Time{}
-	}
-	runs, err := r.store.ActiveRuns(ctx)
-	if err == nil {
-		var waiting []Run
-		if waiting, err = r.store.WaitingRuns(ctx); err == nil {
-			runs = append(runs, waiting...)
-		}
-	}
+	runs, err := r.dueRuns(ctx)
 	if err != nil {
 		return errors.Join(append(failures, err)...)
 	}
 	for _, run := range runs {
-		// A conflict means someone cancelled or decided in the meantime.
-		if err := r.advance(ctx, run.ID); err != nil && !errors.Is(err, ErrConflict) {
+		if err := r.visit(ctx, run); err != nil {
 			failures = append(failures, fmt.Errorf("run %s: %w", run.ID, err))
 		}
 	}
@@ -234,7 +227,9 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 	if err != nil || (run.State != RunRunning && run.State != RunWaiting) {
 		return err
 	}
-	d, err := r.store.GetWorkflow(ctx, run.WorkflowID)
+	// What the visit saw includes every poke counted so far.
+	r.poked, r.visiting = run.Poked, run
+	d, p, err := r.program(ctx, run.WorkflowID)
 	if err != nil {
 		return err
 	}
@@ -255,7 +250,6 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 	if waits, err := r.waitsInLine(ctx, d, run, rows); err != nil || waits {
 		return err
 	}
-	p := Compile(d)
 	st := p.Resume(run, rows)
 	move := Advance{RunID: run.ID, Version: run.Version, From: RunRunning, To: RunRunning}
 	now := r.now().UTC()
@@ -637,15 +631,16 @@ func (r *Runner) finish(ctx context.Context, move Advance, st State, a Action) e
 // ended. Each is given this run's last answer. A chain stops at maxSubDepth,
 // so that workflows following each other cannot go on for ever.
 func (r *Runner) followers(ctx context.Context, move Advance) ([]Run, error) {
-	run, rows, err := r.store.GetRun(ctx, move.RunID)
-	if err != nil {
-		return nil, err
-	}
-	d, err := r.store.GetWorkflow(ctx, run.WorkflowID)
+	d, _, err := r.program(ctx, r.visiting.WorkflowID)
 	if err != nil {
 		return nil, err
 	}
 	all, err := r.store.Followers(ctx, d.Name)
+	if err != nil || len(all) == 0 {
+		// Most workflows have no follower: the run is not read again.
+		return nil, err
+	}
+	run, rows, err := r.store.GetRun(ctx, move.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -825,7 +820,7 @@ func decide(ctx context.Context, store Store, stepID string, approve bool, why s
 		if row.Type == StepAsk {
 			return fmt.Errorf("%w: step %q asks a question; answer it instead", ErrConflict, stepID)
 		}
-		move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning}
+		move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning, Poke: true}
 		if approve && row.Type == StepWaitURL {
 			// The watch begins: the runner looks at once, and its first look
 			// sets when the watch ends, by the runner's clock.
@@ -892,7 +887,7 @@ func Answer(ctx context.Context, store Store, runID, stepID, answer string) erro
 		}
 		row.State, row.Output = StepDone, answer
 		p.Settle(&st, stepID, row.Position)
-		return store.Advance(ctx, Advance{RunID: runID, Version: run.Version, From: RunWaiting, To: RunRunning,
+		return store.Advance(ctx, Advance{RunID: runID, Version: run.Version, From: RunWaiting, To: RunRunning, Poke: true,
 			Write: []RunStep{row}, Engine: st})
 	}
 	return fmt.Errorf("%w: step %q is not waiting for an answer", ErrConflict, stepID)
@@ -1057,10 +1052,6 @@ func (r *Runner) noteWake(t time.Time) {
 	}
 }
 
-// idlePass is the longest the runner goes without reading every run while
-// nothing is written.
-const idlePass = 2 * time.Second
-
 // missedAfter is how late a timer may fire and still count as on time: a
 // look at timers comes every few seconds.
 const missedAfter = time.Minute
@@ -1113,7 +1104,7 @@ func (r *Runner) waitedTooLong(ctx context.Context, run Run, rows []RunStep, d D
 			p := Compile(d)
 			st := p.Resume(run, rows)
 			row.State, row.Error = StepFailed, "no answer in time"
-			move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning, Write: []RunStep{row}}
+			move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning, Write: []RunStep{row}, Poke: true}
 			if a, stop := p.Fail(&st, row.ID, row.Error); stop {
 				move.To, move.Error = RunFailed, a.Text
 			}
@@ -1159,7 +1150,7 @@ func RunAgain(ctx context.Context, store Store, runID string) error {
 	}
 	top.At--
 	st.Failed, st.Open, st.Retries, st.Work, st.Lanes = "", nil, 0, 0, nil
-	return store.Advance(ctx, Advance{RunID: run.ID, Version: run.Version, From: RunFailed, To: RunRunning, Engine: st})
+	return store.Advance(ctx, Advance{RunID: run.ID, Version: run.Version, From: RunFailed, To: RunRunning, Engine: st, Poke: true})
 }
 
 // waitsInLine says whether a run of a one-at-a-time workflow has not begun and
@@ -1311,4 +1302,87 @@ func ApproverOf(ctx context.Context, store Store, runID, stepID string) (string,
 	}
 	s, _ := d.Step(stepID)
 	return s.Approver, nil
+}
+
+// sweepEvery is how often the runner reads every active run, whatever their
+// due times say: a safety net, and how token limits are noticed while a run
+// waits on a long execution.
+const sweepEvery = time.Minute
+
+// dueBatch is the most runs one pass looks at; the rest wait for the next.
+const dueBatch = 500
+
+// dueRuns returns the runs to look at now: those due, or, once a minute,
+// every active one.
+func (r *Runner) dueRuns(ctx context.Context) ([]Run, error) {
+	now := r.now()
+	if now.Sub(r.swept) < sweepEvery && !now.Before(r.swept) {
+		return r.store.DueRuns(ctx, now, dueBatch)
+	}
+	r.swept = now
+	runs, err := r.store.ActiveRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	waiting, err := r.store.WaitingRuns(ctx)
+	return append(runs, waiting...), err
+}
+
+// visit moves a run on as far as it can, then records when to look at it
+// next: the earliest wake of its steps or what the visit asked for, or never,
+// when it waits only on something that will make it due itself.
+func (r *Runner) visit(ctx context.Context, run Run) error {
+	r.wakeAt, r.poked = time.Time{}, run.Poked
+	err := r.advance(ctx, run.ID)
+	// A conflict means someone cancelled or decided in the meantime.
+	if err != nil && !errors.Is(err, ErrConflict) {
+		// Look again soon, not at once: a run that fails to move would spin.
+		r.wakeAt = r.now().Add(5 * time.Second)
+	}
+	if d, ok := r.cached(run.WorkflowID); ok && d.def.Limits.MaxMinutes > 0 {
+		r.noteWake(run.CreatedAt.Add(time.Duration(d.def.Limits.MaxMinutes) * time.Minute))
+	}
+	if serr := r.store.SetDue(ctx, run.ID, r.poked, r.wakeAt); serr != nil {
+		return serr
+	}
+	if errors.Is(err, ErrConflict) {
+		return nil
+	}
+	return err
+}
+
+// compiled is a definition and its program.
+type compiled struct {
+	def     Definition
+	program *Program
+}
+
+// maxPrograms bounds the cache of compiled programs.
+const maxPrograms = 256
+
+func (r *Runner) cached(workflowID string) (compiled, bool) {
+	r.programMu.Lock()
+	defer r.programMu.Unlock()
+	c, ok := r.programs[workflowID]
+	return c, ok
+}
+
+// program returns a run's definition and compiled program, read and compiled
+// once for each workflow version.
+func (r *Runner) program(ctx context.Context, workflowID string) (Definition, *Program, error) {
+	if c, ok := r.cached(workflowID); ok {
+		return c.def, c.program, nil
+	}
+	d, err := r.store.GetWorkflow(ctx, workflowID)
+	if err != nil {
+		return Definition{}, nil, err
+	}
+	c := compiled{def: d, program: Compile(d)}
+	r.programMu.Lock()
+	if r.programs == nil || len(r.programs) >= maxPrograms {
+		r.programs = map[string]compiled{}
+	}
+	r.programs[workflowID] = c
+	r.programMu.Unlock()
+	return c.def, c.program, nil
 }

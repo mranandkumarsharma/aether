@@ -167,6 +167,7 @@ func run(log *slog.Logger) error {
 	sched := scheduler.New(engine, store, *maxConcurrent, log)
 
 	flows := workflow.NewRunner(store, engine, sched.Wake, log)
+	sched.Finished = flows.Wake
 	flows.Look = pageLooker(store, toolRuntime)
 
 	listener, err := net.Listen("tcp", cfg.Addr)

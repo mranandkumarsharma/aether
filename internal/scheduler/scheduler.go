@@ -47,6 +47,10 @@ type Scheduler struct {
 	mu      sync.Mutex
 	running map[string]slot
 	wg      sync.WaitGroup
+
+	// Finished, when set, is told each time an execution stops running, so
+	// that a workflow waiting on it goes on at once. Set it before Run.
+	Finished func()
 }
 
 func New(engine Engine, queue Queue, maxConcurrent int, log *slog.Logger) *Scheduler {
@@ -161,6 +165,9 @@ func (s *Scheduler) run(ctx context.Context, cancel context.CancelFunc, executio
 	s.mu.Lock()
 	delete(s.running, executionID)
 	s.mu.Unlock()
+	if s.Finished != nil {
+		s.Finished()
+	}
 	// Waking after an error could spin on an execution that cannot start.
 	if err == nil {
 		s.Wake()

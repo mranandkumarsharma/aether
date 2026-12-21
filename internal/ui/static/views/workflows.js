@@ -774,6 +774,8 @@ async function showWorkflow(id, sub, workflows) {
     // The ID of an earlier version opens the workflow as it is now.
     let versions = [];
     try { versions = (await api("GET", "/v1/workflows/" + enc(id) + "/versions")).workflows; } catch { /* deleted */ }
+    // You may have gone elsewhere while that loaded: never pull you back.
+    if (route().view !== "workflows" || route().id !== id) return;
     const current = versions.length && workflows.find((w) => w.name === versions[0].name);
     if (current) {
       location.replace("#workflows/" + current.id + (sub ? "/" + sub : ""));
@@ -786,7 +788,7 @@ async function showWorkflow(id, sub, workflows) {
   const [{ runs }, { workflows: versions }] = await Promise.all([
     api("GET", "/v1/workflow-runs?summary=true&limit=100&workflow=" + enc(definition.name)),
     api("GET", "/v1/workflows/" + enc(id) + "/versions")]);
-  if (route().id !== id || (route().sub || "") !== (sub || "")) return;
+  if (route().view !== "workflows" || route().id !== id || (route().sub || "") !== (sub || "")) return;
   const last = runs[0];
   draw(detail, ["wf-view", tab, definition, runs.map((r) => [r.id, r.state, r.updated_at]), versions.map((v) => v.id)], () => el("div", { class: "page broad" },
     el("a", { class: "backlink", href: "#workflows" }, icon("back", 14), "All workflows"),
@@ -819,8 +821,9 @@ export async function showWorkflows(id) {
   if (!kinds) kinds = (await api("GET", "/v1/workflow-nodes")).nodes;
   // The address may have changed while this was loading, such as when a save
   // moves from "new" to the saved workflow. What was loaded is then stale, and
-  // using it would replace the draft that the new address shows.
-  if (route().id !== id) return;
+  // using it would replace the draft that the new address shows. Another
+  // screen may also have been opened meanwhile.
+  if (route().view !== "workflows" || route().id !== id) return;
   if (id === "" || id === "runs") {
     closePicker();
     // The runs of every workflow are in History now.

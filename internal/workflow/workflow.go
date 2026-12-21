@@ -275,6 +275,9 @@ type Run struct {
 	// Version counts the changes made to the run, so that two writers cannot
 	// both act on the same state.
 	Version int
+	// Poked counts what has made the run due, as read: the runner's update
+	// of when it is next due holds only if nothing has since.
+	Poked int64
 	// Engine is where the run is in its definition.
 	Engine State
 }

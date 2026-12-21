@@ -41,6 +41,7 @@ const usage = `usage:
   aether workflow run WORKFLOW_NAME INPUT
   aether workflow approve|deny RUN_ID STEP_ID
   aether workflow answer RUN_ID STEP_ID ANSWER
+  aether workflow retry RUN_ID
   aether workflow hook-secret WORKFLOW_NAME TRIGGER_ID
   aether memory list AGENT_NAME
   aether memory forget MEMORY_ID
@@ -87,6 +88,8 @@ func run(ctx context.Context, args []string) error {
 		return exportWorkflow(ctx, args[2])
 	case command == "workflow timers" && len(args) == 3:
 		return showTimers(ctx, args[2])
+	case command == "workflow retry" && len(args) == 3:
+		return retryRun(ctx, args[2])
 	case command == "workflow answer" && len(args) == 5:
 		return answerStep(ctx, args[2], args[3], args[4])
 	case command == "workflow hook-secret" && len(args) == 4:

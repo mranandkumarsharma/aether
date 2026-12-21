@@ -35,6 +35,9 @@ type State struct {
 	Work int `json:"work"`
 	// Retries is how many times the open step has been tried again.
 	Retries int `json:"retries,omitempty"`
+	// Failed is the step a run failed at, with no handler, so that it may be
+	// run again from there.
+	Failed string `json:"failed,omitempty"`
 }
 
 // Frame is one block being carried out.

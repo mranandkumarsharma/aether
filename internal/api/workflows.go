@@ -213,6 +213,7 @@ func (h *workflowAPI) routes() []route {
 		{"GET /v1/workflow-runs", h.listRuns, true},
 		{"GET /v1/workflow-runs/{id}", h.getRun, true},
 		{"POST /v1/workflow-runs/{id}/cancel", h.cancelRun, true},
+		{"POST /v1/workflow-runs/{id}/retry", h.retryRun, true},
 		{"POST /v1/workflow-runs/{id}/decision", h.decideRun, true},
 		{"POST /v1/workflow-runs/{id}/answer", h.answerRun, true},
 		{"POST /v1/workflows/{id}/hooks/{trigger}/secret", h.newHookSecret, false},
@@ -556,6 +557,17 @@ func (h *workflowAPI) cancelRun(w http.ResponseWriter, r *http.Request) {
 			h.log.Debug("cancel workflow step", "execution_id", executionID, "error", err)
 		}
 	}
+	h.writeRun(w, r, id)
+}
+
+// retryRun continues a failed run from the step it failed at.
+func (h *workflowAPI) retryRun(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := workflow.RunAgain(r.Context(), h.store, id); err != nil {
+		h.error(w, err)
+		return
+	}
+	h.runner.Wake()
 	h.writeRun(w, r, id)
 }
 

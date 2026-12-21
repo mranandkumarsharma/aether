@@ -475,7 +475,10 @@ async function showWorkflowRun(id, sub) {
     el("div", { class: "pagehead" }, el("h1", {}, run.name),
       pill(run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Open the workflow"),
-      !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel"))),
+      !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel")),
+      // A failed run may go on from its failed step, once what it needed is fixed.
+      run.state === "FAILED" && act(button([icon("retry", 14), " Run again from the failed step"], { class: "primary",
+        title: "The steps before it are not run again" }), async () => { done.delete(run.id); await api("POST", path + "/retry"); })),
     el("div", { class: "runmeta" },
       run.version ? el("span", {}, "Version " + run.version) : null,
       el("span", { class: "with-ico" }, icon(byIcon, 12), byWords),

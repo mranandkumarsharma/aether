@@ -598,6 +598,27 @@ def denied_branch(t):
     expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
     expect(page.locator(".flow .step").last).to_contain_text("echo: keep it as a draft")
 
+
+@section("a failed run goes on from its failed step")
+def run_again(t):
+    t.agents("echoer", "assistant")
+    t.call("PUT", "/v1/workflows", {"name": "loader", "steps": [
+        {"id": "first", "type": "agent", "agent": "echoer", "input": "warm up"},
+        {"id": "load", "type": "tool", "agent": "assistant", "tool": "read_file", "arguments": {"path": "work/later.txt"}},
+        {"id": "after", "type": "agent", "agent": "echoer", "input": "it says {{steps.load.output}}"}]})
+    page, base, api = t.page, t.base, t.api
+    flow = api("/v1/workflows")["workflows"][0]
+    run = t.call("POST", "/v1/workflows/" + flow["id"] + "/runs", {"input": "go"})
+    page.goto(base + "#workflows/" + run["id"])
+    expect(page.locator(".pagehead .pill").first).to_have_text("Failed", timeout=15000)
+    # The cause is fixed; the run goes on from there.
+    open(t.work + "/later.txt", "w").write("hello")
+    page.get_by_role("button", name="Run again from the failed step").click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=15000)
+    expect(page.locator(".flow .step").last).to_contain_text("echo: it says hello")
+    steps = [s["id"] + ":" + s["state"] for s in t.api("/v1/workflow-runs/" + run["id"])["steps"]]
+    assert steps == ["first:DONE", "load:FAILED", "load:DONE", "after:DONE"], steps
+
 @section("a switch sends the run down the matching case")
 def section_14(t):
     t.agents("echoer")

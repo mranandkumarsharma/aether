@@ -149,6 +149,20 @@ func answerStep(ctx context.Context, runID, step, answer string) error {
 	return c.do(ctx, http.MethodPost, path, api.StepAnswerRequest{Step: step, Answer: answer}, &run)
 }
 
+// retryRun continues a failed run from the step it failed at.
+func retryRun(ctx context.Context, runID string) error {
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	var run api.WorkflowRun
+	if err := c.do(ctx, http.MethodPost, "/v1/workflow-runs/"+url.PathEscape(runID)+"/retry", nil, &run); err != nil {
+		return err
+	}
+	fmt.Printf("%s\t%s\n", run.ID, run.State)
+	return nil
+}
+
 // newHookSecret makes a new secret for a webhook trigger and prints it, once,
 // with how to call the webhook. The old secret stops working.
 func newHookSecret(ctx context.Context, name, trigger string) error {

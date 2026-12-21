@@ -53,6 +53,11 @@ class WorkflowRun:
         """Stops the run, and what it started."""
         return self._client.request("POST", self._path + "/cancel")
 
+    def run_again(self):
+        """Continues a failed run from the step it failed at, such as after
+        fixing what that step needed. The steps before it are not run again."""
+        return self._client.request("POST", self._path + "/retry")
+
     def answer(self, step_id, answer):
         """Answers an ask step."""
         return self._client.request("POST", self._path + "/answer", {"step": step_id, "answer": answer})

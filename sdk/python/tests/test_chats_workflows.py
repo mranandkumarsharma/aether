@@ -58,3 +58,14 @@ def test_a_workflow_runs_asks_and_approves(daemon):
     # A denied approval fails the run.
     with pytest.raises(ExecutionFailed):
         flow.run("v4", on_ask=lambda step: "no", on_approval=lambda a: False, timeout=30)
+
+
+def test_only_a_failed_run_goes_again(daemon):
+    from aether import AetherError
+    Agent("echoer", "fake:echo", client=daemon.client).register()
+    flow = Workflow.save({"name": "once", "steps": [{"id": "a", "type": "agent", "agent": "echoer", "input": "{{input}}"}]},
+                         client=daemon.client)
+    run = flow.start("x")
+    run.wait(timeout=30)
+    with pytest.raises(AetherError, match="only a failed run"):
+        run.run_again()

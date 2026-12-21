@@ -461,6 +461,7 @@ func (r *Runner) finish(ctx context.Context, move Advance, st State, a Action) e
 	move.Engine, move.To = st, RunCompleted
 	if a.Kind == ActionFail {
 		move.To, move.Error = RunFailed, a.Text
+		move.Engine.Failed = a.StepID
 	}
 	// Workflows that follow this one start in the same transaction, so that
 	// none is lost if Aether stops in between.
@@ -955,4 +956,38 @@ func (r *Runner) waitedTooLong(ctx context.Context, run Run, rows []RunStep, d D
 		return err
 	}
 	return nil
+}
+
+// RunAgain continues a failed run from the step it failed at: that step runs
+// again, with what the steps before it did kept, and the failed try stays in
+// the run's history. It is for a run that failed at a step of its own, such as
+// after fixing what the step needed; a run stopped over a limit, or failed
+// anywhere else, is started afresh instead.
+func RunAgain(ctx context.Context, store Store, runID string) error {
+	run, _, err := store.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.State != RunFailed {
+		return fmt.Errorf("%w: only a failed run can be run again, and this one is %s", ErrConflict, run.State)
+	}
+	d, err := store.GetWorkflow(ctx, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	p := Compile(d)
+	st := run.Engine
+	failed := st.Failed
+	if failed == "" || st.Stack == nil {
+		return fmt.Errorf("%w: this run did not fail at one of its steps; start a new run", ErrConflict)
+	}
+	// The step failed just after it was taken from its block: step back.
+	top := &st.Stack[len(st.Stack)-1]
+	block := p.blocks[top.Block]
+	if top.Block != p.where[failed] || top.At < 1 || top.At > len(block) || block[top.At-1].ID != failed {
+		return fmt.Errorf("%w: this run cannot go on from %s; start a new run", ErrConflict, failed)
+	}
+	top.At--
+	st.Failed, st.Open, st.Retries, st.Work = "", nil, 0, 0
+	return store.Advance(ctx, Advance{RunID: run.ID, Version: run.Version, From: RunFailed, To: RunRunning, Engine: st})
 }

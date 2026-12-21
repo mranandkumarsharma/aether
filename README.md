@@ -316,6 +316,27 @@ step), and `{{vars.NAME}}`.
 
 See [docs/design-workflows.md](docs/design-workflows.md) for how it works.
 
+### Chats and workflows from Python
+
+```python
+from aether import Agent, Chat, Workflow
+
+helper = Agent("helper", "groq:llama-3.3-70b-versatile", instructions="Be brief.")
+chat, first = Chat.start(helper, "My name is Ana.")
+first.wait()
+print(chat.ask("What is my name?").output)
+chat.delete(forget=True)  # also forgets what it saved with remember
+
+flow = Workflow.get("daily-report")
+run = flow.run("today", on_ask=lambda step: "yes")
+print(run["steps"][-1]["output"])
+```
+
+`Workflow.save(definition)` saves one from plain data, as `aether workflow export`
+writes it. `run.wait()` asks in the terminal for questions and approvals unless
+`on_ask` and `on_approval` answer them; returning `None` leaves the run waiting
+and raises `ApprovalRequired`.
+
 ## Skills
 
 Give an agent skills with `-tools`, plus the setting each one needs. Python:

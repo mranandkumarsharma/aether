@@ -122,7 +122,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	one.server = &api.Server{
 		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Models: t.models, Tools: runtime, Log: log,
 		Stop: t.ctx.Done(), Workflows: flows, Address: t.address, Sessions: t.sessions, Accounts: t.people,
-		Account: name, PublicURL: t.publicURL, TLS: t.tls, Audit: t.trail,
+		Account: name, PublicURL: t.publicURL, TLS: t.tls, Audit: t.trail, CaseStore: openCaseStore,
 	}
 	work, stop := context.WithCancel(t.ctx)
 	one.stop = stop

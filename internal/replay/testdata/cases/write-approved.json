@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "name": "write-approved",
+  "made": "2026-12-21T21:55:25.743631Z",
+  "agent": {
+    "name": "worker",
+    "model": "fake:call-write_file",
+    "instructions": "Be brief.",
+    "tools": [
+      "write_file"
+    ]
+  },
+  "input": "{\"content\":\"hello\",\"path\":\"work/out.txt\"}",
+  "tools": [
+    {
+      "definition": {
+        "Name": "write_file",
+        "Description": "Create a text file, or replace all of it. Its folder must exist. Available folders: work. Call it directly; the user approves before anything happens.",
+        "Parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "description": "Complete new contents.",
+              "type": "string"
+            },
+            "path": {
+              "description": "Such as \"drafts/note.md\".",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "type": "object"
+        }
+      },
+      "version": "1",
+      "read_only": false,
+      "needs_approval": true
+    }
+  ],
+  "turns": [
+    {
+      "response": {
+        "text": "",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "name": "write_file",
+            "arguments": "{\"content\":\"hello\",\"path\":\"work/out.txt\"}"
+          }
+        ],
+        "finish_reason": "tool_calls",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "calls": [
+        {
+          "name": "write_file",
+          "arguments": "{\"content\":\"hello\",\"path\":\"work/out.txt\"}",
+          "state": "SUCCEEDED",
+          "output": "wrote 5 bytes to work/out.txt"
+        }
+      ]
+    },
+    {
+      "response": {
+        "text": "wrote 5 bytes to work/out.txt",
+        "finish_reason": "stop",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      }
+    }
+  ],
+  "result": {
+    "state": "COMPLETED",
+    "output": "wrote 5 bytes to work/out.txt"
+  }
+}

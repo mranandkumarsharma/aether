@@ -1,6 +1,7 @@
 package api
 
 import (
+	"aether/internal/replay"
 	"context"
 	"encoding/json"
 	"io"
@@ -45,6 +46,7 @@ func newServer(t *testing.T) *Server {
 	return &Server{
 		Store: store, Engine: engine, Scheduler: noopScheduler{engine},
 		Providers: providers, Tools: runtime, Token: "secret", Sessions: ui.NewSessions(), Workflows: noopScheduler{engine}, Address: "127.0.0.1:7878", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		CaseStore: func(ctx context.Context, path string) (replay.Store, error) { return sqlite.Open(ctx, path) },
 	}
 }
 

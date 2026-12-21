@@ -13,6 +13,8 @@ import { cleanupCard } from "../parts/cleanup.js";
 import { icon } from "../parts/icons.js";
 import { historySearch } from "../parts/search.js";
 import { compact, duration, fact, idWithCopy, pageTitle, sideCard, tickElapsed, tookOrGoing } from "../parts/activity.js";
+import { models } from "../parts/models.js";
+import { download } from "../parts/portable.js";
 
 // Where a run came from: a chat, a workflow run, or on its own. A run that is
 // part of a chat or a workflow is looked at there, where it makes sense.
@@ -217,12 +219,45 @@ async function follow(id) {
   if (following === id) following = "";
 }
 
+// What replaying a run showed, by run, kept across redraws.
+const replays = new Map();
+
+// replayCard turns a finished run into a test case: replay it with its
+// recorded answers and tool results, save it to check later with
+// "aether case check", or try it with another model. Nothing is run again.
+function replayCard(run, choices) {
+  const path = "/v1/executions/" + enc(run.id);
+  const result = replays.get(run.id);
+  const pick = el("select", { "aria-label": "Try with model" }, el("option", { value: "" }, "Another model…"),
+    choices.filter((m) => m.ready).map((m) => el("option", { value: m.id }, m.label)));
+  const go = async (model) => {
+    const c = await api("GET", path + "/case");
+    const out = await api("POST", "/v1/replay", model ? { case: c, model } : { case: c });
+    replays.set(run.id, { model, out });
+  };
+  return el("section", { class: "card replay" },
+    el("h2", {}, "Test case"),
+    el("p", { class: "muted" }, "Replays use what this run recorded: the model's answers and each tool's result. Nothing is read, changed or sent again."),
+    el("div", { class: "actions" },
+      act(button("Replay"), () => go("")),
+      act(button("Save as test case"), async () => download("case-" + run.id + ".json", await api("GET", path + "/case"))),
+      pick, act(button("Try"), () => { if (!pick.value) throw new Error("Choose a model to try."); return go(pick.value); })),
+    result && el("div", { class: "replayout " + (result.model ? "" : result.out.same ? "ok" : "bad") },
+      el("strong", {}, result.model ? "With " + result.model + ": ended " + result.out.result.state.toLowerCase()
+        : result.out.same ? "Replays the same" : "Replays differently"),
+      el("span", { class: "muted" }, " · " + result.out.answers + (result.out.answers === 1 ? " answer, " : " answers, ")
+        + (result.out.calls || []).length + " tool calls, " + result.out.took),
+      (result.out.differences || []).length > 0 && el("ul", {}, result.out.differences.map((d) => el("li", {}, d))),
+      result.model && (result.out.calls || []).length > 0 && el("ul", {}, result.out.calls.map((c) => el("li", {}, toolWords(c.name) + ": " + c.state.toLowerCase()))),
+      result.model && el("pre", {}, result.out.result.output || result.out.result.error)));
+}
+
 async function showRun(id, all) {
   const path = "/v1/executions/" + enc(id);
-  const { run, calls, approvals, events } = await readRun(id);
+  const [{ run, calls, approvals, events }, choices] = await Promise.all([readRun(id), models().catch(() => [])]);
   if (partial.id !== id || run.state !== "WAITING_FOR_MODEL") partial = { id, text: "" };
   const agent = all.find((a) => a.id === run.agent_id);
-  draw(detail, [run, calls, approvals, events.length], () => el("div", { class: "page broad" },
+  draw(detail, [run, calls, approvals, events.length, replays.get(id), choices.map((m) => [m.id, m.ready])], () => el("div", { class: "page broad" },
     el("a", { class: "backlink", href: "#runs" }, icon("back", 14), "History"),
     el("div", { class: "pagehead" },
       el("h1", {}, agentNames.get(run.agent_id) || "Run"), pill(run.state), el("span", { class: "grow" }),
@@ -249,6 +284,7 @@ async function showRun(id, all) {
     BUSY.includes(run.state) && el("div", { id: "partial" }, partial.text ? answerCard(partial.text) : null),
     run.output && answerCard(run.output),
     run.error && el("div", { class: "card" }, el("h2", {}, "It did not finish"), el("pre", {}, run.error)),
+    finished(run.state) && replayCard(run, choices),
     folding(run.id + "-events", { class: "more" }, "Technical details",
       el("div", { class: "muted" }, run.id + " · " + new Date(run.created_at).toLocaleString()),
       el("table", { class: "events" }, events.map((e) => el("tr", {},

@@ -1560,6 +1560,29 @@ def asked_across(t):
     expect(page.get_by_role("heading", name="Workflows", exact=True)).to_be_visible()
     expect(page.locator(".wfrow")).to_have_count(0)
 
+
+@section("a finished run replays, saves as a test case, and tries another model")
+def replay_a_run(t):
+    t.agents("echoer")
+    page = t.page
+    t.run("echoer", "say hi")
+    expect(page.locator(".pagehead .pill")).to_have_text("Done", timeout=10000)
+    card = page.locator(".card.replay")
+    card.get_by_role("button", name="Replay").click()
+    expect(card.locator(".replayout")).to_contain_text("Replays the same")
+    expect(card.locator(".replayout")).to_contain_text("1 answer, 0 tool calls")
+    with page.expect_download() as download:
+        card.get_by_role("button", name="Save as test case").click()
+    saved = pathlib.Path(tempfile.mkdtemp()) / download.value.suggested_filename
+    download.value.save_as(saved)
+    case = json.loads(saved.read_text())
+    assert case["input"] == "say hi" and case["result"]["output"] == "echo: say hi" and len(case["turns"]) == 1, case
+    # Another model, with the recorded tool results.
+    card.get_by_label("Try with model").select_option("test:instructions")
+    card.get_by_role("button", name="Try").click()
+    expect(card.locator(".replayout")).to_contain_text("With test:instructions: ended completed")
+    expect(card.locator(".replayout pre")).to_have_text("x")
+
 @section("the audit log shows who did what")
 def section_26(t):
     grants_a_folder(t)
@@ -1646,7 +1669,7 @@ def check(p, url, work, name, fn):
                                                                      or ("409" in m.text and "/v1/chats/" in m.location.get("url", "")))
         page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console in '{name}': {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
-        page.route(re.compile(r".*/v1/(agents|executions|models|chats).*"), show_test_models)
+        page.route(re.compile(r".*/v1/(agents|executions|models|chats|replay).*"), show_test_models)
         page.goto(url)
         # The page opens on Home once signed in.
         expect(page).to_have_url(re.compile(r"#home$"))

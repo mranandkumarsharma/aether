@@ -183,6 +183,35 @@ A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 Runs fixed tasks against each agent and reports pass rate, latency and tokens.
 It never approves anything. See [docs/evals.md](docs/evals.md).
 
+## Test cases from real runs
+
+A model answers differently each time, so a run that went wrong cannot simply
+be repeated. Aether already keeps every answer the model gave and every result
+a tool returned, so any finished run can become a test case:
+
+```bash
+./bin/aether case save EXECUTION_ID bug-123.json
+./bin/aether case check bug-123.json cases/
+./bin/aether case try bug-123.json gemini:gemini-2.5-flash
+```
+
+-   **Nothing runs again.** `check` has the daemon replay the run with its
+    recorded answers and tool results, in a database of its own that is then
+    removed. No file
+    is read or changed, no site is reached, no model is asked.
+-   **It says what changed.** If Aether's agent loop now does anything
+    differently (another tool call, another answer, another ending), `check`
+    lists the differences and exits with an error, so a folder of cases works
+    as a regression suite in CI. The saved cases in
+    `internal/replay/testdata/cases` run with `go test`.
+-   **"What if" with another model.** `try` gives the same task to another
+    model, with the tools returning what they returned before. A call the
+    first run never made is refused, not run.
+-   **On the page.** A finished run's page has Replay, Save as test case, and
+    Try with another model.
+-   **Privacy.** A case holds what the run read and wrote, so it is saved
+    readable only by you.
+
 ## Web page
 
 `./scripts/start.sh`, or `./bin/aether ui` with Aether already running.

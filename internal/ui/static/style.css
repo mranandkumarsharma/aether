@@ -810,3 +810,8 @@ ol.steps { padding-left:20px; margin:8px 0 12px; } ol.steps li { margin:6px 0; }
   display:flex; gap:12px; align-items:center; justify-content:space-between; padding:6px 16px; font-size:13px;
   background:color-mix(in srgb, var(--warn, #b7791f) 14%, var(--panel)); border-bottom:1px solid var(--line); }
 body.viewing-other #detail { margin-top:40px; height:calc(100vh - 40px); }
+.replayout { margin-top:12px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); }
+.replayout.ok { border-color:color-mix(in srgb, var(--ok, #2f855a) 45%, var(--line)); }
+.replayout.bad { border-color:color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.replayout ul { margin:8px 0 0; padding-left:18px; }
+.card.replay .actions { flex-wrap:wrap; gap:8px; }

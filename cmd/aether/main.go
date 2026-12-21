@@ -21,6 +21,9 @@ const usage = `usage:
   aether agent remove NAME
   aether run AGENT_NAME INPUT
   aether eval [-agent NAME ...] [-repeat N] [-json FILE] SUITE.json
+  aether case save EXECUTION_ID [FILE.json]
+  aether case check FILE.json|FOLDER ...
+  aether case try FILE.json PROVIDER:MODEL
   aether ui [-print] [-admin]
   aether doctor
   aether user list
@@ -104,6 +107,8 @@ func run(ctx context.Context, args []string) error {
 		return decideStep(ctx, args[2], args[3], args[1])
 	case len(args) == 1 && args[0] == "doctor":
 		return doctor(ctx, os.Stdout)
+	case len(args) >= 1 && args[0] == "case":
+		return runCase(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "eval":
 		return runEval(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "ui":

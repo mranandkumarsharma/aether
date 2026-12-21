@@ -1,6 +1,7 @@
 package api
 
 import (
+	"aether/internal/replay"
 	"context"
 	"errors"
 	"net/http"
@@ -45,8 +46,12 @@ func (s *Server) routes() []route {
 		trail := &auditAPI{replier: reply, log: s.Audit}
 		chats := &chatAPI{replier: reply, store: s.Store, engine: s.Engine, scheduler: s.Scheduler}
 		models := &modelAPI{replier: reply, models: s.Models}
+		var cases []route
+		if source, ok := s.Store.(replay.Source); ok {
+			cases = (&replayAPI{replier: reply, store: source, tools: s.Tools, providers: s.Providers, open: s.CaseStore}).routes()
+		}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
-			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(), chats.routes(), models.routes(),
+			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(), chats.routes(), models.routes(), cases,
 			[]route{{"POST /v1/ui/codes", s.newCode, false}})
 	})
 	return s.table

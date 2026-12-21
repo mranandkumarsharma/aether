@@ -3,6 +3,7 @@
 package api
 
 import (
+	"aether/internal/replay"
 	"context"
 	"errors"
 	"log/slog"
@@ -99,6 +100,9 @@ type Server struct {
 	// Audit, when set, records what people and agents do. Every account's
 	// server shares one.
 	Audit Auditor
+	// CaseStore, when set, opens the database a replay runs in; without it
+	// runs can become test cases but not be replayed.
+	CaseStore replay.Opener
 
 	// The features are built once, so that every handler shares their state.
 	build   sync.Once

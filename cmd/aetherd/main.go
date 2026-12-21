@@ -2,6 +2,7 @@
 package main
 
 import (
+	"aether/internal/replay"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -197,7 +198,7 @@ func run(log *slog.Logger) error {
 		// Event streams end when shutdown begins.
 		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,
-		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail,
+		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail, CaseStore: openCaseStore,
 	}
 	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())
@@ -300,4 +301,9 @@ func pageLooker(store interface {
 		}
 		return runtime.LookAt(ctx, a, url)
 	}
+}
+
+// openCaseStore opens the database a replay runs in.
+func openCaseStore(ctx context.Context, path string) (replay.Store, error) {
+	return sqlite.Open(ctx, path)
 }

@@ -302,6 +302,8 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | Method and path                      | Request body                      | Success             |
 | ------------------------------------ | --------------------------------- | ------------------- |
 | `GET /v1/health`                     |                                   | `200` `{"status"}`  |
+| `GET /v1/executions/{id}/case`       |                                   | `200` a test case: `{version, made, agent, input, tools, turns: [{response, calls}], result}`; `409` if the run has not ended |
+| `POST /v1/replay`                    | `{case, model?}`                  | `200` `{same, differences, result, calls, answers, took}`: the case replayed with its recorded answers and tool results in a database of its own, or with `model` given the same task (tools still return recorded results; a call not in the case is refused). Nothing is run. |
 | `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?, python_tools?}` | `201` Agent |
 | `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
 | `POST /v1/backups`                   | `{path}`, absolute and not yet a file | `201` `{path}` |

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "name": "tool-fails",
+  "made": "2026-12-21T21:55:25.763057Z",
+  "agent": {
+    "name": "worker",
+    "model": "fake:call-read_file",
+    "instructions": "Be brief.",
+    "tools": [
+      "read_file"
+    ]
+  },
+  "input": "{\"path\":\"work/missing.txt\"}",
+  "tools": [
+    {
+      "definition": {
+        "Name": "read_file",
+        "Description": "Read part of a text file. Available folders: work.",
+        "Parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "offset": {
+              "description": "Starting byte; default 0.",
+              "type": "integer"
+            },
+            "path": {
+              "description": "Such as \"docs/readme.md\".",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      },
+      "version": "1",
+      "read_only": true,
+      "needs_approval": false
+    }
+  ],
+  "turns": [
+    {
+      "response": {
+        "text": "",
+        "tool_calls": [
+          {
+            "id": "call_1",
+            "name": "read_file",
+            "arguments": "{\"path\":\"work/missing.txt\"}"
+          }
+        ],
+        "finish_reason": "tool_calls",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      },
+      "calls": [
+        {
+          "name": "read_file",
+          "arguments": "{\"path\":\"work/missing.txt\"}",
+          "state": "FAILED",
+          "error": "no such file or folder"
+        }
+      ]
+    },
+    {
+      "response": {
+        "text": "error: no such file or folder",
+        "finish_reason": "stop",
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      }
+    }
+  ],
+  "result": {
+    "state": "COMPLETED",
+    "output": "error: no such file or folder"
+  }
+}

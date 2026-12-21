@@ -19,8 +19,8 @@ import (
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
 	"cmd/aetherd": "accounts agent api attention audit config execution inference inference/fake inference/gemini inference/groq " +
-		"scheduler security storage/sqlite tools tools/notify ui workflow",
-	"cmd/aether": "agent api config mcp security golang.org/x/sys/unix",
+		"replay scheduler security storage/sqlite tools tools/notify ui workflow",
+	"cmd/aether": "agent api config mcp replay security golang.org/x/sys/unix",
 
 	// Types with no dependencies of their own.
 	"internal/id":       "",
@@ -41,6 +41,8 @@ var modules = map[string]string{
 	// Tells a person that something is waiting. It reads what the store holds.
 	"internal/attention": "execution workflow",
 	"internal/workflow":  "agent execution id text",
+	// Replays a recorded run, in a database it is given, with recorded results.
+	"internal/replay": "agent execution inference",
 
 	// Model providers. They never see tools or storage.
 	"internal/inference/httpapi":       "",
@@ -79,7 +81,7 @@ var modules = map[string]string{
 	"internal/registry": "agent inference",
 
 	// Delivery. It reaches tools and storage only through its own interfaces.
-	"internal/api": "accounts agent audit execution inference mcp memory registry security ui workflow",
+	"internal/api": "accounts agent audit execution inference mcp memory registry replay security ui workflow",
 	"internal/ui":  "",
 }
 

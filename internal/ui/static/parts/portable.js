@@ -19,8 +19,13 @@ export function exportable(definition) {
 
 // saveFile offers a workflow to be saved as name.json.
 export function saveFile(definition) {
-  const blob = new Blob([JSON.stringify(exportable(definition), null, 2) + "\n"], { type: "application/json" });
-  const link = el("a", { href: URL.createObjectURL(blob), download: definition.name + ".json" });
+  download(definition.name + ".json", exportable(definition));
+}
+
+// download saves a value as a JSON file in the browser's downloads.
+export function download(name, value) {
+  const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], { type: "application/json" });
+  const link = el("a", { href: URL.createObjectURL(blob), download: name });
   document.body.append(link);
   link.click();
   link.remove();

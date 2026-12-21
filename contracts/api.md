@@ -341,6 +341,10 @@ to the agent's instructions, at most 4,000 characters).
 -   `DELETE /v1/chats/{id}`: deletes the chat and every turn, with their
     events, tool calls, and approvals; `200` `{status: "deleted"}`. `409` while
     a turn is unfinished or waiting for a person (stop it or answer it first).
+    With `?forget=true` it also deletes what the chat's turns saved with
+    `remember`, in the same transaction.
+-   `GET /v1/chats/{id}/memories`: `{memories}`, what the chat's turns saved to
+    the agent's memory (each `{id, text, created_at}`), oldest first.
 
 Follow a turn with `GET /v1/executions/{id}`, `/partial`, `/tool-invocations`
 and `/approvals`, as for any run.

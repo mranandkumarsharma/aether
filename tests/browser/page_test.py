@@ -232,6 +232,17 @@ def section_6(t):
     page.get_by_role("button", name="Approve").click()
     expect(page.locator(".msg.theirs .bubble").last).to_be_visible()
     expect(page.get_by_role("button", name="Approve")).to_have_count(0)
+    # Deleting the chat offers to forget what it saved; the test says yes.
+    noter = next(a for a in t.api("/v1/agents")["agents"] if a["name"] == "noter")
+    memories = lambda: t.api("/v1/agents/" + noter["id"] + "/memories")["memories"]
+    assert [m["text"] for m in memories()] == ["the user is Ana"], memories()
+    asked = []
+    page.on("dialog", lambda d: asked.append(d.message))
+    page.get_by_role("button", name="Delete this chat").click()
+    expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
+    expect(page.locator("#list .item")).to_have_count(0)
+    assert len(asked) == 2 and "the user is Ana" in asked[1], asked
+    assert memories() == [], memories()
 
 
 @section("History: one timeline, one search, a chip for each kind")

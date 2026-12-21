@@ -293,10 +293,16 @@ export async function showChat(id) {
   remove.disabled = busy;
   act(remove, async () => {
     if (!window.confirm("Delete the chat " + (chat.title || "Untitled") + " and all its messages? This cannot be undone.")) return;
+    // What the chat saved to the agent's memory outlives it, unless you say.
+    const { memories } = await api("GET", "/v1/chats/" + enc(chat.id) + "/memories");
+    const n = memories.length;
+    const forget = n > 0 && window.confirm("In this chat, " + name + " saved " + (n === 1 ? "1 thing" : n + " things") + " to its memory:\n\n"
+      + memories.slice(0, 8).map((m) => "• " + m.text.slice(0, 120)).join("\n") + (n > 8 ? "\n…" : "")
+      + "\n\nForget " + (n === 1 ? "it" : "them") + " too? OK forgets; Cancel keeps " + (n === 1 ? "it" : "them") + ".");
     // Away first, so that a redraw the delete sets off never asks for it.
     location.hash = "chat";
     try {
-      await api("DELETE", "/v1/chats/" + enc(chat.id));
+      await api("DELETE", "/v1/chats/" + enc(chat.id) + (forget ? "?forget=true" : ""));
     } catch (error) {
       location.hash = "chat/" + chat.id;
       throw error;

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"aether/internal/execution"
+	"aether/internal/memory"
 )
 
 const sessionColumns = `id, agent_id, created_at, chat, title, model, notes, updated_at, archived`
@@ -110,10 +111,35 @@ func (s *Executions) AddTurn(ctx context.Context, x execution.Execution) error {
 	})
 }
 
+// savedBy selects the IDs of the tool calls a chat's turns made. A memory's ID
+// is the ID of the remember call that saved it, so these find what the chat saved.
+const savedBy = `SELECT id FROM tool_invocations WHERE execution_id IN (SELECT id FROM executions WHERE session_id = ?)`
+
+// ChatMemories returns what the turns of a chat saved to memory, oldest first.
+func (s *Executions) ChatMemories(ctx context.Context, id string) ([]memory.Memory, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, text, created_at FROM memories WHERE id IN (`+savedBy+`) ORDER BY created_at, id`, id)
+	if err != nil {
+		return nil, fmt.Errorf("read chat memories: %w", err)
+	}
+	defer rows.Close()
+	out := []memory.Memory{}
+	for rows.Next() {
+		var m memory.Memory
+		var at int64
+		if err := rows.Scan(&m.ID, &m.Text, &at); err != nil {
+			return nil, fmt.Errorf("read chat memory: %w", err)
+		}
+		m.CreatedAt = fromNanos(at)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // DeleteChat removes a chat and every turn of it, with their events, tool
-// calls, and approvals. It refuses while a turn has not finished, since the
-// engine may still be at work on it or a person may still have to decide.
-func (s *Executions) DeleteChat(ctx context.Context, id string) error {
+// calls, and approvals; with forget, also what its turns saved to memory. It
+// refuses while a turn has not finished, since the engine may still be at work
+// on it or a person may still have to decide.
+func (s *Executions) DeleteChat(ctx context.Context, id string, forget bool) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var chat bool
 		if err := tx.QueryRowContext(ctx, `SELECT chat FROM sessions WHERE id = ?`, id).Scan(&chat); errors.Is(err, sql.ErrNoRows) || (err == nil && !chat) {
@@ -128,6 +154,12 @@ func (s *Executions) DeleteChat(ctx context.Context, id string) error {
 		}
 		if open > 0 {
 			return fmt.Errorf("%w: a turn has not finished; stop it or answer it first", execution.ErrConflict)
+		}
+		if forget {
+			// Before the tool calls that name them are gone.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id IN (`+savedBy+`)`, id); err != nil {
+				return fmt.Errorf("forget chat memories: %w", err)
+			}
 		}
 		const turns = `SELECT id FROM executions WHERE session_id = ?`
 		// Rows that refer to others go first.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"aether/internal/execution"
+	"aether/internal/memory"
 )
 
 // chatStore is what chats need.
@@ -18,7 +19,8 @@ type chatStore interface {
 	ListChats(ctx context.Context, limit int) ([]execution.Session, error)
 	SearchChats(ctx context.Context, q string, archived bool, limit int) ([]execution.ChatHit, error)
 	UpdateChat(ctx context.Context, s execution.Session) error
-	DeleteChat(ctx context.Context, id string) error
+	DeleteChat(ctx context.Context, id string, forget bool) error
+	ChatMemories(ctx context.Context, id string) ([]memory.Memory, error)
 	ListSessionExecutions(ctx context.Context, sessionID string) ([]execution.Execution, error)
 }
 
@@ -102,6 +104,7 @@ func (h *chatAPI) routes() []route {
 		{"GET /v1/chats/{id}", h.get, true},
 		{"PATCH /v1/chats/{id}", h.change, true},
 		{"DELETE /v1/chats/{id}", h.remove, true},
+		{"GET /v1/chats/{id}/memories", h.memories, true},
 		{"POST /v1/chats/{id}/messages", h.reply, true},
 	}
 }
@@ -266,9 +269,10 @@ func (h *chatAPI) change(w http.ResponseWriter, r *http.Request) {
 }
 
 // remove deletes a chat and its turns, once none is still at work or
-// waiting for a person.
+// waiting for a person. With ?forget=true, what its turns saved to the
+// agent's memory goes too.
 func (h *chatAPI) remove(w http.ResponseWriter, r *http.Request) {
-	if err := h.store.DeleteChat(r.Context(), r.PathValue("id")); err != nil {
+	if err := h.store.DeleteChat(r.Context(), r.PathValue("id"), r.URL.Query().Get("forget") == "true"); err != nil {
 		h.error(w, err)
 		return
 	}
@@ -295,4 +299,23 @@ func (h *chatAPI) reply(w http.ResponseWriter, r *http.Request) {
 	}
 	h.scheduler.Wake()
 	h.respond(w, http.StatusAccepted, ChatTurn{Chat: toChat(s), Turn: toExecution(x)})
+}
+
+// memories lists what the turns of a chat saved to the agent's memory, so
+// that deleting the chat can offer to forget it.
+func (h *chatAPI) memories(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.chat(w, r)
+	if !ok {
+		return
+	}
+	saved, err := h.store.ChatMemories(r.Context(), s.ID)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	out := MemoryList{Memories: make([]Memory, 0, len(saved))}
+	for _, m := range saved {
+		out.Memories = append(out.Memories, Memory{ID: m.ID, Text: m.Text, CreatedAt: m.CreatedAt})
+	}
+	h.respond(w, http.StatusOK, out)
 }

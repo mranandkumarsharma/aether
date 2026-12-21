@@ -20,6 +20,7 @@ import (
 	"aether/internal/agent"
 	"aether/internal/execution"
 	"aether/internal/mcp"
+	"aether/internal/sandbox"
 	"aether/internal/tools/fsguard"
 	"aether/internal/tools/toolkit"
 )
@@ -46,6 +47,8 @@ type Client struct {
 	Dialects *mcp.Dialects
 	// Sessions is shared, so that a run's servers are kept between its calls.
 	Sessions *Sessions
+	// Protected is Aether's data folder, which no server may read or write.
+	Protected string
 }
 
 // Servers looks up the MCP servers the user has added.
@@ -123,7 +126,25 @@ func (c *Client) startServer(ctx context.Context, s mcp.Server) (*mcp.Client, er
 		}
 		secrets[name] = value
 	}
-	return mcp.Start(ctx, s, secrets, c.Dialects)
+	policy, err := serverPolicy(c.Protected, s)
+	if err != nil {
+		return nil, errors.New("the server's sandbox could not be prepared")
+	}
+	return mcp.Start(ctx, s, secrets, c.Dialects, &policy)
+}
+
+// serverPolicy is what a server may do. It may reach other computers, as many
+// servers must, but may change only the folders named on its command line,
+// such as a file server's folder, besides the temporary folders and caches;
+// and it never reads Aether's data or stored credentials.
+func serverPolicy(protected string, s mcp.Server) (sandbox.Policy, error) {
+	var writable []string
+	for _, arg := range s.Argv[1:] {
+		if info, err := os.Stat(arg); err == nil && info.IsDir() && filepath.IsAbs(arg) {
+			writable = append(writable, filepath.Clean(arg))
+		}
+	}
+	return sandbox.For(protected, sandbox.Any, writable...)
 }
 
 // CheckServer refuses a server given a folder that holds Aether's data, such

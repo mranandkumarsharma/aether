@@ -25,7 +25,7 @@ func run(t *testing.T, body string, timeout time.Duration) (string, *Error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	output, err := Run(ctx, interpreter(t, body), Request{Module: "/tmp/m.py", SDKPath: "/tmp"})
+	output, err := Run(ctx, interpreter(t, body), Request{Module: "/tmp/m.py", SDKPath: "/tmp"}, nil)
 	if err == nil {
 		return output, nil
 	}
@@ -100,7 +100,7 @@ func TestEnvironmentExcludesDaemonSecrets(t *testing.T) {
 }
 
 func TestMissingInterpreter(t *testing.T) {
-	_, err := Run(context.Background(), "/no/such/python", Request{Module: "/tmp/m.py"})
+	_, err := Run(context.Background(), "/no/such/python", Request{Module: "/tmp/m.py"}, nil)
 	var failure *Error
 	if !errors.As(err, &failure) || failure.MayHaveRun {
 		t.Fatalf("err = %v", err)

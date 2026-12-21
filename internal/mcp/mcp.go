@@ -20,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"aether/internal/sandbox"
 )
 
 const (
@@ -101,12 +103,20 @@ type Client struct {
 }
 
 // Start runs the server and negotiates the protocol. secrets holds the values
-// for Server.Secrets; the daemon's other variables are not passed on.
-func Start(ctx context.Context, s Server, secrets map[string]string, known *Dialects) (*Client, error) {
+// for Server.Secrets; the daemon's other variables are not passed on. The
+// server runs inside policy's sandbox; only tests pass none.
+func Start(ctx context.Context, s Server, secrets map[string]string, known *Dialects, policy *sandbox.Policy) (*Client, error) {
 	if len(s.Argv) == 0 {
 		return nil, errors.New("the server has no command")
 	}
-	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
+	argv := s.Argv
+	if policy != nil {
+		var err error
+		if argv, err = policy.Wrap(s.Argv); err != nil {
+			return nil, err
+		}
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	// Empty and not writable, so that nothing planted nearby can be loaded.
 	cmd.Dir = "/var/empty"
 	cmd.Env = []string{

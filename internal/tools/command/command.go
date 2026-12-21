@@ -16,6 +16,7 @@ import (
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/sandbox"
 	"aether/internal/tools/fsguard"
 	"aether/internal/tools/toolkit"
 )
@@ -145,11 +146,11 @@ func (r runner) runCommand(ctx context.Context, a agent.Agent, args toolkit.Args
 	}
 
 	// Whatever the program does, it stays within the sandbox.
-	where, err := placesFor(dir, r.guard.Protected())
+	policy, err := sandbox.For(r.guard.Protected(), sandbox.Loopback, dir)
 	if err != nil {
 		return "", errors.New("the command sandbox could not be prepared")
 	}
-	argv, err := sandboxed(where, c.Argv)
+	argv, err := policy.Wrap(c.Argv)
 	if err != nil {
 		return "", err
 	}

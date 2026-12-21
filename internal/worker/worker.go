@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"aether/internal/sandbox"
 )
 
 const (
@@ -71,8 +73,9 @@ func environment() []string {
 }
 
 // Run starts a process, calls the function once, and kills the process and
-// its children before returning. ctx bounds the whole call.
-func Run(ctx context.Context, python string, req Request) (string, error) {
+// its children before returning. ctx bounds the whole call. The process runs
+// inside policy's sandbox; only tests of this package pass none.
+func Run(ctx context.Context, python string, req Request, policy *sandbox.Policy) (string, error) {
 	notStarted := func(format string, args ...any) (string, error) {
 		return "", &Error{Message: fmt.Sprintf(format, args...)}
 	}
@@ -93,7 +96,13 @@ func Run(ctx context.Context, python string, req Request) (string, error) {
 
 	// -I ignores PYTHON* variables and keeps the current and script folders
 	// off the import path. -B writes no bytecode next to the user's code.
-	cmd := exec.Command(python, "-I", "-B", Script(req.SDKPath))
+	argv := []string{python, "-I", "-B", Script(req.SDKPath)}
+	if policy != nil {
+		if argv, err = policy.Wrap(argv); err != nil {
+			return notStarted("%v", err)
+		}
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = environment()
 	cmd.Dir = filepath.Dir(req.Module)
 	// The result channel is descriptor 3, so printing cannot corrupt it.

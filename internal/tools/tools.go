@@ -93,7 +93,8 @@ func (r *Runtime) builtin(name string) bool {
 
 // mcpClient reflects the current settings.
 func (r *Runtime) mcpClient() *mcptool.Client {
-	return &mcptool.Client{Servers: r.Servers, Secret: r.Secret, Slots: r.pool, Dialects: &r.dialects, Sessions: &r.sessions}
+	return &mcptool.Client{Servers: r.Servers, Secret: r.Secret, Slots: r.pool, Dialects: &r.dialects, Sessions: &r.sessions,
+		Protected: r.guard.Protected()}
 }
 
 // lookup finds a tool among the built-ins and the agent's own.
@@ -103,7 +104,7 @@ func (r *Runtime) lookup(a agent.Agent, name string) (toolkit.Tool, bool) {
 	}
 	for _, c := range a.Custom {
 		if c.Name == name {
-			return python.Tool(r.pool, c), true
+			return python.Tool(r.pool, c, r.guard.Protected()), true
 		}
 	}
 	for _, g := range a.Options.MCP {

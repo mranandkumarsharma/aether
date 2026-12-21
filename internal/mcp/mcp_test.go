@@ -92,7 +92,7 @@ func start(t *testing.T, mode string) *Client {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	c, err := Start(ctx, Server{Argv: []string{os.Args[0], "-test.run=^TestHelperServer$", "--", mode}},
-		map[string]string{"TOKEN": "given"}, nil)
+		map[string]string{"TOKEN": "given"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestEarlierServerIsProbedOnlyOnce(t *testing.T) {
 	var took []time.Duration
 	for range 2 {
 		begin := time.Now()
-		c, err := Start(context.Background(), server, nil, &known)
+		c, err := Start(context.Background(), server, nil, &known, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

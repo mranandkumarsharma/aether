@@ -1,4 +1,4 @@
-package command
+package sandbox
 
 import (
 	"net"
@@ -10,15 +10,15 @@ import (
 	"testing"
 )
 
-// run runs a shell line in the sandbox, as a command would be run.
-func run(t *testing.T, p places, line string) (string, error) {
+// run runs a shell line in the sandbox, in the first writable folder.
+func run(t *testing.T, p Policy, line string) (string, error) {
 	t.Helper()
-	argv, err := sandboxed(p, []string{"/bin/sh", "-c", line})
+	argv, err := p.Wrap([]string{"/bin/sh", "-c", line})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = p.work
+	cmd.Dir = p.Writable[0]
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -34,19 +34,19 @@ func real(t *testing.T, dir string) string {
 
 func TestTheSandboxKeepsACommandToItsFolder(t *testing.T) {
 	root := real(t, t.TempDir())
-	p := places{work: root + "/work", tmp: root + "/tmp", home: root + "/home", aether: root + "/home/.aether"}
-	for _, dir := range []string{p.work, p.tmp, p.home + "/.ssh", p.aether, root + "/elsewhere"} {
+	p := Policy{Writable: []string{root + "/work", root + "/also"}, Tmp: root + "/tmp", Home: root + "/home", Protected: root + "/home/.aether"}
+	for _, dir := range []string{root + "/work", root + "/also", p.Tmp, p.Home + "/.ssh", p.Protected, root + "/elsewhere"} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(p.aether+"/token", []byte("secret token"), 0o600)
-	os.WriteFile(p.home+"/.ssh/id_ed25519", []byte("private key"), 0o600)
+	os.WriteFile(p.Protected+"/token", []byte("secret token"), 0o600)
+	os.WriteFile(p.Home+"/.ssh/id_ed25519", []byte("private key"), 0o600)
 	os.WriteFile(root+"/elsewhere/readme.txt", []byte("readable"), 0o600)
 
-	// Its own folder and the temporary folder are its to change.
-	if out, err := run(t, p, "echo built > out.txt && echo scratch > "+p.tmp+"/x && cat out.txt"); err != nil || out != "built\n" {
-		t.Fatalf("writing in its folder: %q, %v", out, err)
+	// Its folders and the temporary folder are its to change.
+	if out, err := run(t, p, "echo built > out.txt && echo scratch > "+p.Tmp+"/x && echo too > "+root+"/also/y && cat out.txt"); err != nil || out != "built\n" {
+		t.Fatalf("writing in its folders: %q, %v", out, err)
 	}
 	// Elsewhere it may read, but not write.
 	if out, err := run(t, p, "cat "+root+"/elsewhere/readme.txt"); err != nil || out != "readable" {
@@ -59,19 +59,19 @@ func TestTheSandboxKeepsACommandToItsFolder(t *testing.T) {
 		t.Errorf("the file outside was changed: %q", b)
 	}
 	// Aether's data and the user's keys are out of reach, even to read.
-	for _, secret := range []string{p.aether + "/token", p.home + "/.ssh/id_ed25519"} {
+	for _, secret := range []string{p.Protected + "/token", p.Home + "/.ssh/id_ed25519"} {
 		if out, err := run(t, p, "cat "+secret); err == nil || strings.Contains(out, "secret token") || strings.Contains(out, "private key") {
 			t.Errorf("a command read %s: %q", secret, out)
 		}
 	}
-	if _, err := run(t, p, "echo x > "+p.aether+"/planted"); err == nil {
+	if _, err := run(t, p, "echo x > "+p.Protected+"/planted"); err == nil {
 		t.Error("a command wrote into Aether's data")
 	}
 }
 
 func TestTheSandboxReachesOnlyThisMac(t *testing.T) {
 	root := real(t, t.TempDir())
-	p := places{work: root, tmp: root, home: root, aether: root + "/aether"}
+	p := Policy{Writable: []string{root}, Tmp: root, Home: root, Protected: root + "/aether"}
 	// A test may start and reach a server of its own on the loopback address.
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -95,5 +95,29 @@ func TestTheSandboxReachesOnlyThisMac(t *testing.T) {
 	out, err := run(t, p, "/usr/bin/nc -v -z -G 3 1.1.1.1 443")
 	if err == nil || !strings.Contains(out, "not permitted") {
 		t.Errorf("reaching another computer: %q, %v", out, err)
+	}
+	// With Any, the sandbox does not refuse it. Whether the network answers
+	// does not matter: only that the refusal is not the sandbox's.
+	p.Network = Any
+	if out, _ := run(t, p, "/usr/bin/nc -v -z -G 2 1.1.1.1 443"); strings.Contains(out, "not permitted") {
+		t.Errorf("Any still refused: %q", out)
+	}
+}
+
+func TestForFindsRealFolders(t *testing.T) {
+	root := real(t, t.TempDir())
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	p, err := For(link, Loopback, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Protected != root || p.Writable[0] != root || !filepath.IsAbs(p.Home) || !filepath.IsAbs(p.Tmp) {
+		t.Errorf("policy = %+v", p)
+	}
+	if _, err := (Policy{Writable: []string{"relative"}, Home: root, Tmp: root, Protected: root}).Wrap([]string{"/bin/true"}); err == nil {
+		t.Error("a relative folder was taken")
 	}
 }

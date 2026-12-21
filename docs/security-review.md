@@ -34,8 +34,18 @@ the review above.
 
 ## Not fixed: limits to know
 
--   Python tools, MCP servers, and commands are **not sandboxed**. Anything
-    running as you can read the token and your Keychain items.
+-   Commands, Python tools, and MCP servers run in a macOS sandbox
+    (`internal/sandbox`, `sandbox-exec`). None can read or write Aether's data
+    folder or the places credentials are kept (SSH and GPG keys, the Keychains,
+    cloud and registry logins), and each writes only in its own folders, the
+    temporary folders, and caches: a command in its folder, a Python tool in its
+    agent's change folders, an MCP server in folders named on its command line.
+    Commands reach only this Mac; a Python tool reaches other computers only if
+    its agent may use web sites, and then any of them (the sandbox cannot narrow
+    it to those sites); MCP servers may reach any. Everything else a sandboxed
+    program does runs as you, and reads of other files are allowed.
+    `sandbox-exec` is deprecated by Apple, though still shipped; if it goes,
+    these programs are refused rather than run unsandboxed.
 -   Only paths visible at registration are protected. Code that a tool imports
     from elsewhere (an editable package, a `go.mod` replace), or a file created
     later, is not.

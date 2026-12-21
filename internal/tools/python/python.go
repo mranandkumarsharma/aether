@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/sandbox"
 	"aether/internal/tools/fsguard"
 	"aether/internal/tools/toolkit"
 	"aether/internal/worker"
@@ -119,7 +121,12 @@ type Pool chan struct{}
 func NewPool() Pool { return make(Pool, maxWorkers) }
 
 // Tool wraps one Python function as a tool run in its own process.
-func Tool(pool Pool, c agent.CustomTool) toolkit.Tool {
+//
+// The process runs in a sandbox: it may change only the folders its agent may
+// change, never reads Aether's data (protected) or stored credentials, and
+// reaches other computers only if the agent may use web sites. The sandbox
+// cannot narrow that to the agent's sites.
+func Tool(pool Pool, c agent.CustomTool, protected string) toolkit.Tool {
 	timeout := time.Duration(c.TimeoutSeconds) * time.Second
 	t := toolkit.Tool{
 		Name: c.Name, Version: c.ModuleHash, Description: c.Description,
@@ -138,7 +145,7 @@ func Tool(pool Pool, c agent.CustomTool) toolkit.Tool {
 			return summary, c.ModuleHash, err
 		}
 	}
-	t.Run = func(ctx context.Context, _ agent.Agent, args toolkit.Args, call execution.Call) (string, error) {
+	t.Run = func(ctx context.Context, a agent.Agent, args toolkit.Args, call execution.Call) (string, error) {
 		if !c.ReadOnly && call.Precondition != c.ModuleHash {
 			return "", errors.New("the approval does not match this tool's code")
 		}
@@ -148,13 +155,21 @@ func Tool(pool Pool, c agent.CustomTool) toolkit.Tool {
 		case <-ctx.Done():
 			return "", errors.New("no worker was free in time; the tool was not started")
 		}
+		network := sandbox.Loopback
+		if len(a.Options.Hosts) > 0 {
+			network = sandbox.Any
+		}
+		policy, err := sandbox.For(protected, network, slices.Clone(a.WritePaths)...)
+		if err != nil {
+			return "", errors.New("the tool's sandbox could not be prepared; the tool was not started")
+		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		output, err := worker.Run(ctx, c.Python, worker.Request{
 			InvocationID: call.InvocationID, Tool: c.Name, Arguments: args,
 			Module: c.Module, ModuleHash: c.ModuleHash, SDKPath: c.SDKPath,
 			MaxOutput: toolkit.MaxOutput, CPUSeconds: c.TimeoutSeconds,
-		})
+		}, &policy)
 		var failure *worker.Error
 		if errors.As(err, &failure) && failure.MayHaveRun && !c.ReadOnly {
 			return "", fmt.Errorf("%w: %s", execution.ErrOutcomeUnknown, failure.Message)

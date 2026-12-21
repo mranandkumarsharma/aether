@@ -285,3 +285,31 @@ def test_daemon_killed_during_a_read_repeats_it(daemon, module):
 def test_failed_execution_raises(daemon):
     with pytest.raises(ExecutionFailed, match="requested failure"):
         Agent("f", "fake:fail", client=daemon.client).run("x")
+
+
+def test_a_python_tool_is_sandboxed(daemon, module):
+    mod = module(
+        PRELUDE
+        + """
+import socket
+
+@tool(read_only=True)
+def probe(folder: str):
+    '''Try what a tool may not do.'''
+    out = {}
+    try:
+        names = os.listdir(folder)
+        out["aether"] = "read " + ",".join(names)
+    except OSError as error:
+        out["aether"] = type(error).__name__
+    try:
+        socket.create_connection(("1.1.1.1", 443), timeout=3).close()
+        out["network"] = "reached"
+    except OSError as error:
+        out["network"] = "refused" if "not permitted" in str(error) else "other: " + str(error)
+    return out
+"""
+    )
+    got = json.loads(agent_for(daemon, mod.probe).run(json.dumps({"folder": str(daemon.home)}), on_approval=None).output)
+    # Aether's data folder cannot even be listed, and no other computer is reached.
+    assert got == {"aether": "PermissionError", "network": "refused"}, got

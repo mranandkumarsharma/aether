@@ -35,7 +35,7 @@ func TestHelperServer(*testing.T) {
 func start(t *testing.T) *mcp.Client {
 	t.Helper()
 	c, err := mcp.Start(context.Background(),
-		mcp.Server{Argv: []string{os.Args[0], "-test.run=^TestHelperServer$", "--"}}, nil, nil)
+		mcp.Server{Argv: []string{os.Args[0], "-test.run=^TestHelperServer$", "--"}}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

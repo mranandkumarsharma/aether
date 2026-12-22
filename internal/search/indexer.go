@@ -37,6 +37,9 @@ type Indexer struct {
 	// Index, when set, keeps vectors in memory in step, and gives passages
 	// their vectors after each scan. Set it before Run.
 	Index *Index
+	// Extract, when set, gives a document's text (PDF, Word, RTF,
+	// OpenDocument); without it documents are not indexed. Set it before Run.
+	Extract func(ctx context.Context, path string) (string, error)
 }
 
 func NewIndexer(store Store, log *slog.Logger) *Indexer {
@@ -199,9 +202,29 @@ func (ix *Indexer) indexFile(ctx context.Context, sourceID, path string, stamp S
 	if ok, why := Indexable(path, stamp.Size); !ok {
 		return ix.store.SkipFile(ctx, sourceID, f, why, false)
 	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return ix.store.SkipFile(ctx, sourceID, f, "it could not be read", true)
+	var content []byte
+	if Document(path) {
+		if ix.Extract == nil {
+			return ix.store.SkipFile(ctx, sourceID, f, "documents are not read here", false)
+		}
+		text, err := ix.Extract(ctx, path)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// Not tried again until the file changes: a broken document
+			// stays broken, and reading one is not cheap.
+			return ix.store.SkipFile(ctx, sourceID, f, err.Error(), false)
+		}
+		if strings.TrimSpace(text) == "" {
+			return ix.store.SkipFile(ctx, sourceID, f, "it has no text that can be read, such as a scanned page", false)
+		}
+		content = []byte(text)
+	} else {
+		var err error
+		if content, err = os.ReadFile(path); err != nil {
+			return ix.store.SkipFile(ctx, sourceID, f, "it could not be read", true)
+		}
 	}
 	sum := sha256.Sum256(content)
 	f.Hash = hex.EncodeToString(sum[:16])

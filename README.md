@@ -210,6 +210,11 @@ Choose folders to index, and agents can find passages in them with the
 ./bin/aether search "what did I decide about the kitchen"
 ```
 
+-   **Documents too.** PDFs, Word (`.docx`, `.doc`), RTF and OpenDocument
+    files up to 20 MB are read with the Mac's own PDFKit and `textutil`,
+    inside the sandbox (no network, no writes, nothing of your home folder
+    but the document's own folder). A scanned page has no text to read, and
+    is skipped with that reason.
 -   **By meaning and by words.** With a model that makes vectors, a search
     finds "the carpenter's estimate" when you ask about the kitchen quote, and
     `INV-2291` still finds that exact invoice. Each passage says whether it was
@@ -714,8 +719,8 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
 -   Workflows are blocks, not a graph: conditions are comparisons, never code.
     Steps run side by side in the lanes of one step (Do at the same time), and
     a lane cannot ask a person or use what the lanes beside it make.
--   File search reads text files only (Markdown, plain text, code, CSV and the
-    like): not PDFs, Word documents or images yet. Search by meaning has been
+-   File search reads text files and documents (PDF, Word, RTF,
+    OpenDocument), not images, scanned pages or Pages/Excel files yet. Search by meaning has been
     tested with a test model only, not yet with a real one through Ollama.
 -   Lists give at most 5,000 items at a time; History asks for more as you go.
 -   There is no installer: build from source; `aether service install` keeps

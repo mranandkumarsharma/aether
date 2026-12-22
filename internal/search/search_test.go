@@ -91,7 +91,7 @@ func TestWhatIsIndexed(t *testing.T) {
 	for path, want := range map[string]bool{
 		"notes/a.md": true, "src/main.go": true, "data.csv": true,
 		".env": false, ".env.local": false, "server.pem": false, "id_rsa": false, "aws-credentials.txt": false,
-		".hidden.md": false, "photo.jpg": false, "report.pdf": false,
+		".hidden.md": false, "photo.jpg": false, "report.pdf": true, "plan.docx": true, "secret-plan.docx": false,
 	} {
 		if got, why := Indexable(path, 100); got != want {
 			t.Errorf("%s: %v (%s)", path, got, why)

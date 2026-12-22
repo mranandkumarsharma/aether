@@ -16,6 +16,7 @@ import (
 	"aether/internal/agent"
 	"aether/internal/api"
 	"aether/internal/audit"
+	"aether/internal/docs"
 	"aether/internal/execution"
 	"aether/internal/inference"
 	"aether/internal/scheduler"
@@ -96,6 +97,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	// what an admin granted, checked at every scan.
 	index := search.NewIndexer(store, t.log.With("account", name))
 	index.Protected, index.Index = t.home, searchIndex
+	index.Extract = docs.New(t.home).Text
 	index.Allowed = func(folder string) error {
 		g, err := t.grants(name)
 		if err != nil || g == nil {

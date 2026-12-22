@@ -8,8 +8,19 @@ import (
 	"unicode/utf8"
 )
 
-// MaxFileSize is the largest file indexed.
-const MaxFileSize = 2 << 20
+// MaxFileSize is the largest text file indexed, and MaxDocumentSize the
+// largest document.
+const (
+	MaxFileSize     = 2 << 20
+	MaxDocumentSize = 20 << 20
+)
+
+// documentKinds are read through the indexer's Extract, as prose.
+var documentKinds = map[string]bool{".pdf": true, ".docx": true, ".doc": true, ".rtf": true, ".odt": true}
+
+// Document says whether a file is a document (PDF, Word, RTF, OpenDocument),
+// whose text is extracted rather than read as it is.
+func Document(path string) bool { return documentKinds[strings.ToLower(filepath.Ext(path))] }
 
 // textKinds are the extensions read as text, and how each is split.
 var textKinds = map[string]kind{
@@ -55,6 +66,10 @@ func Indexable(path string, size int64) (bool, string) {
 		return false, "it may hold a secret"
 	case strings.HasPrefix(name, "."):
 		return false, "it is hidden"
+	case Document(name) && size > MaxDocumentSize:
+		return false, "it is a document over 20 MB"
+	case Document(name):
+		return true, ""
 	case size > MaxFileSize:
 		return false, "it is over 2 MB"
 	}

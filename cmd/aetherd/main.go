@@ -25,6 +25,7 @@ import (
 	"aether/internal/attention"
 	"aether/internal/audit"
 	"aether/internal/config"
+	"aether/internal/docs"
 	"aether/internal/execution"
 	"aether/internal/inference"
 	"aether/internal/inference/fake"
@@ -167,6 +168,7 @@ func run(log *slog.Logger) error {
 	toolRuntime.Index = searchIndex
 	index := search.NewIndexer(store, log)
 	index.Protected, index.Index = cfg.Home, searchIndex
+	index.Extract = docs.New(cfg.Home).Text
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {
 		toolRuntime.Mac = testMac
 	}
@@ -218,6 +220,7 @@ func run(log *slog.Logger) error {
 	bridge := phone(ctx, store, engine, sched, flows, toolRuntime, trail, log)
 	if bridge != nil {
 		handlers.Phone = bridge
+		toolRuntime.Phone = bridge.Notify
 	}
 	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())

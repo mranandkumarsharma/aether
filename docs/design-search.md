@@ -554,9 +554,12 @@ estimate before you start.
 
 ## 13. Later
 
--   PDFs: text with a sandboxed extractor (PDFKit through a small Swift
-    helper, or `pdftotext` if installed). Scanned PDFs and images need OCR,
-    which is Vision on macOS.
+-   PDFs and documents: **built (2026-12-22)**, `internal/docs`: PDFKit
+    through `osascript -l JavaScript`, and `textutil` for Word, RTF and
+    OpenDocument, each run in the sandbox with no network; the indexer's
+    `Extract`. Up to 20 MB a document, 1 MB of text. An unreadable document
+    is skipped until it changes. Scanned PDFs and images need OCR, which is
+    Vision on macOS: still later.
 -   A reranker model (a cross-encoder through Ollama) for the top 20, if the
     eval shows a real gain.
 -   Search across accounts' shared folders, if accounts ever share any.

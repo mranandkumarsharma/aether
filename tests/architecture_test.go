@@ -18,7 +18,7 @@ import (
 // decision: see docs/modules.md before adding one.
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
-	"cmd/aetherd": "accounts agent api attention audit config execution inference inference/fake inference/gemini inference/groq " +
+	"cmd/aetherd": "accounts agent api attention audit config docs execution inference inference/fake inference/gemini inference/groq " +
 		"replay scheduler search security storage/sqlite telegram tools tools/notify ui workflow",
 	"cmd/aether": "agent api config mcp replay search security golang.org/x/sys/unix",
 
@@ -44,6 +44,8 @@ var modules = map[string]string{
 	// Brings what waits to the owner's phone, through a store and functions
 	// it is given.
 	"internal/telegram": "",
+	// Reads documents' text for search, in the sandbox.
+	"internal/docs": "sandbox",
 	// Indexes chosen folders and searches them, through a store it is given.
 	"internal/search": "",
 	// Replays a recorded run, in a database it is given, with recorded results.

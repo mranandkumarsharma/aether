@@ -1657,14 +1657,21 @@ def replay_a_run(t):
 def search_index(t):
     page, work = t.page, t.work
     pathlib.Path(work, "house.md").write_text("# House\n\n## Kitchen\n\nThe carpenter's quote for the kitchen is ready.\n")
+    # A Word document, made by the Mac's own textutil, is read in the sandbox.
+    pathlib.Path(work, "lease.txt").write_text("The rent of the flat in Kothrud is due on the fifth.\n")
+    subprocess.run(["/usr/bin/textutil", "-convert", "docx", str(pathlib.Path(work, "lease.txt")),
+                    "-output", str(pathlib.Path(work, "lease.docx"))], check=True)
+    pathlib.Path(work, "lease.txt").unlink()
     src = t.call("POST", "/v1/search/sources", {"folder": work})
     # Adding a folder wakes the daemon's indexer.
     for _ in range(100):
         listed = next(s for s in t.api("/v1/search/sources")["sources"] if s["id"] == src["id"])
-        if listed["files"] >= 1:
+        if listed["files"] >= 2:
             break
         page.wait_for_timeout(100)
-    assert listed["files"] >= 1 and listed["passages"] >= 1, listed
+    assert listed["files"] >= 2 and listed["passages"] >= 2, listed
+    hits = t.call("POST", "/v1/search", {"query": "rent Kothrud"})["hits"]
+    assert hits and hits[0]["path"].endswith("lease.docx"), hits
     hits = t.call("POST", "/v1/search", {"query": "carpenters quote"})["hits"]
     assert hits and hits[0]["path"].endswith("house.md") and hits[0]["heading"] == "House > Kitchen", hits
     # An agent with the tool, and the folder, finds it too.

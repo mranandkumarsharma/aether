@@ -171,12 +171,9 @@ func Tools(run Run) []toolkit.Tool {
 		read("calendar_list", "List the calendar's events from today on, for a number of days, such as for a morning brief.",
 			[]toolkit.Param{{Name: "days", Kind: "integer", Description: "How many days, from 1 (today) to 31. 1 if omitted."}},
 			func(ctx context.Context, args toolkit.Args) (string, error) {
-				days := 1
-				if n, ok := args["days"].(float64); ok {
-					days = int(n)
-				}
-				if days < 1 || days > 31 {
-					return "", errors.New("days must be from 1 to 31")
+				days, err := number(args, "days", 1, 1, 31)
+				if err != nil {
+					return "", err
 				}
 				out, err := osascript(ctx, run, listEvents, strconv.Itoa(days))
 				if err != nil {
@@ -574,11 +571,24 @@ func number(args toolkit.Args, name string, def, min, max int) (int, error) {
 		}
 		return def, nil
 	}
-	f, ok := v.(float64)
-	if !ok || f != float64(int(f)) || int(f) < min || int(f) > max {
+	// The runtime gives a whole number as int64 once checked; a float64 is
+	// taken too, if it is whole.
+	var n int64
+	switch x := v.(type) {
+	case int64:
+		n = x
+	case float64:
+		if x != float64(int64(x)) {
+			return 0, fmt.Errorf("%s must be a whole number from %d to %d", name, min, max)
+		}
+		n = int64(x)
+	default:
 		return 0, fmt.Errorf("%s must be a whole number from %d to %d", name, min, max)
 	}
-	return int(f), nil
+	if n < int64(min) || n > int64(max) {
+		return 0, fmt.Errorf("%s must be a whole number from %d to %d", name, min, max)
+	}
+	return int(n), nil
 }
 
 // Header is a mail as listMail gives it.

@@ -33,8 +33,11 @@ export const toolWords = (name) => TOOL_WORDS[name] || name.replace("__", " › 
 export function subject(argumentsText) {
   try {
     const a = JSON.parse(argumentsText);
-    if (a.from) return a.from + " → " + a.to;
-    return a.path || a.query || a.url || a.name || a.fact || a.commit || "";
+    // A move names both ends; a mail search names only a sender.
+    if (a.from && a.to) return a.from + " → " + a.to;
+    if (a.from) return "from " + a.from + (a.subject ? ": " + a.subject : "");
+    return a.path || a.query || a.url || a.name || a.fact || a.commit || a.title ||
+      (a.to ? "to " + a.to + (a.subject ? ": " + a.subject : "") : "") || a.subject || "";
   } catch {
     return "";
   }

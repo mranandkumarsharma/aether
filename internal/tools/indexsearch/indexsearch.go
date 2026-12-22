@@ -48,7 +48,11 @@ func (t tool) run(ctx context.Context, a agent.Agent, args toolkit.Args, _ execu
 	}
 	q := search.Query{Within: a.AllowedPaths}
 	q.Text, _ = args["query"].(string)
-	if n, ok := args["limit"].(float64); ok {
+	// Checked arguments give a whole number as int64.
+	switch n := args["limit"].(type) {
+	case int64:
+		q.Limit = int(n)
+	case float64:
 		q.Limit = int(n)
 	}
 	if folder, _ := args["folder"].(string); folder != "" {

@@ -1,6 +1,6 @@
 # Design: searching your files (vector and keyword index)
 
-Status: decisions agreed 2026-12-22. Phases 1 (words) and 2 (meaning, flat index) built; 3 (HNSW) and 4 (page) not yet.
+Status: decisions agreed 2026-12-22. Phases 1 (words), 2 (meaning) and 3 (HNSW) built; 4 (page) not yet.
 
 ## 1. What it is for
 
@@ -254,17 +254,32 @@ benchmark in Section 11.
 -   **Deletes are tombstones** (a bitmap), skipped in results but still used
     for navigation. When tombstones pass 20 percent of nodes, the graph is
     rebuilt in the background from `search_vectors` and swapped in atomically.
--   **Persistence:** the graph is saved to `users/NAME/search.hnsw` (the slabs
-    as they are, plus a header with the database's `index_version`) after each
-    batch and at shutdown. At start:
-    -   If the version matches, the file is read in one go: tens of
-        milliseconds for 100,000 nodes, instead of seconds to rebuild.
-    -   If it does not match (a crash between the commit and the save), the
-        chunk ids changed since are read back from `search_vectors` and
-        inserted.
-    -   If the file is missing or damaged, the graph is rebuilt.
+-   **Persistence (as built):** each model's graph is saved to
+    `search-MODEL.hnsw` in the account's folder: after a build, every 30
+    minutes if it changed, and at shutdown, written to a new file and put in
+    place in one step. Each node keeps a checksum of the vector stored for it.
+    At start, every vector is read from the database first (searches work at
+    once, by exact scan), then the file is checked against it:
+    -   **Nodes the database no longer holds,** or holds with another
+        checksum, are marked dead.
+    -   **Vectors the graph lacks** are inserted.
+    -   **No file, or a damaged one:** the graph is built in the background.
 
-    The database stays the only source of truth.
+    This replaces the designed `index_version` header. A file can be stale
+    but never wrong, whatever happened between saves, and the database stays
+    the only source of truth.
+-   **Building without stopping search (as built):** a graph is built in the
+    background from a snapshot. Changes made meanwhile are logged and replayed
+    on it before it takes over, and searches use the exact scan, or the old
+    graph, until then. The same goes for a rebuild once a fifth is dead, and
+    after one the size rules are checked again.
+-   **Measured** (`TestHNSWRecallAgainstAnExactScan` with `-hnsw-size 100000`,
+    128 dimensions, vectors around 300 topics): the graph's 50 candidates,
+    scored again exactly, gave recall@10 of **1.000** against an exact scan.
+    Against an exact scan of the same int8 vectors, the graph alone also gave
+    1.000. A search took 0.18 to 0.26 ms; building took 34 to 52 s.
+    `BenchmarkScan20k`, an exact scan of 20,000 vectors of 768 dimensions,
+    took 3.8 ms, which is where search moves to a graph.
 
 ### 6.4 Sizing (expected; checked by the benchmark)
 
@@ -276,10 +291,11 @@ At 768 dimensions:
 | 100,000 | 77 MB | about 15 MB | 154 MB | about 200 MB |
 | 1,000,000 | 770 MB | about 150 MB | 1.5 GB | about 2 GB |
 
-Your goal was to keep the whole Mac comfortable within 8–10 GB. So an index
-over 300,000 passages uses 256 dimensions in memory (Matryoshka-truncated,
-about 260 MB at 1,000,000) and keeps 768 on disk for the rerank. The limit is a
-setting, `search.memory_mb` (default 512).
+Your goal was to keep the whole Mac comfortable within 8–10 GB, and the cap
+is 512 MB per account (about 450,000 passages at 768 dimensions with their
+links). **As built,** vectors past the cap are not kept in memory: their
+passages are found by words, and a search says how many. Shortening vectors
+to 256 dimensions in memory (Matryoshka) to fit more is left for later.
 
 ## 7. Searching
 
@@ -533,7 +549,7 @@ estimate before you start.
 |---|---|---|
 | 1 (built) | Sources, scanner, chunker, FTS5, `search_index` (keyword only), CLI and API. The durable job queue comes with embeddings: keyword indexing is fast, and a scan cut short is simply redone | Yes: exact-word search over your files, with no model at all |
 | 2 (built) | `Embed` for Ollama (`local:`), Gemini and `fake:embed`; cache; float16 vectors; flat int8 search; RRF; rerank. The work to do is the passages without a vector of their folder's model, so no job table was needed. A changed model drops the folder's vectors and rebuilds them, the cache making a return free, rather than building beside the old ones | Yes: meaning search for most personal folders (under 20k passages) |
-| 3 | HNSW, persistence, tombstones, Matryoshka in memory; recall test and benchmark | Large folders |
+| 3 (built) | HNSW, saved graphs checked against the database, tombstones and background rebuilds, the memory cap; recall test and benchmark. Matryoshka in memory left for later | Large folders |
 | 4 | Search page, ⌘K, status page, `aether eval search`, docs | Day-to-day use |
 
 ## 13. Later

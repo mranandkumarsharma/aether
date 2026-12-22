@@ -224,7 +224,11 @@ Choose folders to index, and agents can find passages in them with the
 -   **Kept current.** Changed files are read again and removed ones forgotten
     at every scan (every 5 minutes, and at once when a folder is added); only
     files whose size or time changed are read.
--   Very large folders (an HNSW index) and a Search page are still to come:
+-   **Large folders.** Up to 20,000 passages a model, a search scans every
+    vector (about 4 ms). Above that it uses an HNSW graph, built in the
+    background, saved beside the database and checked against it at start.
+    Vectors take at most 512 MB of memory per account; beyond that, passages
+    are found by words, and a search says so. A Search page is still to come:
     see [docs/design-search.md](docs/design-search.md).
 
 ## Test cases from real runs

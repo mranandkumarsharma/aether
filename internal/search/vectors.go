@@ -5,8 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
-	"strings"
-	"sync"
 )
 
 // MaxDims is the most dimensions a vector may have.
@@ -143,23 +141,39 @@ type flat struct {
 	paths  []string
 	mtimes []int64
 	scales []float32
+	sums   []uint64
 	data   []int8
 	at     map[int64]int
 }
 
 func (f *flat) add(id int64, path string, mtime int64, v []float32) {
+	f.addSum(id, path, mtime, v, 0)
+}
+
+func (f *flat) addSum(id int64, path string, mtime int64, v []float32, sum uint64) {
 	if f.at == nil {
 		f.at = map[int64]int{}
 	}
 	if i, ok := f.at[id]; ok {
 		f.scales[i] = quantize(v, f.data[i*f.dims:(i+1)*f.dims])
-		f.paths[i], f.mtimes[i] = path, mtime
+		f.paths[i], f.mtimes[i], f.sums[i] = path, mtime, sum
 		return
 	}
 	f.at[id] = len(f.ids)
-	f.ids, f.paths, f.mtimes = append(f.ids, id), append(f.paths, path), append(f.mtimes, mtime)
+	f.ids, f.paths, f.mtimes, f.sums = append(f.ids, id), append(f.paths, path), append(f.mtimes, mtime), append(f.sums, sum)
 	f.data = append(f.data, make([]int8, f.dims)...)
 	f.scales = append(f.scales, quantize(v, f.data[len(f.data)-f.dims:]))
+}
+
+// addQuantized adds a vector already in int8.
+func (f *flat) addQuantized(id int64, path string, mtime int64, data []int8, scale float32, sum uint64) {
+	if f.at == nil {
+		f.at = map[int64]int{}
+	}
+	f.at[id] = len(f.ids)
+	f.ids, f.paths, f.mtimes, f.sums = append(f.ids, id), append(f.paths, path), append(f.mtimes, mtime), append(f.sums, sum)
+	f.data = append(f.data, data...)
+	f.scales = append(f.scales, scale)
 }
 
 // removeWhere drops every vector whose path matches, moving the last into
@@ -173,11 +187,11 @@ func (f *flat) removeWhere(match func(path string) bool) {
 		last := len(f.ids) - 1
 		delete(f.at, f.ids[i])
 		if i != last {
-			f.ids[i], f.paths[i], f.mtimes[i], f.scales[i] = f.ids[last], f.paths[last], f.mtimes[last], f.scales[last]
+			f.ids[i], f.paths[i], f.mtimes[i], f.scales[i], f.sums[i] = f.ids[last], f.paths[last], f.mtimes[last], f.scales[last], f.sums[last]
 			copy(f.data[i*f.dims:(i+1)*f.dims], f.data[last*f.dims:])
 			f.at[f.ids[i]] = i
 		}
-		f.ids, f.paths, f.mtimes, f.scales = f.ids[:last], f.paths[:last], f.mtimes[:last], f.scales[:last]
+		f.ids, f.paths, f.mtimes, f.scales, f.sums = f.ids[:last], f.paths[:last], f.mtimes[:last], f.scales[:last], f.sums[:last]
 		f.data = f.data[:last*f.dims]
 	}
 }
@@ -226,63 +240,4 @@ func (f *flat) search(q []float32, k int, keep func(path string, mtime int64) bo
 		out[i] = heap.Pop(&h).(scored)
 	}
 	return out
-}
-
-// Vectors are every model's vectors of an account, in memory.
-type Vectors struct {
-	mu     sync.RWMutex
-	models map[string]*flat
-}
-
-// Add keeps a passage's vector, which must be of unit length.
-func (vs *Vectors) Add(model string, id int64, path string, mtime int64, v []float32) {
-	vs.mu.Lock()
-	defer vs.mu.Unlock()
-	if vs.models == nil {
-		vs.models = map[string]*flat{}
-	}
-	f := vs.models[model]
-	if f == nil || f.dims != len(v) {
-		// A model whose size changed starts again.
-		f = &flat{dims: len(v)}
-		vs.models[model] = f
-	}
-	f.add(id, path, mtime, v)
-}
-
-// RemoveFile drops a file's vectors, of every model.
-func (vs *Vectors) RemoveFile(path string) {
-	vs.mu.Lock()
-	defer vs.mu.Unlock()
-	for _, f := range vs.models {
-		f.removeWhere(func(p string) bool { return p == path })
-	}
-}
-
-// RemoveUnder drops the vectors of every file under a folder.
-func (vs *Vectors) RemoveUnder(folder string) {
-	vs.mu.Lock()
-	defer vs.mu.Unlock()
-	for _, f := range vs.models {
-		f.removeWhere(func(p string) bool { return strings.HasPrefix(p, folder+"/") })
-	}
-}
-
-// Len is how many vectors a model has.
-func (vs *Vectors) Len(model string) int {
-	vs.mu.RLock()
-	defer vs.mu.RUnlock()
-	if f := vs.models[model]; f != nil {
-		return len(f.ids)
-	}
-	return 0
-}
-
-func (vs *Vectors) search(model string, q []float32, k int, keep func(string, int64) bool) []scored {
-	vs.mu.RLock()
-	defer vs.mu.RUnlock()
-	if f := vs.models[model]; f != nil {
-		return f.search(q, k, keep)
-	}
-	return nil
 }

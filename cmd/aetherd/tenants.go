@@ -90,6 +90,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	}
 	runtime.Servers, runtime.Secret = store, security.Keychain
 	searchIndex := search.NewIndex(store, embedWith(t.providers))
+	searchIndex.KeepGraphsIn(t.dir(name), 0)
 	runtime.Index = searchIndex
 	// The account's folders to search, kept in step; a member's only within
 	// what an admin granted, checked at every scan.

@@ -18,6 +18,9 @@ import (
 // scans at once.
 const scanEvery = 5 * time.Minute
 
+// saveEvery is how often changed search graphs are written.
+const saveEvery = 30 * time.Minute
+
 // maxFiles bounds the files one source indexes.
 const maxFiles = 50000
 
@@ -52,9 +55,23 @@ func (ix *Indexer) Wake() {
 func (ix *Indexer) Run(ctx context.Context) {
 	ticker := time.NewTicker(scanEvery)
 	defer ticker.Stop()
+	saved := time.Now()
+	save := func() {
+		if ix.Index != nil {
+			if err := ix.Index.Save(); err != nil {
+				ix.log.Error("save the search graphs", "error", err)
+			}
+		}
+		saved = time.Now()
+	}
+	// Graphs are saved at shutdown, so a restart need not build them again.
+	defer save()
 	for {
 		if err := ix.ScanAll(ctx); err != nil && ctx.Err() == nil {
 			ix.log.Error("index folders", "error", err)
+		}
+		if time.Since(saved) > saveEvery {
+			save()
 		}
 		select {
 		case <-ctx.Done():

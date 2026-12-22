@@ -73,13 +73,25 @@ func (x *Index) Load(ctx context.Context) error {
 	if x.loaded {
 		return nil
 	}
+	x.vectors.beginLoad()
 	err := x.store.EachVector(ctx, func(model string, id int64, path string, mtime int64, vec []byte) error {
-		x.vectors.Add(model, id, path, mtime, DecodeHalf(vec))
+		x.vectors.Add(model, id, path, mtime, DecodeHalf(vec), checksum(vec))
 		return nil
 	})
+	x.vectors.endLoad()
 	x.loaded = err == nil
 	return err
 }
+
+// KeepGraphsIn sets where big models' graphs are saved, so that a restart
+// need not build them again, and how much memory vectors may take (0 for
+// the default, 512 MB). Call it before use.
+func (x *Index) KeepGraphsIn(dir string, maxBytes int) {
+	x.vectors.Dir, x.vectors.MaxBytes = dir, maxBytes
+}
+
+// Save writes the graphs that changed.
+func (x *Index) Save() error { return x.vectors.SaveAll() }
 
 // Forget drops a file's vectors from memory; the store drops its own with
 // its passages.
@@ -180,7 +192,7 @@ func (x *Index) embedBatch(ctx context.Context, model string, ps []Pending) (int
 		return 0, err
 	}
 	for i, p := range ps {
-		x.vectors.Add(model, p.ChunkID, p.Path, p.MTime, vecs[i])
+		x.vectors.Add(model, p.ChunkID, p.Path, p.MTime, vecs[i], checksum(saved[i].Vec))
 	}
 	return len(ps), nil
 }
@@ -306,6 +318,9 @@ func (x *Index) Find(ctx context.Context, q Query) (Result, error) {
 			}
 			meaning = append(meaning, list)
 		}
+	}
+	if n := x.vectors.OverCap(); n > 0 && len(use) > 0 {
+		note = strings.TrimSpace(note + fmt.Sprintf(" %d passages are over the memory set aside for search, and are found by words only.", n))
 	}
 	if len(meaning) == 0 {
 		return Result{Hits: shape(words, q.Limit), Note: note}, nil

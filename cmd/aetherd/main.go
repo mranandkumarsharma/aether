@@ -161,6 +161,7 @@ func run(log *slog.Logger) error {
 	// The owner's folders to search, kept in step, and searched by meaning
 	// where a folder has a model.
 	searchIndex := search.NewIndex(store, embedWith(providers))
+	searchIndex.KeepGraphsIn(cfg.Home, 0)
 	toolRuntime.Index = searchIndex
 	index := search.NewIndexer(store, log)
 	index.Protected, index.Index = cfg.Home, searchIndex

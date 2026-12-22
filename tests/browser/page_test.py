@@ -1706,8 +1706,11 @@ def check(p, url, work, name, fn):
         page.on("dialog", lambda d: d.accept())
         page.route(re.compile(r".*/v1/(agents|executions|models|chats|replay).*"), show_test_models)
         page.goto(url)
-        # The page opens on Home once signed in.
+        # The page opens on Home, then keeps its session when the sign-in code
+        # has been exchanged: wait for the session, or a section's first call
+        # can go out without one (it did, on a slow CI machine).
         expect(page).to_have_url(re.compile(r"#home$"))
+        page.wait_for_function("() => !!sessionStorage.getItem('aether-session')")
         fn(Test(page, url, work))
     finally:
         # Hooks still at work when the browser closes would fail later, in

@@ -493,7 +493,8 @@ step), and `{{vars.NAME}}`.
     for each app whether Aether may control it. `{{now}}` gives the date and
     time, for words such as "tomorrow at 1 pm". Templates on the Workflows page
     use them: a brief of your day, a morning brief with unread mail and free
-    time, a message turned into reminders, a plan put in your calendar, and a
+    time, a research digest of GitHub trending, new AI papers and Hacker News
+    (each page asks first), a message turned into reminders, a plan put in your calendar, and a
     reply drafted in Mail.
 -   A **parallel** step runs several saved workflows at once and waits for
     all of them; if one fails, the others are stopped.

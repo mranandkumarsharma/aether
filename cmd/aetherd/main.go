@@ -62,7 +62,12 @@ func run(log *slog.Logger) error {
 	flag.IntVar(&limits.MaxTokens, "max-tokens", limits.MaxTokens, "tokens one execution may use, input and output; 0 for no limit")
 	flag.IntVar(&limits.MaxToolContext, "max-tool-context", limits.MaxToolContext,
 		"bytes of tool history sent back to the model, for every provider")
+	showVersion := flag.Bool("version", false, "print the version and stop")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("aetherd", config.Version())
+		return nil
+	}
 	// A budget given on the command line applies to every provider.
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "max-tool-context" {
@@ -214,7 +219,7 @@ func run(log *slog.Logger) error {
 		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,
 		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail, CaseStore: openCaseStore, Indexer: index,
-		SearchIndex: searchIndex, Embedders: embedderCheck(providers),
+		SearchIndex: searchIndex, Embedders: embedderCheck(providers), Version: config.Version(),
 	}
 	// The owner's phone, if a Telegram bot is set up.
 	bridge := phone(ctx, store, engine, sched, flows, toolRuntime, trail, log)

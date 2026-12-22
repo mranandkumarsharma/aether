@@ -30,6 +30,7 @@ const usage = `usage:
   aether case try FILE.json PROVIDER:MODEL
   aether ui [-print] [-admin]
   aether doctor
+  aether version
   aether user list
   aether user add [-admin] [-password-stdin] NAME
   aether user passwd [-password-stdin] NAME
@@ -110,6 +111,8 @@ func run(ctx context.Context, args []string) error {
 		return runWorkflow(ctx, args[2], args[3])
 	case (command == "workflow approve" || command == "workflow deny") && len(args) == 4:
 		return decideStep(ctx, args[2], args[3], args[1])
+	case len(args) == 1 && args[0] == "version":
+		return printVersion(ctx)
 	case len(args) == 1 && args[0] == "doctor":
 		return doctor(ctx, os.Stdout)
 	case len(args) >= 1 && args[0] == "index":

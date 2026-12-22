@@ -105,14 +105,24 @@ func daemonProgram() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return daemonBeside(self)
+}
+
+// daemonBeside finds aetherd beside self.
+func daemonBeside(self string) (string, error) {
+	// Beside the name aether was run by first, such as Homebrew's bin
+	// folder, whose links survive an upgrade; the versioned folder they
+	// point into does not.
+	tried := []string{filepath.Join(filepath.Dir(self), "aetherd")}
 	if real, err := filepath.EvalSymlinks(self); err == nil {
-		self = real
+		tried = append(tried, filepath.Join(filepath.Dir(real), "aetherd"))
 	}
-	program := filepath.Join(filepath.Dir(self), "aetherd")
-	if _, err := os.Stat(program); err != nil {
-		return "", fmt.Errorf("aetherd is not beside aether (%s); build both into one folder", program)
+	for _, program := range tried {
+		if _, err := os.Stat(program); err == nil {
+			return program, nil
+		}
 	}
-	return program, nil
+	return "", fmt.Errorf("aetherd is not beside aether (%s); build both into one folder", tried[len(tried)-1])
 }
 
 // launchAgent writes the service file: the daemon with notifications on, the

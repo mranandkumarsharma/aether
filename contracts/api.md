@@ -380,6 +380,13 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
     one returns `409`.
 
+## Version
+
+`GET /v1/version` gives `{version}`, the daemon's build: a release's version,
+or `dev-<commit>` (with `+changes` if files had changed) for a build from
+source. `aether version` prints it beside the command line's own, and
+`aether doctor` says when they differ, as after a rebuild without a restart.
+
 ## Telegram
 
 The owner's phone, through a Telegram bot (installation token only; members

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -28,5 +30,41 @@ func TestTheServiceFileStartsTheDaemonWithItsSettings(t *testing.T) {
 	}
 	if got := serviceState("\tstate = running\n\tpid = 4242\n"); got != "running, pid 4242" {
 		t.Errorf("state = %q", got)
+	}
+}
+
+// Under Homebrew, aether and aetherd are links in bin to a folder named by
+// version; the service must name the link, which an upgrade keeps.
+func TestTheServiceNamesADaemonThatSurvivesAnUpgrade(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	cellar := filepath.Join(root, "Cellar", "aether", "1.0", "bin")
+	bin := filepath.Join(root, "bin")
+	for _, dir := range []string{cellar, bin} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"aether", "aetherd"} {
+		if err := os.WriteFile(filepath.Join(cellar, name), nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(cellar, name), filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := daemonBeside(filepath.Join(bin, "aether")); err != nil || got != filepath.Join(bin, "aetherd") {
+		t.Errorf("Homebrew: %q, %v", got, err)
+	}
+	// A link to aether alone, elsewhere: the daemon beside the real one.
+	alone := filepath.Join(root, "alone")
+	os.MkdirAll(alone, 0o700)
+	if err := os.Symlink(filepath.Join(cellar, "aether"), filepath.Join(alone, "aether")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := daemonBeside(filepath.Join(alone, "aether")); err != nil || got != filepath.Join(cellar, "aetherd") {
+		t.Errorf("a link alone: %q, %v", got, err)
+	}
+	if _, err := daemonBeside(filepath.Join(root, "nowhere", "aether")); err == nil {
+		t.Error("found a daemon that is not there")
 	}
 }

@@ -57,7 +57,7 @@ func (s *Server) routes() []route {
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
 			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(), chats.routes(), models.routes(), cases, finding,
 			(&phoneAPI{replier: reply, phone: s.Phone}).routes(),
-			[]route{{"POST /v1/ui/codes", s.newCode, false}})
+			[]route{{"POST /v1/ui/codes", s.newCode, false}, {"GET /v1/version", s.version, true}})
 	})
 	return s.table
 }
@@ -167,4 +167,10 @@ func (s *Server) tenantOf(ctx context.Context, account string) (*Server, error) 
 	}
 	t.muxes()
 	return t, nil
+}
+
+// version names the daemon's build, so that a client can tell an old daemon
+// is still running.
+func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
+	s.reply().respond(w, http.StatusOK, map[string]string{"version": s.Version})
 }

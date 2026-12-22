@@ -72,6 +72,10 @@ func doctor(ctx context.Context, out io.Writer) error {
 		return problems(found)
 	}
 	add(true, "Aether is running and its database answers", "")
+	if running := daemonVersion(ctx, c); running != config.Version() {
+		add(false, "The Aether running is "+running+", but this aether is "+config.Version(),
+			"Restart it to use this build: stop it, then ./scripts/start.sh, or aether service install again.")
+	}
 
 	var models api.ModelList
 	if err := c.do(ctx, http.MethodGet, "/v1/models", nil, &models); err != nil {
@@ -212,4 +216,25 @@ func problems(found []finding) error {
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 	return line
+}
+
+// daemonVersion is the running daemon's build, or "an older build" if it does
+// not say.
+func daemonVersion(ctx context.Context, c *client) string {
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/version", nil, &v); err != nil || v.Version == "" {
+		return "an older build"
+	}
+	return v.Version
+}
+
+// printVersion prints this program's build, and the running daemon's.
+func printVersion(ctx context.Context) error {
+	fmt.Println("aether", config.Version())
+	if c, err := newClient(); err == nil && c.do(ctx, http.MethodGet, "/v1/stats", nil, nil) == nil {
+		fmt.Println("aetherd (running)", daemonVersion(ctx, c))
+	}
+	return nil
 }

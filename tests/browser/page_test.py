@@ -891,6 +891,9 @@ def mac_steps(t):
     page.get_by_placeholder("my-workflow").fill("errands")
     page.get_by_role("group", name="Steps", exact=True).locator(":scope > .slot .plus").last.click()
     expect(page.locator(".picker-pop .group", has_text="Your Mac")).to_be_visible()
+    # Reading mail is offered beside drafting it.
+    for key, name in (("mail_list", "Get my mail"), ("mail_read", "Read an email")):
+        expect(page.locator(f'.picker-pop .option[data-key="{key}"]')).to_contain_text(name)
     page.locator('.picker-pop .option[data-key="calendar_list"]').click()
     add_step("reminders_add")
     inspector = page.locator(".inspector")

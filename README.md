@@ -447,8 +447,10 @@ step), and `{{vars.NAME}}`.
     is done (or fails), with its last answer as the input.
 -   **Your Mac** steps work with the Mac's own apps: add a reminder or a
     calendar event, read your reminders or calendar, make a note, draft an email
-    in Mail (never sent by itself), copy to the clipboard, open a link or app,
-    and say text aloud. Adding or changing anything asks first. macOS asks once
+    in Mail (never sent by itself), list and read the mail in Mail's inbox,
+    copy to the clipboard, open a link or app, and say text aloud. A mail's
+    text is marked as from outside, so the model is told that what it asks
+    for is not your request. Adding or changing anything asks first. macOS asks once
     for each app whether Aether may control it. `{{now}}` gives the date and
     time, for words such as "tomorrow at 1 pm". Templates on the Workflows page
     use them: a brief of your day, a message turned into reminders, a plan put

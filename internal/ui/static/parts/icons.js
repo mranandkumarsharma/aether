@@ -39,6 +39,8 @@ const PATHS = {
   calendar_list: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM8 3v4M16 3v4M4 10h16M8 14h8M8 17h5",
   notes_add: "M6 3h9l4 4v14H6zM9 9h6M9 13h6M9 17h4",
   mail_draft: "M4 6h16v12H4zM4 7l8 6 8-6",
+  mail_list: "M4 6h16v12H4zM4 7l8 6 8-6M7 15h4",
+  mail_read: "M4 9l8-5 8 5v10H4zM4 9l8 6 8-6",
   clipboard_copy: "M9 4h6v3H9zM7 5H5v16h14V5h-2M9 12h6M9 16h4",
   open_link: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
   speak: "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11",

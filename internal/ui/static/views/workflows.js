@@ -104,7 +104,7 @@ function typed() {
 
 const PRESET_NAMES = { http_request: "request", web_fetch: "page", notify: "notify", run_python: "code",
   reminders_add: "reminder", reminders_list: "reminders", calendar_add: "event", calendar_list: "calendar",
-  notes_add: "note", mail_draft: "email", clipboard_copy: "copy", open_link: "open", speak: "say" };
+  notes_add: "note", mail_draft: "email", mail_list: "inbox", mail_read: "mail", clipboard_copy: "copy", open_link: "open", speak: "say" };
 
 function freeName(base) {
   const taken = new Set([...allSteps(draft.steps)].map((s) => s.id));

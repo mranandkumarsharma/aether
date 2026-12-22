@@ -136,3 +136,53 @@ var draftMail = []string{
 	"return \"ok\"",
 	"end run",
 }
+
+// listMail: days back, sender contains, subject contains, unread only (1 or
+// 0), the most to give. Records split by character 30, fields by 31:
+// id, received, sender, subject, read (1 or 0). Inbox only; Mail keeps the
+// newest first, and the tool sorts them again.
+var listMail = with(append(append([]string{}, mkdate...), fmtdate...),
+	"on run argv",
+	"set t to (current date) - (item 1 of argv as integer) * days",
+	"set fs to character id 31",
+	"set out to {}",
+	"tell application \"Mail\"",
+	"if (item 4 of argv) is \"1\" then",
+	"set ms to (messages of inbox whose date received ≥ t and read status is false and sender contains (item 2 of argv) and subject contains (item 3 of argv))",
+	"else",
+	"set ms to (messages of inbox whose date received ≥ t and sender contains (item 2 of argv) and subject contains (item 3 of argv))",
+	"end if",
+	"set n to count of ms",
+	"if n > (item 5 of argv as integer) then set n to (item 5 of argv as integer)",
+	"repeat with i from 1 to n",
+	"set m to item i of ms",
+	"set r to \"0\"",
+	"if read status of m then set r to \"1\"",
+	"set end of out to ((id of m) as text) & fs & my fmtdate(date received of m) & fs & (sender of m) & fs & (subject of m) & fs & r",
+	"end repeat",
+	"end tell",
+	"set AppleScript's text item delimiters to (character id 30)",
+	"return out as text",
+	"end run")
+
+// readMail: a message's id, the most characters of its text. Lines: sender,
+// recipients (split by commas), received, subject, then the text. Reading
+// leaves the message as read or unread as it was.
+var readMail = with(fmtdate,
+	"on run argv",
+	"tell application \"Mail\"",
+	"set ms to (messages of inbox whose id is (item 1 of argv as integer))",
+	"if (count of ms) is 0 then return \"\"",
+	"set m to item 1 of ms",
+	"set tos to {}",
+	"repeat with a in to recipients of m",
+	"set end of tos to address of a",
+	"end repeat",
+	"set AppleScript's text item delimiters to \", \"",
+	"set head to (sender of m) & linefeed & (tos as text) & linefeed & my fmtdate(date received of m) & linefeed & (subject of m)",
+	"set c to content of m",
+	"set most to item 2 of argv as integer",
+	"if (length of c) > most then set c to text 1 thru most of c",
+	"end tell",
+	"return head & linefeed & c",
+	"end run")

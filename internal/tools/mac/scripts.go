@@ -138,46 +138,105 @@ var draftMail = []string{
 	"end run",
 }
 
+// newest gives the first and last place, in the inbox, of its newest n
+// messages, whichever end of the inbox Mail keeps them at. Mail is never asked
+// to search: on a large inbox a search by date takes minutes.
+var newest = []string{
+	"on newest(n)",
+	"tell application \"Mail\"",
+	"set total to count of messages of inbox",
+	"if total is 0 then return {0, -1}",
+	"if n > total then set n to total",
+	"if total > 1 and (date received of message 1 of inbox) < (date received of message total of inbox) then",
+	"return {total - n + 1, total}",
+	"end if",
+	"return {1, n}",
+	"end tell",
+	"end newest",
+}
+
+// keepMail says whether a message passes a list's filters: received since
+// cutoff, unread if asked, and with the words in its sender and subject, any
+// case. An empty word matches every message.
+var keepMail = []string{
+	"on keepMail(d, fromText, subjText, isRead, cutoff, fromWord, subjWord, onlyUnread)",
+	"if d < cutoff then return false",
+	"if onlyUnread and isRead then return false",
+	"ignoring case",
+	"if fromWord is not \"\" and fromText does not contain fromWord then return false",
+	"if subjWord is not \"\" and subjText does not contain subjWord then return false",
+	"end ignoring",
+	"return true",
+	"end keepMail",
+}
+
 // listMail: days back, sender contains, subject contains, unread only (1 or
-// 0), the most to give. Records split by character 30, fields by 31:
-// id, received, sender, subject, read (1 or 0). Inbox only; Mail keeps the
-// newest first, and the tool sorts them again.
-var listMail = with(append(append([]string{}, mkdate...), fmtdate...),
+// 0), the most to give, how many of the newest to look at. Records split by
+// character 30, fields by 31: id, received, sender, subject, read (1 or 0).
+// Each property of the newest messages is read in one request; the filters
+// are applied here, so an empty one matches every message.
+var listMail = with(append(append(append(append([]string{}, mkdate...), fmtdate...), newest...), keepMail...),
 	"on run argv",
-	"set t to (current date) - (item 1 of argv as integer) * days",
+	"set cutoff to (current date) - (item 1 of argv as integer) * days",
+	"set fromWord to item 2 of argv",
+	"set subjWord to item 3 of argv",
+	"set onlyUnread to (item 4 of argv is \"1\")",
+	"set most to item 5 of argv as integer",
 	"set fs to character id 31",
 	"set out to {}",
+	"with timeout of 25 seconds",
+	"set span to my newest(item 6 of argv as integer)",
+	"if item 2 of span < item 1 of span then return \"\"",
+	"set a to item 1 of span",
+	"set b to item 2 of span",
 	"tell application \"Mail\"",
-	"if (item 4 of argv) is \"1\" then",
-	"set ms to (messages of inbox whose date received ≥ t and read status is false and sender contains (item 2 of argv) and subject contains (item 3 of argv))",
-	"else",
-	"set ms to (messages of inbox whose date received ≥ t and sender contains (item 2 of argv) and subject contains (item 3 of argv))",
-	"end if",
-	"set n to count of ms",
-	"if n > (item 5 of argv as integer) then set n to (item 5 of argv as integer)",
-	"repeat with i from 1 to n",
-	"set m to item i of ms",
-	"set r to \"0\"",
-	"if read status of m then set r to \"1\"",
-	"set end of out to ((id of m) as text) & fs & my fmtdate(date received of m) & fs & (sender of m) & fs & (subject of m) & fs & r",
-	"end repeat",
+	"set ids to id of messages a thru b of inbox",
+	"set ds to date received of messages a thru b of inbox",
+	"set ss to sender of messages a thru b of inbox",
+	"set js to subject of messages a thru b of inbox",
+	"set rs to read status of messages a thru b of inbox",
 	"end tell",
+	"end timeout",
+	"repeat with i from 1 to count of ids",
+	"set d to item i of ds",
+	"set fromText to item i of ss as text",
+	"set subjText to \"\"",
+	"if item i of js is not missing value then set subjText to item i of js as text",
+	"if my keepMail(d, fromText, subjText, item i of rs, cutoff, fromWord, subjWord, onlyUnread) then",
+	"set r to \"0\"",
+	"if item i of rs then set r to \"1\"",
+	"set end of out to ((item i of ids) as text) & fs & my fmtdate(d) & fs & fromText & fs & subjText & fs & r",
+	"end if",
+	"end repeat",
 	"set AppleScript's text item delimiters to (character id 30)",
 	"return out as text",
 	"end run")
 
-// readMail: a message's id, the most characters of its text. Lines: sender,
-// recipients (split by commas), received, subject, then the text. Reading
-// leaves the message as read or unread as it was.
-var readMail = with(fmtdate,
+// readMail: a message's id, the most characters of its text. It is looked
+// for among the newest 500 messages of the inbox, by place, not by a search.
+// Lines: sender, recipients (split by commas), received, subject, then the
+// text. Reading leaves the message as read or unread as it was.
+var readMail = with(append(append([]string{}, fmtdate...), newest...),
 	"on run argv",
+	"set wanted to item 1 of argv as integer",
+	"with timeout of 25 seconds",
+	"set span to my newest(500)",
+	"if item 2 of span < item 1 of span then return \"\"",
+	"set a to item 1 of span",
 	"tell application \"Mail\"",
-	"set ms to (messages of inbox whose id is (item 1 of argv as integer))",
-	"if (count of ms) is 0 then return \"\"",
-	"set m to item 1 of ms",
+	"set ids to id of messages a thru (item 2 of span) of inbox",
+	"set place to 0",
+	"repeat with i from 1 to count of ids",
+	"if (item i of ids) is wanted then",
+	"set place to a + i - 1",
+	"exit repeat",
+	"end if",
+	"end repeat",
+	"if place is 0 then return \"\"",
+	"set m to message place of inbox",
 	"set tos to {}",
-	"repeat with a in to recipients of m",
-	"set end of tos to address of a",
+	"repeat with r in to recipients of m",
+	"set end of tos to address of r",
 	"end repeat",
 	"set AppleScript's text item delimiters to \", \"",
 	"set head to (sender of m) & linefeed & (tos as text) & linefeed & my fmtdate(date received of m) & linefeed & (subject of m)",
@@ -185,6 +244,7 @@ var readMail = with(fmtdate,
 	"set most to item 2 of argv as integer",
 	"if (length of c) > most then set c to text 1 thru most of c",
 	"end tell",
+	"end timeout",
 	"return head & linefeed & c",
 	"end run")
 

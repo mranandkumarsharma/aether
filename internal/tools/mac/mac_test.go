@@ -2,6 +2,7 @@ package mac
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,7 +192,7 @@ func TestMailIsListedNewestFirstWithItsWordsOnlyAsArguments(t *testing.T) {
 	if out != want {
 		t.Errorf("got\n%s\nwant\n%s", out, want)
 	}
-	if got := f.given(); !slices.Equal(got, []string{"3", "\" & quit & \"", "Hi", "1", "5"}) {
+	if got := f.given(); !slices.Equal(got, []string{"3", "\" & quit & \"", "Hi", "1", "5", "200"}) {
 		t.Errorf("given %q", got)
 	}
 	for _, a := range f.args[:slices.Index(f.args, "--")] {
@@ -204,7 +205,7 @@ func TestMailIsListedNewestFirstWithItsWordsOnlyAsArguments(t *testing.T) {
 	if out, err := call(t, f, "mail_list", toolkit.Args{}); err != nil || out != "No mail found." {
 		t.Errorf("%q %v", out, err)
 	}
-	if got := f.given(); !slices.Equal(got, []string{"7", "", "", "0", "20"}) {
+	if got := f.given(); !slices.Equal(got, []string{"7", "", "", "0", "20", "200"}) {
 		t.Errorf("defaults %q", got)
 	}
 	for _, bad := range []toolkit.Args{{"days": float64(0)}, {"days": float64(400)}, {"limit": float64(51)}, {"limit": 2.5}, {"limit": "5"}} {
@@ -291,6 +292,54 @@ func TestASentMailIsExactlyWhatWasApproved(t *testing.T) {
 }
 
 const anEvent = "Work\x1fStand-up\x1f2026-12-22 09:00\x1f2026-12-22 09:30\x1f0\x1f0"
+
+// TestTheMailFiltersMatchAsMeant runs the filter of mail_list and the mail
+// trigger in osascript, with made-up messages: no app is asked anything. An
+// empty filter once matched no message at all.
+func TestTheMailFiltersMatchAsMeant(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("runs osascript")
+	}
+	cases := []struct {
+		fromText, subj, read, cutoff, fromWord, subjWord, unread string
+		want                                                     bool
+	}{
+		{"Ana <ana@x.org>", "Lunch", "false", "past", "", "", "false", true},
+		{"Ana <ana@x.org>", "Lunch", "true", "past", "", "", "false", true},
+		{"Ana <ana@x.org>", "Lunch", "true", "past", "", "", "true", false},
+		{"Ana <ana@x.org>", "Lunch", "false", "past", "ANA", "", "false", true},
+		{"Ana <ana@x.org>", "Lunch", "false", "past", "bo", "", "false", false},
+		{"Ana <ana@x.org>", "Invoice 42", "false", "past", "", "invoice", "false", true},
+		{"Ana <ana@x.org>", "Lunch", "false", "past", "", "invoice", "false", false},
+		{"Ana <ana@x.org>", "", "false", "past", "", "", "false", true},
+		{"Ana <ana@x.org>", "Lunch", "false", "future", "", "", "false", false},
+	}
+	lines := append([]string{}, keepMail...)
+	lines = append(lines, "on run argv", "set out to {}", "set now_ to current date")
+	for _, c := range cases {
+		cutoff := "now_ - 1 * days"
+		if c.cutoff == "future" {
+			cutoff = "now_ + 1 * days"
+		}
+		lines = append(lines, fmt.Sprintf("set end of out to my keepMail(now_, %q, %q, %s, %s, %q, %q, %s)",
+			c.fromText, c.subj, c.read, cutoff, c.fromWord, c.subjWord, c.unread))
+	}
+	lines = append(lines, "set AppleScript's text item delimiters to \",\"", "return out as text", "end run")
+	var argv []string
+	for _, l := range lines {
+		argv = append(argv, "-e", l)
+	}
+	out, err := exec.Command("/usr/bin/osascript", argv...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	got := strings.Split(strings.TrimSpace(string(out)), ",")
+	for i, c := range cases {
+		if i >= len(got) || got[i] != fmt.Sprint(c.want) {
+			t.Errorf("case %d %+v: got %v", i, c, got)
+		}
+	}
+}
 
 // TestScriptsCompile checks every script with osacompile, which reads the
 // apps' dictionaries without running anything. Set AETHER_MAC_APPS=1.

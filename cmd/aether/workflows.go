@@ -204,6 +204,11 @@ func triggerWhen(kind, every, cron, zone, folder, pattern string) string {
 	switch kind {
 	case "webhook":
 		return "a webhook call"
+	case "mail":
+		if every == "" {
+			every = "5m"
+		}
+		return "new mail, looked for every " + printable(every)
 	case "folder":
 		when := "new files in " + printable(folder)
 		if pattern != "" {

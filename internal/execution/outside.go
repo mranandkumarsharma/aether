@@ -61,7 +61,7 @@ func (e *Engine) readOutside(ctx context.Context, x Execution, a agent.Agent) (b
 	if x.Held {
 		return true, nil
 	}
-	calls, err := e.store.ListInvocations(ctx, x.ID)
+	calls, err := e.store.CalledTools(ctx, x.ID)
 	if err != nil {
 		return false, err
 	}

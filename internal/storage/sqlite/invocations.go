@@ -49,6 +49,25 @@ func (s *Executions) ListInvocations(ctx context.Context, executionID string) ([
 	return listInvocations(ctx, s.db, executionID)
 }
 
+// CalledTools gives an execution's tool calls with their name, arguments
+// and state only: not their output, which may be large.
+func (s *Executions) CalledTools(ctx context.Context, executionID string) ([]execution.ToolInvocation, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, arguments, state FROM tool_invocations WHERE execution_id = ? ORDER BY iteration, ordinal`, executionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []execution.ToolInvocation
+	for rows.Next() {
+		i := execution.ToolInvocation{ExecutionID: executionID}
+		if err := rows.Scan(&i.ID, &i.Name, &i.Arguments, &i.State); err != nil {
+			return nil, err
+		}
+		out = append(out, i)
+	}
+	return out, rows.Err()
+}
+
 func insertInvocations(ctx context.Context, tx *sql.Tx, invocations []execution.ToolInvocation) error {
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", 14), ",")
 	for _, i := range invocations {

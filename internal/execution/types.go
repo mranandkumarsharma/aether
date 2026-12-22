@@ -168,6 +168,8 @@ type Store interface {
 	// Reconcile atomically settles an UNKNOWN invocation, and queues the
 	// execution if it was waiting only for that.
 	Reconcile(ctx context.Context, invocationID string, succeeded bool) (ToolInvocation, error)
+	// CalledTools is ListInvocations with name, arguments and state only.
+	CalledTools(ctx context.Context, executionID string) ([]ToolInvocation, error)
 	// ListInvocations returns invocations in the order they were requested.
 	ListInvocations(ctx context.Context, executionID string) ([]ToolInvocation, error)
 	// ListEvents returns events with a sequence greater than after, in order.

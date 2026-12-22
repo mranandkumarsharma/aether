@@ -92,13 +92,17 @@ func (s *Executions) Decide(ctx context.Context, approvalID string, approve bool
 	return a, nil
 }
 
+// pendingBefore finds approvals still pending that were asked for before a
+// time. The state is written out, not a parameter, so that the partial index
+// approvals_pending is used.
+const pendingBefore = `SELECT id FROM approvals WHERE state = 'PENDING' AND created_at < ? ORDER BY created_at LIMIT 100`
+
 // ExpireApprovals denies the approvals still pending that were asked for
 // before, as if the person had said no, and gives them.
 func (s *Executions) ExpireApprovals(ctx context.Context, before time.Time, why string) ([]execution.Approval, error) {
 	var out []execution.Approval
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM approvals WHERE state = ? AND created_at < ? ORDER BY created_at LIMIT 100`,
-			execution.ApprovalPending, before.UnixNano())
+		rows, err := tx.QueryContext(ctx, pendingBefore, before.UnixNano())
 		if err != nil {
 			return err
 		}

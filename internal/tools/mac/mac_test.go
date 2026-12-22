@@ -360,3 +360,15 @@ func TestScriptsCompile(t *testing.T) {
 		}
 	}
 }
+
+// An app that does not answer in time is reported as busy, in plain words.
+func TestAnAppThatDoesNotAnswerIsCalledBusy(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("System runs only on macOS")
+	}
+	_, err := System(context.Background(), "/bin/sh", "-c",
+		"echo '554:580: execution error: Mail got an error: AppleEvent timed out. (-1712)' >&2; exit 1")
+	if err == nil || !strings.Contains(err.Error(), "did not answer in time") || !strings.Contains(err.Error(), "downloading") {
+		t.Fatalf("%v", err)
+	}
+}

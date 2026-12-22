@@ -48,6 +48,9 @@ func System(ctx context.Context, program string, args ...string) (string, error)
 		if strings.Contains(text, "-1743") || strings.Contains(text, "Not authorized") {
 			return "", errors.New("macOS has not let Aether control this app: allow it in System Settings, Privacy & Security, Automation")
 		}
+		if strings.Contains(text, "-1712") {
+			return "", errors.New(busy)
+		}
 		return "", fmt.Errorf("%v: %s", err, text)
 	}
 	return text, nil
@@ -62,6 +65,11 @@ func osascript(ctx context.Context, run Run, lines []string, args ...string) (st
 	}
 	return run(ctx, "/usr/bin/osascript", append(append(argv, "--"), args...)...)
 }
+
+// busy is what a timed-out request to an app says: the app did not answer,
+// and why that usually is.
+const busy = "the app did not answer in time: it may be busy, such as Mail still downloading messages " +
+	"(see Window, Activity), or showing a dialog that waits for a click. Try again once it is free"
 
 const (
 	maxText  = 4000

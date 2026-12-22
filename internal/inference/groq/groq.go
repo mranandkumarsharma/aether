@@ -176,3 +176,41 @@ func convert(res response) inference.GenerateResponse {
 	}
 	return out
 }
+
+// Embed asks an OpenAI-compatible server, such as Ollama on this Mac, for
+// vectors (POST /embeddings).
+func (p *Provider) Embed(ctx context.Context, model string, texts []string, _ bool) ([][]float32, error) {
+	key, err := p.key(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(map[string]any{"model": model, "input": texts})
+	if err != nil {
+		return nil, err
+	}
+	header := http.Header{}
+	if key != "" {
+		header.Set("Authorization", "Bearer "+key)
+	}
+	data, err := p.API.Post(ctx, "/embeddings", header, key, body)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Data []struct {
+			Index     int       `json:"index"`
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || len(out.Data) != len(texts) {
+		return nil, fmt.Errorf("the embedding answer could not be read")
+	}
+	vectors := make([][]float32, len(texts))
+	for _, d := range out.Data {
+		if d.Index < 0 || d.Index >= len(texts) || len(d.Embedding) == 0 {
+			return nil, fmt.Errorf("the embedding answer could not be read")
+		}
+		vectors[d.Index] = d.Embedding
+	}
+	return vectors, nil
+}

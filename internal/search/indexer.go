@@ -31,6 +31,9 @@ type Indexer struct {
 	// Allowed, when set, says whether a folder may still be indexed, asked at
 	// every scan, such as against what an admin granted a member.
 	Allowed func(folder string) error
+	// Index, when set, keeps vectors in memory in step, and gives passages
+	// their vectors after each scan. Set it before Run.
+	Index *Index
 }
 
 func NewIndexer(store Store, log *slog.Logger) *Indexer {
@@ -75,6 +78,11 @@ func (ix *Indexer) ScanAll(ctx context.Context) error {
 				return ctx.Err()
 			}
 			failures = append(failures, fmt.Errorf("%s: %w", s.Folder, err))
+		}
+	}
+	if ix.Index != nil {
+		if _, err := ix.Index.EmbedPending(ctx); err != nil {
+			failures = append(failures, fmt.Errorf("embed passages: %w", err))
 		}
 	}
 	return errors.Join(failures...)
@@ -147,6 +155,9 @@ func (ix *Indexer) scan(ctx context.Context, s Source) error {
 		if err := ix.store.RemoveFiles(ctx, s.ID, gone); err != nil {
 			return err
 		}
+		for _, path := range gone {
+			ix.forget(path)
+		}
 	}
 	return ix.store.Scanned(ctx, s.ID, time.Now(), problem)
 }
@@ -157,8 +168,16 @@ func (ix *Indexer) protected(path string) bool {
 	return ix.Protected != "" && (path == ix.Protected || strings.HasPrefix(path, ix.Protected+string(filepath.Separator)))
 }
 
+// forget drops a file's vectors from memory, after its passages changed.
+func (ix *Indexer) forget(path string) {
+	if ix.Index != nil {
+		ix.Index.Forget(path)
+	}
+}
+
 // indexFile reads, splits and stores one file, or records why it is not.
 func (ix *Indexer) indexFile(ctx context.Context, sourceID, path string, stamp Stamp) error {
+	defer ix.forget(path)
 	f := File{Path: path, Stamp: stamp}
 	if ok, why := Indexable(path, stamp.Size); !ok {
 		return ix.store.SkipFile(ctx, sourceID, f, why, false)

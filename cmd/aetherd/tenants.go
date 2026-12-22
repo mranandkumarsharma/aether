@@ -88,11 +88,13 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		store.Close()
 		return nil, err
 	}
-	runtime.Servers, runtime.Secret, runtime.Index = store, security.Keychain, store
+	runtime.Servers, runtime.Secret = store, security.Keychain
+	searchIndex := search.NewIndex(store, embedWith(t.providers))
+	runtime.Index = searchIndex
 	// The account's folders to search, kept in step; a member's only within
 	// what an admin granted, checked at every scan.
 	index := search.NewIndexer(store, t.log.With("account", name))
-	index.Protected = t.home
+	index.Protected, index.Index = t.home, searchIndex
 	index.Allowed = func(folder string) error {
 		g, err := t.grants(name)
 		if err != nil || g == nil {
@@ -136,6 +138,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Models: t.models, Tools: runtime, Log: log,
 		Stop: t.ctx.Done(), Workflows: flows, Address: t.address, Sessions: t.sessions, Accounts: t.people,
 		Account: name, PublicURL: t.publicURL, TLS: t.tls, Audit: t.trail, CaseStore: openCaseStore, Indexer: index,
+		SearchIndex: searchIndex, Embedders: embedderCheck(t.providers),
 	}
 	work, stop := context.WithCancel(t.ctx)
 	one.stop = stop

@@ -1,6 +1,6 @@
 # Design: searching your files (vector and keyword index)
 
-Status: decisions agreed 2026-12-22. Phase 1 (keyword search) built; phases 2-4 not yet.
+Status: decisions agreed 2026-12-22. Phases 1 (words) and 2 (meaning, flat index) built; 3 (HNSW) and 4 (page) not yet.
 
 ## 1. What it is for
 
@@ -532,7 +532,7 @@ estimate before you start.
 | Phase | What | Useful on its own |
 |---|---|---|
 | 1 (built) | Sources, scanner, chunker, FTS5, `search_index` (keyword only), CLI and API. The durable job queue comes with embeddings: keyword indexing is fast, and a scan cut short is simply redone | Yes: exact-word search over your files, with no model at all |
-| 2 | `Embed` for Ollama, Gemini and `fake:embed`; cache; float16 vectors; flat int8 search; RRF; rerank | Yes: meaning search for most personal folders (under 20k passages) |
+| 2 (built) | `Embed` for Ollama (`local:`), Gemini and `fake:embed`; cache; float16 vectors; flat int8 search; RRF; rerank. The work to do is the passages without a vector of their folder's model, so no job table was needed. A changed model drops the folder's vectors and rebuilds them, the cache making a return free, rather than building beside the old ones | Yes: meaning search for most personal folders (under 20k passages) |
 | 3 | HNSW, persistence, tombstones, Matryoshka in memory; recall test and benchmark | Large folders |
 | 4 | Search page, ⌘K, status page, `aether eval search`, docs | Day-to-day use |
 

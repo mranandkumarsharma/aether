@@ -1584,7 +1584,7 @@ def replay_a_run(t):
     expect(card.locator(".replayout pre")).to_have_text("x")
 
 
-@section("a folder is indexed, searched, and an agent finds a passage in it")
+@section("a folder is indexed, searched by words and meaning, and an agent finds a passage in it")
 def search_index(t):
     page, work = t.page, t.work
     pathlib.Path(work, "house.md").write_text("# House\n\n## Kitchen\n\nThe carpenter's quote for the kitchen is ready.\n")
@@ -1605,6 +1605,18 @@ def search_index(t):
     expect(page.locator(".pagehead .pill")).to_have_text("Done", timeout=10000)
     expect(page.locator(".activity")).to_contain_text("Searched the index")
     expect(page.locator(".answer, .card").filter(has_text="House > Kitchen").first).to_be_visible()
+    # Searched by meaning too: the test embedding model gives every passage a
+    # vector, and a passage found both ways says so.
+    t.call("PATCH", "/v1/search/sources/" + src["id"], {"embedder": "fake:embed"})
+    t.call("POST", "/v1/search/scan")
+    for _ in range(100):
+        listed = next(s for s in t.api("/v1/search/sources")["sources"] if s["id"] == src["id"])
+        if listed["embedded"] >= listed["passages"] > 0:
+            break
+        page.wait_for_timeout(100)
+    assert listed["embedded"] == listed["passages"], listed
+    found = t.call("POST", "/v1/search", {"query": "carpenter quote"})
+    assert found["hits"][0]["found"] == "both" and "note" not in found, found
 
 @section("the audit log shows who did what")
 def section_26(t):

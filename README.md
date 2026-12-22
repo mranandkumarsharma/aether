@@ -185,14 +185,28 @@ It never approves anything. See [docs/evals.md](docs/evals.md).
 
 ## Search your files
 
-Choose folders to index, and agents can find passages in them by words with
-the `search_index` tool, without being told where to look:
+Choose folders to index, and agents can find passages in them with the
+`search_index` tool, without being told where to look:
 
 ```bash
-./bin/aether index add ~/Documents/notes
-./bin/aether index list                      # files, passages, skipped, and why
-./bin/aether search "kitchen quote"
+./bin/aether index add ~/Documents/notes -embedder local:nomic-embed-text
+./bin/aether index list                      # files, passages, vectors ready, skipped and why
+./bin/aether search "what did I decide about the kitchen"
 ```
+
+-   **By meaning and by words.** With a model that makes vectors, a search
+    finds "the carpenter's estimate" when you ask about the kitchen quote, and
+    `INV-2291` still finds that exact invoice. Each passage says whether it was
+    found by words, by meaning, or both. Without one (`aether index add
+    FOLDER`), search is by words. Use a model on this Mac through Ollama
+    (`ollama pull nomic-embed-text`, then `local:nomic-embed-text`); an admin
+    may choose `gemini:gemini-embedding-001` for a folder, which sends its text
+    to Google, and the audit log records it. `aether index model SOURCE_ID
+    MODEL|off` changes it.
+-   **Cheap to keep current.** Vectors are cached by each passage's content,
+    so a moved, renamed or copied file, or switching a model back, costs no
+    new embedding. If the model is not running, search uses words and says so,
+    and passages get their vectors once it is back.
 
 -   **What is found.** Each file is split by its structure (headings, code
     blocks, table rows with their header) into passages of a few hundred words.
@@ -210,8 +224,8 @@ the `search_index` tool, without being told where to look:
 -   **Kept current.** Changed files are read again and removed ones forgotten
     at every scan (every 5 minutes, and at once when a folder is added); only
     files whose size or time changed are read.
--   Searching by meaning (embeddings) is designed but not built yet: see
-    [docs/design-search.md](docs/design-search.md).
+-   Very large folders (an HNSW index) and a Search page are still to come:
+    see [docs/design-search.md](docs/design-search.md).
 
 ## Test cases from real runs
 

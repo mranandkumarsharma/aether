@@ -20,16 +20,35 @@ func runIndex(ctx context.Context, args []string) error {
 		return err
 	}
 	switch {
-	case len(args) == 2 && args[0] == "add":
+	case (len(args) == 2 || len(args) == 4 && args[2] == "-embedder") && args[0] == "add":
 		folder, err := filepath.Abs(args[1])
 		if err != nil {
 			return err
 		}
+		req := api.AddSourceRequest{Folder: folder}
+		if len(args) == 4 {
+			req.Embedder = args[3]
+		}
 		var src search.Source
-		if err := c.do(ctx, http.MethodPost, "/v1/search/sources", api.AddSourceRequest{Folder: folder}, &src); err != nil {
+		if err := c.do(ctx, http.MethodPost, "/v1/search/sources", req, &src); err != nil {
 			return err
 		}
 		fmt.Printf("indexing %s (%s); see aether index list\n", src.Folder, src.ID)
+		return nil
+	case len(args) == 3 && args[0] == "model":
+		model := args[2]
+		if model == "off" {
+			model = ""
+		}
+		var src search.Source
+		if err := c.do(ctx, http.MethodPatch, "/v1/search/sources/"+args[1], api.ChangeSourceRequest{Embedder: model}, &src); err != nil {
+			return err
+		}
+		if src.Embedder == "" {
+			fmt.Printf("%s is searched by words only\n", src.Folder)
+		} else {
+			fmt.Printf("%s is searched by meaning with %s too; vectors are being made\n", src.Folder, src.Embedder)
+		}
 		return nil
 	case len(args) == 1 && args[0] == "list":
 		var list api.SourceList
@@ -44,7 +63,11 @@ func runIndex(ctx context.Context, args []string) error {
 			if !s.ScannedAt.IsZero() {
 				state = "scanned " + s.ScannedAt.Local().Format("2 Jan 15:04")
 			}
-			fmt.Printf("%s  %s\n  %d files, %d passages, %d skipped, %d failed; %s\n", s.ID, s.Folder, s.Files, s.Passages, s.Skipped, s.Failed, state)
+			how := "by words"
+			if s.Embedder != "" {
+				how = fmt.Sprintf("by words and meaning (%s, %d of %d passages ready)", s.Embedder, s.Embedded, s.Passages)
+			}
+			fmt.Printf("%s  %s\n  %d files, %d passages, %d skipped, %d failed; searched %s; %s\n", s.ID, s.Folder, s.Files, s.Passages, s.Skipped, s.Failed, how, state)
 			if s.Problem != "" {
 				fmt.Printf("  %s\n", printable(s.Problem))
 			}
@@ -68,6 +91,9 @@ func runSearch(ctx context.Context, query string) error {
 	if err := c.do(ctx, http.MethodPost, "/v1/search", api.SearchRequest{Query: query}, &out); err != nil {
 		return err
 	}
+	if out.Note != "" {
+		fmt.Println(printable(out.Note))
+	}
 	if len(out.Hits) == 0 {
 		fmt.Println("nothing found")
 		return nil
@@ -76,6 +102,9 @@ func runSearch(ctx context.Context, query string) error {
 		where := fmt.Sprintf("%s:%d-%d", h.Path, h.StartLine, h.EndLine)
 		if h.Heading != "" {
 			where += "  " + h.Heading
+		}
+		if h.Found != "" {
+			where += "  (" + h.Found + ")"
 		}
 		fmt.Println(printable(where))
 		for _, line := range strings.Split(h.Text, "\n") {

@@ -60,7 +60,7 @@ type Runtime struct {
 	Ceiling func(a agent.Agent) error
 	// Index is the account's search index, for search_index. May be set only
 	// before use.
-	Index search.Store
+	Index *search.Index
 	// Mac runs the programs of the Mac's apps' tools (Reminders, Calendar,
 	// Notes, Mail). mac.System unless replaced, such as in tests, before use.
 	Mac mac.Run
@@ -83,7 +83,12 @@ func New(protected string, memory recall.Memory) (*Runtime, error) {
 	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient(), Trash: organize.NewTrash()}
 	r.tools = slices.Concat(files.Tools(guard), edit.Tools(guard), recall.Tools(memory), git.Tools(guard),
 		web.Tools(r.Web), command.Tools(guard), skills.Tools(), organize.Tools(guard, r.Trash), clock.Tools(),
-		notify.Tools(notify.Desktop), code.Tools(guard.Protected()), indexsearch.Tools(func() search.Store { return r.Index }),
+		notify.Tools(notify.Desktop), code.Tools(guard.Protected()), indexsearch.Tools(func() indexsearch.Finder {
+			if r.Index == nil {
+				return nil
+			}
+			return r.Index
+		}),
 		mac.Tools(func(ctx context.Context, program string, args ...string) (string, error) {
 			return r.Mac(ctx, program, args...)
 		}))

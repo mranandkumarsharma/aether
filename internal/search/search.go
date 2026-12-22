@@ -18,15 +18,20 @@ import (
 
 // Source is a folder chosen for indexing.
 type Source struct {
-	ID        string    `json:"id"`
-	Folder    string    `json:"folder"`
+	ID     string `json:"id"`
+	Folder string `json:"folder"`
+	// Embedder is the model that gives its passages' vectors, such as
+	// local:nomic-embed-text; empty means words only.
+	Embedder  string    `json:"embedder,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	ScannedAt time.Time `json:"scanned_at,omitzero"`
 	// Counts, filled in when sources are listed.
-	Files    int    `json:"files"`
-	Passages int    `json:"passages"`
-	Skipped  int    `json:"skipped"`
-	Failed   int    `json:"failed"`
+	Files    int `json:"files"`
+	Passages int `json:"passages"`
+	Skipped  int `json:"skipped"`
+	Failed   int `json:"failed"`
+	// Embedded is how many passages have a vector of its model.
+	Embedded int    `json:"embedded"`
 	Problem  string `json:"problem,omitempty"`
 }
 
@@ -80,8 +85,11 @@ type Hit struct {
 	Modified  time.Time `json:"modified"`
 	// Score is from 0 to 1, the best hit 1.
 	Score float64 `json:"score"`
-	// Ord is the passage's place in its file.
-	Ord int `json:"-"`
+	// Found says how it was found: by words, by meaning, or both.
+	Found string `json:"found,omitempty"`
+	// ID is the passage's, and Ord its place in its file.
+	ID  int64 `json:"-"`
+	Ord int   `json:"-"`
 }
 
 // Store keeps the index.
@@ -128,4 +136,44 @@ func NewSource(folder string) (Source, error) {
 		return Source{}, err
 	}
 	return Source{ID: "src_" + hex.EncodeToString(b[:]), Folder: folder, CreatedAt: time.Now().UTC()}, nil
+}
+
+// Pending is a passage waiting for its vector.
+type Pending struct {
+	ChunkID int64
+	Model   string
+	Path    string
+	MTime   int64
+	Heading string
+	Text    string
+	Hash    string
+}
+
+// SavedVector is a passage's vector, at half precision.
+type SavedVector struct {
+	ChunkID int64
+	Hash    string
+	Vec     []byte
+}
+
+// VectorStore also keeps passages' vectors.
+type VectorStore interface {
+	Store
+	// PendingPassages returns passages of folders with a model that have no
+	// vector of it, at most limit.
+	PendingPassages(ctx context.Context, limit int) ([]Pending, error)
+	// CachedVectors returns vectors already made by a model, by passage hash.
+	CachedVectors(ctx context.Context, model string, hashes []string) (map[string][]byte, error)
+	// SaveVectors keeps passages' vectors, and caches them, in one transaction.
+	SaveVectors(ctx context.Context, model string, vectors []SavedVector) error
+	// EachVector calls fn for every vector kept, to fill memory at start.
+	EachVector(ctx context.Context, fn func(model string, id int64, path string, mtime int64, vec []byte) error) error
+	// HalfVectors returns passages' kept vectors, for exact scores.
+	HalfVectors(ctx context.Context, ids []int64) (map[int64][]byte, error)
+	// HitsByID reads passages as hits.
+	HitsByID(ctx context.Context, ids []int64) (map[int64]Hit, error)
+	// SourceEmbedders gives each indexed folder's model, empty for none.
+	SourceEmbedders(ctx context.Context) (map[string]string, error)
+	// SetEmbedder changes a folder's model, dropping vectors of the old one.
+	SetEmbedder(ctx context.Context, sourceID, model string) (Source, error)
 }

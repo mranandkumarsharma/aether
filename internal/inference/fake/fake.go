@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"aether/internal/inference"
 )
@@ -111,4 +112,40 @@ func callTool(name string, req inference.GenerateRequest) inference.GenerateResp
 		FinishReason: inference.FinishToolCalls,
 		ToolCalls:    []inference.ToolCall{{ID: "call_1", Name: name, Arguments: last.Text}},
 	}
+}
+
+// fakeDims is the size of fake:embed's vectors.
+const fakeDims = 256
+
+// Embed is fake:embed: each word, and each pair of words, adds to one of 256
+// dimensions chosen by its hash, so texts that share words point the same
+// way. It lets tests search "by meaning" with no model.
+func (Provider) Embed(_ context.Context, model string, texts []string, _ bool) ([][]float32, error) {
+	if model != "embed" {
+		return nil, fmt.Errorf("fake provider: %q makes no vectors; use fake:embed", model)
+	}
+	out := make([][]float32, len(texts))
+	for i, text := range texts {
+		v := make([]float32, fakeDims)
+		words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		for j, w := range words {
+			w = strings.TrimSuffix(w, "s")
+			v[fnv32(w)%fakeDims]++
+			if j > 0 {
+				v[fnv32(words[j-1]+" "+w)%fakeDims] += 0.5
+			}
+		}
+		v[fakeDims-1] += 0.01 // never all zero
+		out[i] = v
+	}
+	return out, nil
+}
+
+func fnv32(s string) uint32 {
+	h := uint32(2166136261)
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= 16777619
+	}
+	return h
 }

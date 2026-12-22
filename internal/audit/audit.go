@@ -46,12 +46,14 @@ const (
 	// workflows of another account.
 	WorkflowChanged = "workflow_changed"
 	WorkflowRemoved = "workflow_removed"
+	// SearchModelChanged is a folder set to be searched by meaning with a model.
+	SearchModelChanged = "search_model_changed"
 )
 
 // Actions lists every kind of entry, for filters.
 var Actions = []string{SignedIn, SignInFailed, SignInLimited, SignedOut, PasswordChanged,
 	AccountAdded, AccountChanged, AccountRemoved, GrantsChanged, Approved, Denied,
-	ToolRan, ToolFailed, ToolRefused, Answered, WorkflowChanged, WorkflowRemoved}
+	ToolRan, ToolFailed, ToolRefused, Answered, WorkflowChanged, WorkflowRemoved, SearchModelChanged}
 
 // Event is one entry.
 type Event struct {

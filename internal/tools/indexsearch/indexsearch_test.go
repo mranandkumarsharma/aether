@@ -43,7 +43,7 @@ func TestAnAgentFindsOnlyWhatItMayRead(t *testing.T) {
 	if err := search.NewIndexer(store, slog.New(slog.NewTextHandler(io.Discard, nil))).ScanAll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	tool := Tools(func() search.Store { return store })[0]
+	tool := Tools(func() Finder { return search.NewIndex(store, nil) })[0]
 	a := agent.Agent{Name: "helper", Tools: []string{"search_index"}, AllowedPaths: []string{notes}}
 	call := func(args toolkit.Args) (string, error) { return tool.Run(ctx, a, args, execution.Call{}) }
 
@@ -76,7 +76,7 @@ func TestAnAgentFindsOnlyWhatItMayRead(t *testing.T) {
 	if _, err := call(toolkit.Args{"query": "kitchen", "since": "soon"}); err == nil {
 		t.Error("a since that is not a time")
 	}
-	none := Tools(func() search.Store { return nil })[0]
+	none := Tools(func() Finder { return nil })[0]
 	if _, err := none.Run(ctx, a, toolkit.Args{"query": "x"}, execution.Call{}); err == nil {
 		t.Error("no index")
 	}

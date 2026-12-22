@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 )
@@ -112,8 +111,20 @@ func Find(ctx context.Context, store Store, q Query) ([]Hit, error) {
 		q.Limit = DefaultLimit
 	}
 	q.Limit = min(q.Limit, MaxLimit)
+	found, err := keywordList(ctx, store, q)
+	if err != nil {
+		return nil, err
+	}
+	for i := range found {
+		found[i].Found = "words"
+	}
+	return shape(found, q.Limit), nil
+}
+
+// keywordList ranks passages by words: every term, then some.
+func keywordList(ctx context.Context, store Store, q Query) ([]Hit, error) {
 	var found []Hit
-	seen := map[string]bool{}
+	seen := map[int64]bool{}
 	for _, all := range []bool{true, false} {
 		match, err := Match(q.Text, all)
 		if err != nil {
@@ -124,17 +135,17 @@ func Find(ctx context.Context, store Store, q Query) ([]Hit, error) {
 			return nil, err
 		}
 		for _, h := range hits {
-			key := h.Path + "#" + strconv.Itoa(h.Ord)
-			if !seen[key] {
-				seen[key] = true
+			if !seen[h.ID] {
+				seen[h.ID] = true
+				h.Found = "words"
 				found = append(found, h)
 			}
 		}
-		if len(found) >= q.Limit*maxPerFile {
+		if len(found) >= max(q.Limit, DefaultLimit)*maxPerFile {
 			break
 		}
 	}
-	return shape(found, q.Limit), nil
+	return found, nil
 }
 
 // shape keeps the order found, at most maxPerFile a file, joins neighbouring
@@ -157,7 +168,8 @@ func shape(found []Hit, limit int) []Hit {
 			if h.Ord > o.Ord {
 				o.Text, o.EndLine = o.Text+"\n"+h.Text, max(o.EndLine, h.EndLine)
 			} else {
-				o.Text, o.StartLine, o.StartByte, o.Heading = h.Text+"\n"+o.Text, h.StartLine, h.StartByte, h.Heading
+				// The heading stays the best match's.
+				o.Text, o.StartLine, o.StartByte = h.Text+"\n"+o.Text, h.StartLine, h.StartByte
 			}
 			o.Ord = h.Ord
 			size += len(h.Text)

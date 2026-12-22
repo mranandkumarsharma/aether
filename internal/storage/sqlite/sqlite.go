@@ -57,9 +57,9 @@ type Store struct {
 }
 
 var (
-	_ execution.Store = (*Store)(nil)
-	_ workflow.Store  = (*Store)(nil)
-	_ search.Store    = (*Store)(nil)
+	_ execution.Store    = (*Store)(nil)
+	_ workflow.Store     = (*Store)(nil)
+	_ search.VectorStore = (*Store)(nil)
 )
 
 // Open opens or creates the database at an absolute path and migrates it.

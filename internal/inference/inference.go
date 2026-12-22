@@ -99,3 +99,11 @@ func (r Registry) Get(name string) (ModelProvider, error) {
 	}
 	return p, nil
 }
+
+// Embedder turns texts into vectors, for searching by meaning. query says the
+// texts are what someone is looking for rather than what is searched, which
+// some models are told. A provider that has it may be asked; it returns one
+// vector a text, in order.
+type Embedder interface {
+	Embed(ctx context.Context, model string, texts []string, query bool) ([][]float32, error)
+}

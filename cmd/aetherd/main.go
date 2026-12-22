@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -156,10 +157,13 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer toolRuntime.Close()
-	toolRuntime.Servers, toolRuntime.Secret, toolRuntime.Index = store, security.Keychain, store
-	// The owner's folders to search, kept in step.
+	toolRuntime.Servers, toolRuntime.Secret = store, security.Keychain
+	// The owner's folders to search, kept in step, and searched by meaning
+	// where a folder has a model.
+	searchIndex := search.NewIndex(store, embedWith(providers))
+	toolRuntime.Index = searchIndex
 	index := search.NewIndexer(store, log)
-	index.Protected = cfg.Home
+	index.Protected, index.Index = cfg.Home, searchIndex
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {
 		toolRuntime.Mac = testMac
 	}
@@ -204,6 +208,7 @@ func run(log *slog.Logger) error {
 		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,
 		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail, CaseStore: openCaseStore, Indexer: index,
+		SearchIndex: searchIndex, Embedders: embedderCheck(providers),
 	}
 	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())
@@ -317,4 +322,45 @@ func pageLooker(store interface {
 // openCaseStore opens the database a replay runs in.
 func openCaseStore(ctx context.Context, path string) (replay.Store, error) {
 	return sqlite.Open(ctx, path)
+}
+
+// embedWith turns text into vectors with a model named provider:model, from
+// a provider that can.
+func embedWith(providers inference.Registry) search.Embed {
+	return func(ctx context.Context, model string, texts []string, query bool) ([][]float32, error) {
+		name, m, _ := strings.Cut(model, ":")
+		p, err := providers.Get(name)
+		if err != nil {
+			return nil, err
+		}
+		e, ok := p.(inference.Embedder)
+		if !ok {
+			return nil, fmt.Errorf("%s cannot make vectors", name)
+		}
+		ctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		return e.Embed(ctx, m, texts, query)
+	}
+}
+
+// embedderCheck says whether a model can make vectors here: a model on this
+// Mac (local:, through Ollama), Gemini (in the cloud), or, under test,
+// fake:embed.
+func embedderCheck(providers inference.Registry) func(model string) (bool, error) {
+	return func(model string) (bool, error) {
+		name, m, ok := strings.Cut(model, ":")
+		if !ok || m == "" || len(model) > 200 {
+			return false, errors.New("a model is provider:model, such as local:nomic-embed-text")
+		}
+		if _, err := providers.Get(name); err != nil {
+			return false, fmt.Errorf("there is no %s provider here", name)
+		}
+		switch name {
+		case "local", "fake":
+			return false, nil
+		case "gemini":
+			return true, nil
+		}
+		return false, fmt.Errorf("%s models cannot make vectors; use local:MODEL (Ollama) or gemini:gemini-embedding-001", name)
+	}
 }

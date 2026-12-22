@@ -4,6 +4,7 @@ package api
 
 import (
 	"aether/internal/replay"
+	"aether/internal/search"
 	"context"
 	"errors"
 	"log/slog"
@@ -100,8 +101,13 @@ type Server struct {
 	// Audit, when set, records what people and agents do. Every account's
 	// server shares one.
 	Audit Auditor
-	// Indexer, when set, is woken when folders to search are added.
-	Indexer interface{ Wake() }
+	// Indexer, when set, is woken when folders to search are added, and
+	// SearchIndex searches them, by meaning too.
+	Indexer     interface{ Wake() }
+	SearchIndex *search.Index
+	// Embedders, when set, says whether a model can make vectors here, and
+	// whether it is in the cloud.
+	Embedders func(model string) (cloud bool, err error)
 	// CaseStore, when set, opens the database a replay runs in; without it
 	// runs can become test cases but not be replayed.
 	CaseStore replay.Opener

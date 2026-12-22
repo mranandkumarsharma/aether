@@ -17,15 +17,20 @@ import (
 	"aether/internal/tools/toolkit"
 )
 
+// Finder searches an account's index.
+type Finder interface {
+	Find(ctx context.Context, q search.Query) (search.Result, error)
+}
+
 // Tools returns search_index. index gives the account's index when called,
 // or nil where there is none.
-func Tools(index func() search.Store) []toolkit.Tool {
+func Tools(index func() Finder) []toolkit.Tool {
 	t := tool{index: index}
 	return []toolkit.Tool{{
 		Name: "search_index", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
-		Description: "Search the user's indexed files by words. Returns passages with their file, lines and byte offset; read more around one with read_file.",
+		Description: "Search the user's indexed files by meaning and by words. Returns passages with their file, lines and byte offset; read more around one with read_file.",
 		Params: []toolkit.Param{
-			{Name: "query", Kind: "string", Required: true, Description: `Words or exact terms, such as kitchen quote or INV-2291; "quotes" for a phrase.`},
+			{Name: "query", Kind: "string", Required: true, Description: `What to find, in plain words, or exact terms such as INV-2291; "quotes" for a phrase.`},
 			{Name: "folder", Kind: "string", Description: "Only under this folder, such as notes/2026."},
 			{Name: "since", Kind: "string", Description: "Only files changed since, such as 2026-11-01 or 30d."},
 			{Name: "limit", Kind: "integer", Description: "1 to 10; default 5."},
@@ -34,11 +39,11 @@ func Tools(index func() search.Store) []toolkit.Tool {
 	}}
 }
 
-type tool struct{ index func() search.Store }
+type tool struct{ index func() Finder }
 
 func (t tool) run(ctx context.Context, a agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
-	store := t.index()
-	if store == nil {
+	index := t.index()
+	if index == nil {
 		return "", errors.New("no folders are indexed here")
 	}
 	q := search.Query{Within: a.AllowedPaths}
@@ -60,20 +65,24 @@ func (t tool) run(ctx context.Context, a agent.Agent, args toolkit.Args, _ execu
 		}
 		q.Since = at
 	}
-	hits, err := search.Find(ctx, store, q)
+	res, err := index.Find(ctx, q)
 	if err != nil {
 		return "", err
 	}
-	if len(hits) == 0 {
-		return "No indexed passage matches. The folders may not be indexed, or try other words.", nil
-	}
+	hits := res.Hits
 	var b strings.Builder
+	if res.Note != "" {
+		b.WriteString(res.Note + "\n\n")
+	}
+	if len(hits) == 0 {
+		return b.String() + "No indexed passage matches. The folders may not be indexed, or try other words.", nil
+	}
 	for i, h := range hits {
 		fmt.Fprintf(&b, "%d. %s lines %d-%d (read_file offset %d)", i+1, shown(a.AllowedPaths, h.Path), h.StartLine, h.EndLine, h.StartByte)
 		if h.Heading != "" {
 			fmt.Fprintf(&b, " · %s", h.Heading)
 		}
-		fmt.Fprintf(&b, " · changed %s\n%s\n\n", h.Modified.Format("2006-01-02"), h.Text)
+		fmt.Fprintf(&b, " · changed %s · found by %s\n%s\n\n", h.Modified.Format("2006-01-02"), h.Found, h.Text)
 	}
 	return strings.TrimSpace(b.String()), nil
 }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"aether/internal/inference"
@@ -219,4 +220,57 @@ func convert(res response) (inference.GenerateResponse, error) {
 		out.ProviderData = replay
 	}
 	return out, nil
+}
+
+// Embed asks Gemini for vectors (batchEmbedContents), telling it whether the
+// texts are queries or documents, and asking for at most 768 dimensions.
+func (p *Provider) Embed(ctx context.Context, model string, texts []string, query bool) ([][]float32, error) {
+	key, err := p.key(ctx)
+	if err != nil {
+		return nil, err
+	}
+	task := "RETRIEVAL_DOCUMENT"
+	if query {
+		task = "RETRIEVAL_QUERY"
+	}
+	type part struct {
+		Text string `json:"text"`
+	}
+	type item struct {
+		Model   string `json:"model"`
+		Content struct {
+			Parts []part `json:"parts"`
+		} `json:"content"`
+		TaskType   string `json:"taskType"`
+		Dimensions int    `json:"outputDimensionality"`
+	}
+	var req struct {
+		Requests []item `json:"requests"`
+	}
+	for _, t := range texts {
+		it := item{Model: "models/" + model, TaskType: task, Dimensions: 768}
+		it.Content.Parts = []part{{Text: t}}
+		req.Requests = append(req.Requests, it)
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	data, err := p.API.Post(ctx, "/models/"+url.PathEscape(model)+":batchEmbedContents", http.Header{"X-Goog-Api-Key": {key}}, key, body)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Embeddings []struct {
+			Values []float32 `json:"values"`
+		} `json:"embeddings"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || len(out.Embeddings) != len(texts) {
+		return nil, fmt.Errorf("gemini: the embedding answer could not be read")
+	}
+	vectors := make([][]float32, len(texts))
+	for i, e := range out.Embeddings {
+		vectors[i] = e.Values
+	}
+	return vectors, nil
 }

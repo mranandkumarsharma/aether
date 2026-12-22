@@ -21,7 +21,8 @@ const usage = `usage:
   aether agent remove NAME
   aether run AGENT_NAME INPUT
   aether eval [-agent NAME ...] [-repeat N] [-json FILE] SUITE.json
-  aether index add FOLDER | list | remove SOURCE_ID | scan
+  aether index add FOLDER [-embedder PROVIDER:MODEL] | list | remove SOURCE_ID | scan
+  aether index model SOURCE_ID PROVIDER:MODEL|off
   aether search "WORDS"
   aether case save EXECUTION_ID [FILE.json]
   aether case check FILE.json|FOLDER ...

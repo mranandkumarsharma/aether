@@ -222,6 +222,10 @@ def section_5(t):
     expect(page.get_by_role("heading", name="What can I help with?")).to_be_visible()
     pick = page.get_by_label("Agent to chat with")
     pick.select_option(pick.locator("option", has_text="rememberer").get_attribute("value"))
+    # One picker names the agent, the other the model, with the agent's own
+    # named as its default.
+    expect(pick.locator("option:checked")).to_have_text("rememberer")
+    expect(page.get_by_label("Model for this chat").locator('option[value=""]')).to_have_text(re.compile(r"\(rememberer's default\)$"))
     page.get_by_label("Model for this chat").select_option(label="Test · instructions")
     page.get_by_label("Message").fill("bonjour")
     page.keyboard.press("Enter")

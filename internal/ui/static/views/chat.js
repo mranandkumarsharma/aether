@@ -209,9 +209,16 @@ export async function showChatList(id) {
 let chosenAgent = "";
 // The model chosen for the next new chat; empty is the agent's own.
 let chosenModel = "";
+// The agents a new chat may use, so the model picker can name the default.
+let pickable = [];
+// defaultModelText says which model "the agent's own" is, by name.
+const defaultModelText = (a) => (a ? modelName(a.model) + " (" + a.name + "'s default)" : "The agent's own model");
 function choose(id) {
   chosenAgent = id;
   for (const b of detail.querySelectorAll(".chatagents button")) b.classList.toggle("on", b.dataset.agent === id);
+  // The model picker names the agent's own model, which changes with the agent.
+  const own = detail.querySelector('select[aria-label="Model for this chat"] option[value=""]');
+  if (own) own.textContent = defaultModelText(pickable.find((a) => a.id === id));
 }
 function newChat(all, offered) {
   if (!all.length) {
@@ -225,7 +232,9 @@ function newChat(all, offered) {
     picked.agent = "";
   }
   if (!all.some((a) => a.id === chosenAgent)) chosenAgent = all[0].id;
-  const pick = el("select", { "aria-label": "Agent to chat with", title: "Agent to chat with" }, all.map((a) => el("option", { value: a.id }, a.name + " · " + modelName(a.model))));
+  pickable = all;
+  // The agent, by name only: its model is chosen, and named, in the picker beside it.
+  const pick = el("select", { "aria-label": "Agent to chat with", title: "Agent: its instructions, tools and folders" }, all.map((a) => el("option", { value: a.id }, a.name)));
   pick.value = chosenAgent;
   const choices = all.slice(0, 6).map((a) => {
     const b = button("", { type: "button", "data-agent": a.id, title: "Chat with " + a.name });
@@ -241,9 +250,9 @@ function newChat(all, offered) {
   });
   pick.addEventListener("change", () => choose(pick.value));
   // The model is chosen now, and stays the chat's for good.
-  const model = modelPicker(offered, chosenModel, ["", "The agent's own model"]);
+  const model = modelPicker(offered, chosenModel, ["", defaultModelText(all.find((a) => a.id === chosenAgent))]);
   model.setAttribute("aria-label", "Model for this chat");
-  model.title = "The model this chat uses, fixed once it starts";
+  model.title = "Model: the agent's own, or another for this chat. Fixed once the chat starts";
   model.addEventListener("change", () => { chosenModel = model.value; });
   const box = composer("new", async (text) => {
     const made = await api("POST", "/v1/chats", model.value ? { agent_id: pick.value, message: text, model: model.value } : { agent_id: pick.value, message: text });

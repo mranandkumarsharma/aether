@@ -51,6 +51,24 @@ Also added since, and **not reviewed by a person** (2026-12-22):
     sites and public addresses only.
 -   **Replay:** runs a case in a throwaway database with recorded tool results.
     `POST /v1/replay` with a model does call that model.
+-   **Mail and calendar** through the Mac's own apps (admins' agents only):
+    reading mail, sending it after an approval of the exact message, and
+    changing or deleting events after an approval that holds the event's
+    state. A mail trigger reads the inbox's headers.
+-   **The outside-text guard:** a run that has read mail, a page, an MCP
+    reply or a past run asks before any call that is not quiet. It does not
+    mark which words came from outside, and treats the owner's files as
+    trusted.
+-   **Approval rules and expiry:** rules approve calls without asking for 30
+    days (never sending or deleting, never in a run holding outside text);
+    unanswered approvals are denied after an hour.
+-   **Telegram:** the daemon polls Telegram with the owner's bot token (from
+    the Keychain) and acts on taps from the one chat paired by a code. Short
+    lines leave the Mac; sending and deleting cannot be approved there.
+    Anyone in the owner's Telegram account can approve what the phone may.
+-   **Documents in search:** PDFs and Word files are parsed by macOS's PDFKit
+    and `textutil` in the sandbox, with no network and only the document's
+    folder readable.
 
 ## Not fixed: limits to know
 

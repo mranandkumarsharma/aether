@@ -23,8 +23,11 @@ import nothing about HTTP, SQLite, providers, or particular tools.
 
 `cmd/aetherd/tenants.go` gives every account other than the owner a stack of
 its own (database, tool runtime, engine, scheduler, workflow runner, API
-server), started at boot or on first use; the owner's API server signs each
-request in and hands it to the caller's stack (`api.Server.Tenants`).
+server, and the sweep that ends approvals left unanswered), started at boot or
+on first use; the owner's API server signs each request in and hands it to the
+caller's stack (`api.Server.Tenants`). `cmd/aetherd/phone.go` gives the
+owner's Telegram bridge what waits and a way to answer it; `expire.go` is the
+sweep.
 
 ## Packages
 
@@ -32,11 +35,14 @@ request in and hands it to the caller's stack (`api.Server.Tenants`).
 |---|---|
 | `agent` | Agent definition and its grants |
 | `registry` | Every rule an agent passes before it is stored |
-| `execution` | Agent loop, state transitions, approvals, recovery; chats (`chat.go`: a session's earlier turns and its own model and notes go into each request) |
+| `execution` | Agent loop, state transitions, approvals, recovery; chats (`chat.go`: a session's earlier turns and its own model and notes go into each request); the guard against text from outside (`outside.go`: once a run holds some, calls that are not quiet ask); approvals given by rules and ended when unanswered (`approval.go`, `toolcalls.go`) |
 | `scheduler` | Running queued executions with bounded concurrency |
 | `attention` | Shows a notification when an approval, a workflow question, or an unknown outcome is waiting for a person (`aetherd -notify`) |
-| `workflow` | The workflow engine: definitions, the interpreter, the runner, timers |
-| `search` | Folders chosen for search: which files are indexed, splitting them into passages, scanning for changes, and keyword queries, through a store it is given |
+| `workflow` | The workflow engine: definitions, the interpreter, the runner, timers and triggers |
+| `rules` | Approval rules: which may be made (never for sending or deleting), and which live rule covers a call |
+| `telegram` | The owner's phone: a Telegram bot client, pairing a chat with a code, sending what waits as short lines with Approve and Deny, and taking the taps; knows nothing of the engine |
+| `docs` | The text of PDFs (PDFKit through `osascript`) and Word, RTF and OpenDocument files (`textutil`), read in the sandbox with no network |
+| `search` | Folders chosen for search: which files are indexed (text files, and documents through the indexer's `Extract`), splitting them into passages, scanning for changes, keyword and meaning queries, through a store it is given |
 | `replay` | Test cases from finished runs, and replaying them with the recorded answers and tool results, in a database it is given (the daemon passes SQLite) |
 | `inference` | The provider-neutral model contract |
 | `inference/groq`, `inference/gemini` | Provider adapters |
@@ -49,7 +55,7 @@ request in and hands it to the caller's stack (`api.Server.Tenants`).
 | `tools/organize` | Creating folders, moving files, and the Trash |
 | `tools/web`, `command`, `skills`, `recall`, `clock`, `notify` | The other built-in tools (`web` has `web_fetch` and `http_request`) |
 | `tools/python`, `mcptool` | The user's Python functions and MCP servers |
-| `tools/mac` | Reminders, Calendar, Notes, Mail drafts, the clipboard, opening links, speech; admins' agents only |
+| `tools/mac` | Reminders, Calendar (add, list, change, delete, free time), Notes, Mail (list, read, draft, send), the clipboard, opening links, speech; admins' agents only. `Recent` gives the inbox to mail triggers |
 | `tools/code` | `run_python`: a short program, for a workflow's code step; admins' agents only |
 | `sandbox` | The macOS sandbox commands, Python tools, MCP servers, and `run_python` run in |
 | `mcp` | MCP client protocol |
@@ -61,7 +67,7 @@ request in and hands it to the caller's stack (`api.Server.Tenants`).
 | `audit` | The audit log, in `audit.db`: sign-ins, changes to accounts and grants, approvals, and every tool call, each entry hashed with the one before it so that `Verify` finds an entry changed or removed later; kept 180 days |
 | `accounts` | The people who may sign in: names, roles (admin or member), PBKDF2 password hashes, and what an admin grants a member's agents (`Grants.Allow`), in `accounts.db` |
 | `security` | Token, socket, and credential rules |
-| `config`, `id`, `text` | Settings, identifiers, safe display of text |
+| `config`, `id`, `text` | Settings and the build's version (`config.Version`), identifiers, safe display of text |
 
 The CLI is `cmd/aether`, split by the thing each command acts on.
 
@@ -80,15 +86,18 @@ one feature cannot reach another's data.
 | `maintenance.go` | `maintenanceAPI` | Backups and deleting old runs |
 | `users.go` | `userAPI` | Signing in with a password (rate-limited), signing out, who am I, accounts for admins |
 | `audit.go` | `auditAPI` | Reading the audit log and checking its chain of hashes, for admins only |
-| `members.go` | | What is never a member's (Python tools, MCP), and folder triggers within their grants |
+| `members.go` | | What is never a member's (Python tools, MCP, mail triggers), and folder triggers within their grants |
+| `rules.go` | `ruleAPI` | Approval rules: list, make or renew, remove |
+| `telegram.go` | `phoneAPI` | Pairing the owner's Telegram chat; only the owner's server has a phone |
+| `routes.go` | | The route table, who may call what, and `GET /v1/version` |
 
 A new endpoint goes in its feature's `routes()`. The `true` or `false` there
 says whether an ordinary dashboard session may call it.
 
 ## Inside storage
 
-`sqlite.Store` is `Agents`, `Executions`, `Workflows`, `Memory`, `Servers`, and
-`Maintenance` over one connection. A new query goes on the type for its area. Writes that
+`sqlite.Store` is `Agents`, `Executions`, `Workflows`, `Memory`, `Servers`,
+`Maintenance`, `Search`, `Telegram`, and `Rules` over one connection. A new query goes on the type for its area. Writes that
 must happen together use one transaction through the package's helpers, such
 as `createExecution` and `transition`.
 
@@ -100,7 +109,7 @@ as `createExecution` and `transition`.
 | `check.go`, `template.go`, `condition.go` | Everything checked when a definition is saved, and the templates and conditions |
 | `program.go` | The interpreter: pure, no database or clock; where a run is and what it needs next |
 | `runner.go` | Reads state, settles what a run waited for, writes one atomic move, fires timers |
-| `folder.go`, `hook.go` | Folder triggers (a new file starts a run) and webhook triggers (a call starts one) |
+| `folder.go`, `hook.go`, `mail.go` | Folder triggers (a new file starts a run), webhook triggers (a call starts one), and mail triggers (a new mail in the inbox starts one) |
 
 Adding a step type means: a constant and a field list (`workflow.go`,
 `check.go`), its checks, a case in `program.go`'s `enter`, and, if it needs the
@@ -131,6 +140,15 @@ nothing outside the interpreter.
     name code that runs, include those folders in `tools.CodeDirs`.
 5.  Register it in `tools.New`, and list the package in
     `tests/architecture_test.go`.
+6.  Say whether it is `Quiet` (changes nothing and sends nothing off the Mac,
+    so it runs without asking even in a run holding text from outside) and
+    whether its output is `Outside` text (a mail, a page, another program's
+    reply). `internal/tools/outside_test.go` lists both and fails until the
+    new tool is placed. A quiet tool with a call that sends something away
+    gives `Loud`.
+7.  If it sends something away or deletes something, add it to
+    `rules.never` and `telegram.pageOnly`: no rule covers it, and the phone
+    cannot answer it.
 
 A tool never checks its own approval or output limit; the runtime does that
 for all of them.

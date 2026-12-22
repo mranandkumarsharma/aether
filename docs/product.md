@@ -24,14 +24,21 @@ next.**
 
 -   **Agents:** chats with tools that ask before changing anything,
     workflows (branches, loops, lanes, approvals, questions, timers, webhooks,
-    folder and web page watches), and search over your own files by words and
-    meaning.
+    folder, mail and web page watches), and search over your own files,
+    PDFs and Word documents included, by words and meaning.
+-   **Your Mac and phone:** mail (read, draft, send with approval) and
+    calendar (add, change, delete, free time) through the Mac's own apps, and
+    approvals on the phone through a Telegram bot.
+-   **Safety:** a run that has read a mail or a web page asks before anything
+    that could send or change; rules let routine calls run without asking
+    for 30 days; an approval left unanswered is denied after an hour.
 -   **Running it:** accounts with two-step sign-in and an audit log,
     replayable test cases from real runs, and evaluations (`aether eval`,
     `aether eval search`).
 -   **Interfaces:** a web page, a CLI and a Python SDK.
--   **Not yet:** an installer, a run against real models for quality, and a
-    security review by a person.
+-   **Not yet:** a published release (a Homebrew formula and release build
+    exist, held back by the owner), a run against real models for quality,
+    web search, and a security review by a person.
 
 The README's "Current limitations" is the honest list.
 

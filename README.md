@@ -145,6 +145,12 @@ example `local:qwen3.5:9b`), with no key. Aether looks at Ollama's address,
     `-embedder local:nomic-embed-text`. On `examples/eval/search.json` it found
     the right file first for every question (MRR@10 1.0, against 0.73 by
     words alone).
+-   **Tools and the web:** a local model uses every tool a cloud one does,
+    `web_fetch` included (the tools run in Aether, not in the model). There
+    is no web search tool yet, for any model: an agent reads pages whose
+    address it is given. Its 16K context holds only a few pages (each up to
+    8 KB) beside the tools' descriptions (about 1,700 tokens for a Mac
+    assistant), so keep local runs to a few pages.
 
 ## Use Gemini
 
@@ -219,6 +225,29 @@ A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 
 Runs fixed tasks against each agent and reports pass rate, latency and tokens.
 It never approves anything. See [docs/evals.md](docs/evals.md).
+
+## Approvals and rules
+
+Anything that changes or sends something waits for you: on the run's page, in
+a chat, on Needs you, with `aether approval approve|deny`, or on your phone
+(see Telegram below). What you approve is exactly what is shown; if a file
+changed since, the call is refused.
+
+-   **Rules** let routine calls run without asking. "Always allow" on an
+    approval, or `aether rule add TOOL [-agent NAME] [-site HOST]`, allows that
+    tool (for that agent, and for `web_fetch` and `open_link` that site) for
+    30 days; making it again renews it. `aether rule list` and Needs you show
+    them, each with a way to remove it; making and removing them is in the
+    audit log.
+-   **Never by rule:** sending mail, deleting an event, moving to the Trash,
+    commands, web requests, MCP tools and Python tools always ask.
+-   **Not after reading something from outside:** in a run that has read a
+    mail, a web page or another program's reply, an agent's calls ask even
+    when a rule covers them (a workflow's tool steps, which you wrote, still
+    use rules).
+-   **Unanswered:** an approval left for an hour is denied and the run goes on
+    without the call (`aetherd -approval-expiry`, `0` to wait for ever). A
+    workflow's approval and question steps wait as long as the step says.
 
 ## Search your files
 
@@ -673,6 +702,10 @@ for good. Unfinished runs, agents, workflows, and memories stay.
 | `-max-tokens`     | `200000` per execution, input and output; `0` for no limit |
 | `-max-tool-context` | Groq `12288`, Gemini `32768` bytes |
 | `-notify`         | off; `./scripts/start.sh` turns it on |
+| `-approval-expiry` | `1h`; an approval left unanswered this long is denied; `0` waits for ever |
+| `-local`          | Ollama's address if it is running; empty for no model on this Mac |
+| `AETHER_TELEGRAM_TOKEN` | unset; overrides the Keychain item `aether-telegram`, the bot's token |
+| `-version`        | prints the build and stops |
 
 With `-notify`, the daemon shows a macOS notification when an agent waits for
 your approval, a workflow asks you something, or an action's outcome is unknown.
@@ -724,20 +757,9 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
     have. The database is not encrypted; its folder is readable only by you.
 -   Two-step sign-in guards password sign-ins. `aether ui` on this Mac, and the
     command line through the local socket, sign the owner in without it.
--   **Rules** let routine calls run without asking: "Always allow" on an
-    approval, or `aether rule add TOOL [-agent NAME] [-site HOST]`, allows
-    that tool (for that agent, and for `web_fetch` and `open_link` that
-    site) for 30 days; making it again renews it. A rule is never used for
-    an agent's call in a run that has read text from outside (a mail, a web
-    page), and sending mail, deleting an event, the Trash, commands, web
-    requests, MCP and Python tools never have one. Needs you lists the rules,
-    each with Remove; making and removing them is in the audit log.
--   An approval left unanswered for an hour is denied, and the run goes on
-    without the call (`aetherd -approval-expiry`, 0 to wait for ever).
-    A workflow's approval and question steps wait as long as the step says,
-    and for ever if it says nothing.
-    `notify` needs no approval, by design, so that unattended workflows can
-    use it.
+-   Approval rules last 30 days and are by tool, agent and site, not by
+    folder or by the content of a call. `notify` needs no approval, by
+    design, so that unattended workflows can use it.
 -   **Text from outside** (a mail, a web page, an MCP server's or another
     program's reply, past runs) may hold instructions aimed at the agent. Once
     a run has read some, every call it makes asks you first, but for quiet

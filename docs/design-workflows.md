@@ -276,10 +276,11 @@ and a request that may have been received but was not answered is `UNKNOWN`.
 
 ## 5. Triggers
 
-Starting by hand needs no setup. Three triggers start runs by themselves, each
-only once `enabled`: a **timer**, a **webhook**, and a **folder** watch. Their
-state and history share `workflow_timers` and `workflow_timer_log`, named by
-workflow and trigger id, so all three carry over to new versions.
+Starting by hand needs no setup. Five triggers start runs by themselves, each
+only once `enabled`: a **timer**, a **webhook**, a **folder** watch, a **mail**
+watch, and **after** another workflow. Their state and history share
+`workflow_timers` and `workflow_timer_log`, named by workflow and trigger id,
+so they carry over to new versions.
 
 A **timer** starts a run with the trigger's `input`, either every `every` (from
 a minute to a week) or at the times of a `cron` expression in a `zone`.
@@ -354,9 +355,23 @@ seconds.
     until it can be read again. macOS may ask before letting the daemon see
     folders such as Downloads or Documents.
 
-Webhooks, file watchers, and triggers from other services are not built. A
-listener that accepts events from outside would widen what can start work on
-this Mac, and Aether listens only on loopback.
+A **mail** watch (admins' accounts only) looks at Mail's inbox every `every`
+(1 minute to 1 hour, 5 minutes if empty) and starts a run for each new mail
+whose sender contains `from` and subject contains `subject`. The input is the
+mail's number, sender, subject and time; a `mail_read` step gives its text.
+
+-   It reads the last two days, at most 50 mails, through the account's Mac
+    tools (`tools/mac.Recent`), given to the runner as `Runner.Mail`.
+-   Seen mail is kept like a folder's names; each mail is claimed before its
+    run is made, so a crash may lose a run but never start one twice.
+-   Switched on, or with changed filters, it first records what is there
+    (`WATCHING`). At most 5 runs start at a look, the oldest mail first.
+-   A run it starts holds text from outside: its agent steps' calls that are
+    not quiet ask first.
+
+Triggers from other services are not built. A listener that accepts events
+from outside would widen what can start work on this Mac, and Aether listens
+only on loopback unless `-public-url` is set for webhooks.
 
 ## 6. Limits
 

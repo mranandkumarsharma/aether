@@ -289,7 +289,9 @@ Initial security requirements:
 -   Apply network/tool policies.
 -   Limit tool output size, execution time, and concurrency.
 -   Treat model output, tool output, and external documents as untrusted
-    data.
+    data. Since 2026-12-22 the engine also acts on it: a run that has read
+    text from outside asks before every call that could send or change
+    something (6.10).
 
 Python agent code should not run inside the Go daemon process. Use a
 supervised child process and a documented IPC protocol, with
@@ -298,7 +300,7 @@ Process separation is useful, but is not a complete sandbox. Container
 isolation can be evaluated later with explicit mount and network
 policies.
 
-### 6.10 Built since v0.1 (2026-12-22)
+### 6.10 Built since v0.1 (to 2026-12-22)
 
 This document is the original design. Larger parts built later have their own
 documents:
@@ -319,6 +321,21 @@ documents:
     given.
 -   **Accounts:** a database and workers per account (`cmd/aetherd/tenants.go`).
     Allow-listed routes reach across (`internal/api/across.go`).
+-   **Text from outside:** a guard in the engine (`internal/execution/
+    outside.go`). Tools say whether their output comes from outside (mail,
+    web, HTTP, MCP, past runs) and whether they are quiet. Once a run holds
+    such text, every call that is not quiet asks. It is worked out from the
+    run's own tool calls, earlier chat turns, and a flag the workflow runner
+    sets on agent steps, so a restart decides the same way.
+-   **Approvals over time:** rules (`internal/rules`) approve calls a person
+    chose to allow, for 30 days, never for sending or deleting and never in a
+    run holding outside text. An approval left unanswered is denied after an
+    hour by a sweep in the daemon (`aetherd -approval-expiry`).
+-   **Connectors:** mail and calendar through the Mac's own apps
+    (`internal/tools/mac`), a mail trigger for workflows, documents in search
+    read in the sandbox (`internal/docs`), and the owner's phone through a
+    Telegram bot (`internal/telegram`) that sends short lines and takes
+    Approve or Deny. The plan and its decisions are in the private handoff.
 
 ## 7. Execution state model
 

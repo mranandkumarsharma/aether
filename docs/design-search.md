@@ -1,6 +1,6 @@
 # Design: searching your files (vector and keyword index)
 
-Status: designed, decisions agreed 2026-12-22. Not built yet.
+Status: decisions agreed 2026-12-22. Phase 1 (keyword search) built; phases 2-4 not yet.
 
 ## 1. What it is for
 
@@ -8,7 +8,7 @@ An agent can find what it needs in your own files without being told where it
 is: "what did I decide about the kitchen quote?", "find the notes on the Pune
 trip", "which project used Kafka?". Today an agent can only `read_file` a path
 it already knows or `list_dir` its way around a folder. With an index, it calls
-one read-only tool, `search_files`, and gets back the few passages that match,
+one read-only tool, `search_index`, and gets back the few passages that match,
 each with its file and line numbers, then reads more with `read_file` if needed.
 
 Goals:
@@ -49,7 +49,7 @@ flowchart LR
   E --> W["Writer<br/>one transaction a file"]
   W --> DB[("account's aether.db<br/>files, chunks, vectors,<br/>chunks_fts (FTS5)")]
   W --> V["Vector index<br/>in memory: flat or HNSW,<br/>int8"]
-  Q["search_files tool,<br/>API, page, CLI"] --> R["Query planner"]
+  Q["search_index tool,<br/>API, page, CLI"] --> R["Query planner"]
   R -->|"keyword"| DB
   R -->|"vector"| V
   R --> M["Fuse (RRF), rerank,<br/>merge, cap"]
@@ -287,7 +287,7 @@ setting, `search.memory_mb` (default 512).
 
 ```json
 {
-  "name": "search_files",
+  "name": "search_index",
   "description": "Search the user's indexed files by meaning and by words. Returns passages with their file and lines; use read_file to read more around one.",
   "parameters": {
     "query":  "what to look for, in plain words or exact terms",
@@ -531,7 +531,7 @@ estimate before you start.
 
 | Phase | What | Useful on its own |
 |---|---|---|
-| 1 | Sources, scanner, jobs, chunker, FTS5, `search_files` (keyword only), CLI and API | Yes: exact-word search over your files, with no model at all |
+| 1 (built) | Sources, scanner, chunker, FTS5, `search_index` (keyword only), CLI and API. The durable job queue comes with embeddings: keyword indexing is fast, and a scan cut short is simply redone | Yes: exact-word search over your files, with no model at all |
 | 2 | `Embed` for Ollama, Gemini and `fake:embed`; cache; float16 vectors; flat int8 search; RRF; rerank | Yes: meaning search for most personal folders (under 20k passages) |
 | 3 | HNSW, persistence, tombstones, Matryoshka in memory; recall test and benchmark | Large folders |
 | 4 | Search page, ⌘K, status page, `aether eval search`, docs | Day-to-day use |

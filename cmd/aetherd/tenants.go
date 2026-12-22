@@ -1,6 +1,7 @@
 package main
 
 import (
+	"aether/internal/search"
 	"context"
 	"errors"
 	"fmt"
@@ -87,7 +88,18 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		store.Close()
 		return nil, err
 	}
-	runtime.Servers, runtime.Secret = store, security.Keychain
+	runtime.Servers, runtime.Secret, runtime.Index = store, security.Keychain, store
+	// The account's folders to search, kept in step; a member's only within
+	// what an admin granted, checked at every scan.
+	index := search.NewIndexer(store, t.log.With("account", name))
+	index.Protected = t.home
+	index.Allowed = func(folder string) error {
+		g, err := t.grants(name)
+		if err != nil || g == nil {
+			return err
+		}
+		return g.AllowFolder(folder)
+	}
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {
 		runtime.Mac = testMac
 	}
@@ -123,11 +135,11 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	one.server = &api.Server{
 		Store: store, Engine: engine, Scheduler: sched, Providers: t.providers, Models: t.models, Tools: runtime, Log: log,
 		Stop: t.ctx.Done(), Workflows: flows, Address: t.address, Sessions: t.sessions, Accounts: t.people,
-		Account: name, PublicURL: t.publicURL, TLS: t.tls, Audit: t.trail, CaseStore: openCaseStore,
+		Account: name, PublicURL: t.publicURL, TLS: t.tls, Audit: t.trail, CaseStore: openCaseStore, Indexer: index,
 	}
 	work, stop := context.WithCancel(t.ctx)
 	one.stop = stop
-	for _, run := range []func(context.Context){sched.Run, flows.Run} {
+	for _, run := range []func(context.Context){sched.Run, flows.Run, index.Run} {
 		one.stopped.Add(1)
 		t.done.Add(1)
 		go func() {

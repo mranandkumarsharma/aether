@@ -4,6 +4,8 @@
 package tools
 
 import (
+	"aether/internal/search"
+	"aether/internal/tools/indexsearch"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,6 +58,9 @@ type Runtime struct {
 	// registered and before every tool call, so that what is taken away stops
 	// agents made before. May be set only before use.
 	Ceiling func(a agent.Agent) error
+	// Index is the account's search index, for search_index. May be set only
+	// before use.
+	Index search.Store
 	// Mac runs the programs of the Mac's apps' tools (Reminders, Calendar,
 	// Notes, Mail). mac.System unless replaced, such as in tests, before use.
 	Mac mac.Run
@@ -78,7 +83,7 @@ func New(protected string, memory recall.Memory) (*Runtime, error) {
 	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient(), Trash: organize.NewTrash()}
 	r.tools = slices.Concat(files.Tools(guard), edit.Tools(guard), recall.Tools(memory), git.Tools(guard),
 		web.Tools(r.Web), command.Tools(guard), skills.Tools(), organize.Tools(guard, r.Trash), clock.Tools(),
-		notify.Tools(notify.Desktop), code.Tools(guard.Protected()),
+		notify.Tools(notify.Desktop), code.Tools(guard.Protected()), indexsearch.Tools(func() search.Store { return r.Index }),
 		mac.Tools(func(ctx context.Context, program string, args ...string) (string, error) {
 			return r.Mac(ctx, program, args...)
 		}))

@@ -19,8 +19,8 @@ import (
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
 	"cmd/aetherd": "accounts agent api attention audit config execution inference inference/fake inference/gemini inference/groq " +
-		"replay scheduler security storage/sqlite tools tools/notify ui workflow",
-	"cmd/aether": "agent api config mcp replay security golang.org/x/sys/unix",
+		"replay scheduler search security storage/sqlite tools tools/notify ui workflow",
+	"cmd/aether": "agent api config mcp replay search security golang.org/x/sys/unix",
 
 	// Types with no dependencies of their own.
 	"internal/id":       "",
@@ -41,6 +41,8 @@ var modules = map[string]string{
 	// Tells a person that something is waiting. It reads what the store holds.
 	"internal/attention": "execution workflow",
 	"internal/workflow":  "agent execution id text",
+	// Indexes chosen folders and searches them, through a store it is given.
+	"internal/search": "",
 	// Replays a recorded run, in a database it is given, with recorded results.
 	"internal/replay": "agent execution inference",
 
@@ -52,36 +54,37 @@ var modules = map[string]string{
 	"internal/inference/inferencetest": "inference inference/httpapi",
 
 	// Storage implements the interfaces; nothing but the daemon imports it.
-	"internal/storage/sqlite": "agent execution mcp memory workflow migrations modernc.org/sqlite",
+	"internal/storage/sqlite": "agent execution mcp memory search workflow migrations modernc.org/sqlite",
 	"migrations":              "",
 
 	// The tool runtime, then one package per kind of tool. Kinds do not import
 	// one another.
-	"internal/tools": "agent execution inference mcp text tools/clock tools/code tools/command tools/mac tools/edit tools/files " +
-		"tools/fsguard tools/git tools/mcptool tools/notify tools/organize tools/python tools/recall tools/skills tools/toolkit tools/web",
-	"internal/tools/toolkit":  "agent execution",
-	"internal/tools/fsguard":  "",
-	"internal/tools/clock":    "agent execution tools/toolkit",
-	"internal/tools/code":     "agent execution sandbox tools/toolkit",
-	"internal/tools/mac":      "agent execution tools/toolkit",
-	"internal/tools/command":  "agent execution sandbox tools/fsguard tools/toolkit",
-	"internal/tools/edit":     "agent execution tools/fsguard tools/toolkit",
-	"internal/tools/files":    "agent execution tools/fsguard tools/toolkit",
-	"internal/tools/git":      "agent execution tools/fsguard tools/toolkit",
-	"internal/tools/mcptool":  "agent execution mcp sandbox tools/fsguard tools/toolkit github.com/santhosh-tekuri/jsonschema/v6",
-	"internal/tools/notify":   "agent execution tools/toolkit",
-	"internal/tools/organize": "agent execution tools/fsguard tools/toolkit golang.org/x/sys/unix",
-	"internal/tools/python":   "agent execution sandbox tools/fsguard tools/toolkit worker",
-	"internal/tools/recall":   "agent execution tools/toolkit",
-	"internal/tools/skills":   "agent execution tools/fsguard tools/toolkit",
-	"internal/tools/web":      "agent execution tools/toolkit",
-	"internal/worker":         "sandbox",
+	"internal/tools": "agent execution inference mcp search text tools/clock tools/code tools/command tools/mac tools/edit tools/files " +
+		"tools/fsguard tools/git tools/indexsearch tools/mcptool tools/notify tools/organize tools/python tools/recall tools/skills tools/toolkit tools/web",
+	"internal/tools/toolkit":     "agent execution",
+	"internal/tools/fsguard":     "",
+	"internal/tools/clock":       "agent execution tools/toolkit",
+	"internal/tools/code":        "agent execution sandbox tools/toolkit",
+	"internal/tools/mac":         "agent execution tools/toolkit",
+	"internal/tools/command":     "agent execution sandbox tools/fsguard tools/toolkit",
+	"internal/tools/edit":        "agent execution tools/fsguard tools/toolkit",
+	"internal/tools/files":       "agent execution tools/fsguard tools/toolkit",
+	"internal/tools/git":         "agent execution tools/fsguard tools/toolkit",
+	"internal/tools/mcptool":     "agent execution mcp sandbox tools/fsguard tools/toolkit github.com/santhosh-tekuri/jsonschema/v6",
+	"internal/tools/notify":      "agent execution tools/toolkit",
+	"internal/tools/indexsearch": "agent execution search tools/toolkit",
+	"internal/tools/organize":    "agent execution tools/fsguard tools/toolkit golang.org/x/sys/unix",
+	"internal/tools/python":      "agent execution sandbox tools/fsguard tools/toolkit worker",
+	"internal/tools/recall":      "agent execution tools/toolkit",
+	"internal/tools/skills":      "agent execution tools/fsguard tools/toolkit",
+	"internal/tools/web":         "agent execution tools/toolkit",
+	"internal/worker":            "sandbox",
 
 	// Rules that apply however a request arrives.
 	"internal/registry": "agent inference",
 
 	// Delivery. It reaches tools and storage only through its own interfaces.
-	"internal/api": "accounts agent audit execution inference mcp memory registry replay security ui workflow",
+	"internal/api": "accounts agent audit execution inference mcp memory registry replay search security ui workflow",
 	"internal/ui":  "",
 }
 

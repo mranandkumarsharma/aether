@@ -36,6 +36,7 @@ request in and hands it to the caller's stack (`api.Server.Tenants`).
 | `scheduler` | Running queued executions with bounded concurrency |
 | `attention` | Shows a notification when an approval, a workflow question, or an unknown outcome is waiting for a person (`aetherd -notify`) |
 | `workflow` | The workflow engine: definitions, the interpreter, the runner, timers |
+| `search` | Folders chosen for search: which files are indexed, splitting them into passages, scanning for changes, and keyword queries, through a store it is given |
 | `replay` | Test cases from finished runs, and replaying them with the recorded answers and tool results, in a database it is given (the daemon passes SQLite) |
 | `inference` | The provider-neutral model contract |
 | `inference/groq`, `inference/gemini` | Provider adapters |

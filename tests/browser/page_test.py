@@ -1583,6 +1583,29 @@ def replay_a_run(t):
     expect(card.locator(".replayout")).to_contain_text("With test:instructions: ended completed")
     expect(card.locator(".replayout pre")).to_have_text("x")
 
+
+@section("a folder is indexed, searched, and an agent finds a passage in it")
+def search_index(t):
+    page, work = t.page, t.work
+    pathlib.Path(work, "house.md").write_text("# House\n\n## Kitchen\n\nThe carpenter's quote for the kitchen is ready.\n")
+    src = t.call("POST", "/v1/search/sources", {"folder": work})
+    # Adding a folder wakes the daemon's indexer.
+    for _ in range(100):
+        listed = next(s for s in t.api("/v1/search/sources")["sources"] if s["id"] == src["id"])
+        if listed["files"] >= 1:
+            break
+        page.wait_for_timeout(100)
+    assert listed["files"] >= 1 and listed["passages"] >= 1, listed
+    hits = t.call("POST", "/v1/search", {"query": "carpenters quote"})["hits"]
+    assert hits and hits[0]["path"].endswith("house.md") and hits[0]["heading"] == "House > Kitchen", hits
+    # An agent with the tool, and the folder, finds it too.
+    t.call("PUT", "/v1/agents", {"name": "finder", "model": "fake:call-search_index", "instructions": "x",
+                                 "tools": ["search_index"], "allowed_paths": [work]})
+    t.run("finder", '{"query": "kitchen quote"}')
+    expect(page.locator(".pagehead .pill")).to_have_text("Done", timeout=10000)
+    expect(page.locator(".activity")).to_contain_text("Searched the index")
+    expect(page.locator(".answer, .card").filter(has_text="House > Kitchen").first).to_be_visible()
+
 @section("the audit log shows who did what")
 def section_26(t):
     grants_a_folder(t)

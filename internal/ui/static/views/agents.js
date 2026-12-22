@@ -16,7 +16,7 @@ const opens = (hash) => (event) => { if (!event.target.closest("a, button")) loc
 const FOLDER = "~/Documents/new_folder";
 const SKILLS = "~/Documents/new_folder_skills";
 const COMMANDS = "~/Documents/new_folder_commands";
-const READING = ["list_files", "find_files", "read_file", "search_files"];
+const READING = ["list_files", "find_files", "read_file", "search_files", "search_index"];
 // What a member's agents may do: remembering and the time always, and what an
 // admin granted.
 function memberAbilities(g) {

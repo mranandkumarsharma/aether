@@ -100,6 +100,8 @@ type Server struct {
 	// Audit, when set, records what people and agents do. Every account's
 	// server shares one.
 	Audit Auditor
+	// Indexer, when set, is woken when folders to search are added.
+	Indexer interface{ Wake() }
 	// CaseStore, when set, opens the database a replay runs in; without it
 	// runs can become test cases but not be replayed.
 	CaseStore replay.Opener

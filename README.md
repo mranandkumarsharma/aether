@@ -183,6 +183,36 @@ A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 Runs fixed tasks against each agent and reports pass rate, latency and tokens.
 It never approves anything. See [docs/evals.md](docs/evals.md).
 
+## Search your files
+
+Choose folders to index, and agents can find passages in them by words with
+the `search_index` tool, without being told where to look:
+
+```bash
+./bin/aether index add ~/Documents/notes
+./bin/aether index list                      # files, passages, skipped, and why
+./bin/aether search "kitchen quote"
+```
+
+-   **What is found.** Each file is split by its structure (headings, code
+    blocks, table rows with their header) into passages of a few hundred words.
+    Words match by their stem ("carpenters" finds "carpenter's"), and an
+    identifier such as `INV-2291` matches as written. Passages with every word
+    come first, then those with some, best first (BM25), at most two from one
+    file.
+-   **What is never indexed.** Files that may hold secrets (`.env`, keys,
+    certificates, anything named credentials or secret), hidden files and
+    folders, `node_modules` and the like, files over 2 MB, anything that is not
+    text, and Aether's own data.
+-   **Who sees what.** The tool finds only passages in folders the agent may
+    read, checked at every search. A member may index only folders an admin
+    granted them; a grant taken away hides its folder at once.
+-   **Kept current.** Changed files are read again and removed ones forgotten
+    at every scan (every 5 minutes, and at once when a folder is added); only
+    files whose size or time changed are read.
+-   Searching by meaning (embeddings) is designed but not built yet: see
+    [docs/design-search.md](docs/design-search.md).
+
 ## Test cases from real runs
 
 A model answers differently each time, so a run that went wrong cannot simply

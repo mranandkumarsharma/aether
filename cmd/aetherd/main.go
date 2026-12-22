@@ -3,6 +3,7 @@ package main
 
 import (
 	"aether/internal/replay"
+	"aether/internal/search"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -155,7 +156,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer toolRuntime.Close()
-	toolRuntime.Servers, toolRuntime.Secret = store, security.Keychain
+	toolRuntime.Servers, toolRuntime.Secret, toolRuntime.Index = store, security.Keychain, store
+	// The owner's folders to search, kept in step.
+	index := search.NewIndexer(store, log)
+	index.Protected = cfg.Home
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {
 		toolRuntime.Mac = testMac
 	}
@@ -199,7 +203,7 @@ func run(log *slog.Logger) error {
 		// Event streams end when shutdown begins.
 		Stop: ctx.Done(), Sessions: sessions, Accounts: people, Workflows: flows,
 		Address: listener.Addr().String(), Tenants: others.get, AccountChanged: others.changed,
-		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail, CaseStore: openCaseStore,
+		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail, CaseStore: openCaseStore, Indexer: index,
 	}
 	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())
@@ -213,6 +217,11 @@ func run(log *slog.Logger) error {
 	go func() {
 		defer close(flowsDone)
 		flows.Run(ctx)
+	}()
+	indexDone := make(chan struct{})
+	go func() {
+		defer close(indexDone)
+		index.Run(ctx)
 	}()
 	attentionDone := make(chan struct{})
 	go func() {
@@ -247,6 +256,7 @@ func run(log *slog.Logger) error {
 	<-schedulerDone
 	<-flowsDone
 	<-attentionDone
+	<-indexDone
 	return err
 }
 

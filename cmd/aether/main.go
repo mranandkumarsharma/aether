@@ -13,7 +13,7 @@ import (
 
 const usage = `usage:
   aether agent create -name NAME -model PROVIDER:MODEL [-instructions TEXT]
-                      [-tools list_files,read_file,search_files,write_file]
+                      [-tools list_files,read_file,search_files,search_index,write_file]
                       [-allow DIR ...] [-allow-write DIR ...] [-allow-host HOST ...]
                       [-command NAME="PROG ARGS" -command-dir DIR] [-skills DIR]
                       [-mcp SERVER/TOOL ...]
@@ -21,6 +21,8 @@ const usage = `usage:
   aether agent remove NAME
   aether run AGENT_NAME INPUT
   aether eval [-agent NAME ...] [-repeat N] [-json FILE] SUITE.json
+  aether index add FOLDER | list | remove SOURCE_ID | scan
+  aether search "WORDS"
   aether case save EXECUTION_ID [FILE.json]
   aether case check FILE.json|FOLDER ...
   aether case try FILE.json PROVIDER:MODEL
@@ -107,6 +109,10 @@ func run(ctx context.Context, args []string) error {
 		return decideStep(ctx, args[2], args[3], args[1])
 	case len(args) == 1 && args[0] == "doctor":
 		return doctor(ctx, os.Stdout)
+	case len(args) >= 1 && args[0] == "index":
+		return runIndex(ctx, args[1:])
+	case len(args) == 2 && args[0] == "search":
+		return runSearch(ctx, args[1])
 	case len(args) >= 1 && args[0] == "case":
 		return runCase(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "eval":

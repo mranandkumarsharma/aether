@@ -302,6 +302,11 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | Method and path                      | Request body                      | Success             |
 | ------------------------------------ | --------------------------------- | ------------------- |
 | `GET /v1/health`                     |                                   | `200` `{"status"}`  |
+| `GET /v1/search/sources`             |                                   | `200` `{sources: [{id, folder, created_at, scanned_at?, files, passages, skipped, failed, problem?}]}` |
+| `POST /v1/search/sources`            | `{folder}`, a full path to a folder | `201` Source, and a scan begins; `409` if it is searched already; `403` for a member outside their granted folders |
+| `DELETE /v1/search/sources/{id}`     |                                   | `200`; its files and passages are forgotten |
+| `POST /v1/search/scan`               |                                   | `202`; every folder is scanned now |
+| `POST /v1/search`                    | `{query, folder?, since?, limit?}` (`since` a date such as 2026-11-01; `limit` 1 to 10, default 5) | `200` `{hits: [{path, start_line, end_line, start_byte, heading?, text, modified, score}]}`, by words: passages with every word first, at most two a file, at most 8,000 bytes in all; `400` for a query with no words |
 | `GET /v1/executions/{id}/case`       |                                   | `200` a test case: `{version, made, agent, input, tools, turns: [{response, calls}], result}`; `409` if the run has not ended |
 | `POST /v1/replay`                    | `{case, model?}`                  | `200` `{same, differences, result, calls, answers, took}`: the case replayed with its recorded answers and tool results in a database of its own, or with `model` given the same task (tools still return recorded results; a call not in the case is refused). Nothing is run. |
 | `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?, python_tools?}` | `201` Agent |

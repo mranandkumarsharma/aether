@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"aether/internal/execution"
+	"aether/internal/search"
 	"aether/internal/workflow"
 	"aether/migrations"
 )
@@ -39,6 +40,8 @@ type (
 	Servers struct{ database }
 	// Maintenance looks after the database as a whole.
 	Maintenance struct{ database }
+	// Search holds the folders searched, their files and passages.
+	Search struct{ database }
 )
 
 // Store is every area together. Consumers declare the part they need.
@@ -50,11 +53,13 @@ type Store struct {
 	Memory
 	Servers
 	Maintenance
+	Search
 }
 
 var (
 	_ execution.Store = (*Store)(nil)
 	_ workflow.Store  = (*Store)(nil)
+	_ search.Store    = (*Store)(nil)
 )
 
 // Open opens or creates the database at an absolute path and migrates it.
@@ -89,7 +94,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{
 		database: shared, Agents: Agents{shared}, Executions: Executions{shared},
 		Workflows: Workflows{shared}, Memory: Memory{shared}, Servers: Servers{shared},
-		Maintenance: Maintenance{shared},
+		Maintenance: Maintenance{shared}, Search: Search{shared},
 	}, nil
 }
 

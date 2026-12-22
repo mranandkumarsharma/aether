@@ -643,9 +643,12 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
     unattended workflows can use it.
 -   Timers and folder triggers run only while Aether does: a timer's missed
     times give one late run, or none if it skips them, never one each.
--   Workflows are blocks, not a graph: conditions are comparisons, never code,
-    and a parallel step runs whole saved workflows side by side, not steps
-    inside one run.
+-   Workflows are blocks, not a graph: conditions are comparisons, never code.
+    Steps run side by side in the lanes of one step (Do at the same time), and
+    a lane cannot ask a person or use what the lanes beside it make.
+-   File search reads text files only (Markdown, plain text, code, CSV and the
+    like): not PDFs, Word documents or images yet. Search by meaning has been
+    tested with a test model only, not yet with a real one through Ollama.
 -   Lists give at most 5,000 items at a time; History asks for more as you go.
 -   There is no installer: build from source; `aether service install` keeps
     the daemon running.

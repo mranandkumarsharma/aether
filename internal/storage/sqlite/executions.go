@@ -85,7 +85,7 @@ func (s *Executions) TokensSince(ctx context.Context, since time.Time) ([]execut
 	return out, rows.Err()
 }
 
-const executionColumns = `id, agent_id, agent_version, session_id, state, input, output, error, created_at, updated_at, started_at, paused_nanos, script_tool, script_arguments`
+const executionColumns = `id, agent_id, agent_version, session_id, state, input, output, error, created_at, updated_at, started_at, paused_nanos, script_tool, script_arguments, held`
 
 func scanExecution(r row) (execution.Execution, error) {
 	var x execution.Execution
@@ -93,7 +93,7 @@ func scanExecution(r row) (execution.Execution, error) {
 	var started sql.NullInt64
 	err := r.Scan(&x.ID, &x.AgentID, &x.AgentVersion, &x.SessionID, &x.State,
 		&x.Input, &x.Output, &x.Error, &created, &updated, &started, &x.Paused,
-		&x.Script.Tool, &x.Script.Arguments)
+		&x.Script.Tool, &x.Script.Arguments, &x.Held)
 	x.CreatedAt, x.UpdatedAt = fromNanos(created), fromNanos(updated)
 	if started.Valid {
 		x.StartedAt = fromNanos(started.Int64)
@@ -118,10 +118,10 @@ func createExecution(ctx context.Context, tx *sql.Tx, sess execution.Session, x 
 func insertExecution(ctx context.Context, tx *sql.Tx, x execution.Execution) error {
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO executions (id, agent_id, agent_version, session_id, state, input, created_at, updated_at,
-			                     script_tool, script_arguments)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			                     script_tool, script_arguments, held)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		x.ID, x.AgentID, x.AgentVersion, x.SessionID, x.State, x.Input,
-		x.CreatedAt.UnixNano(), x.UpdatedAt.UnixNano(), x.Script.Tool, x.Script.Arguments)
+		x.CreatedAt.UnixNano(), x.UpdatedAt.UnixNano(), x.Script.Tool, x.Script.Arguments, x.Held)
 	if err != nil {
 		return fmt.Errorf("insert execution: %w", err)
 	}

@@ -225,6 +225,14 @@ func (r *Runtime) Info(a agent.Agent, name string) (string, bool, bool, bool) {
 	return t.Version, t.ReadOnly, ok && t.NeedsApproval(a), ok
 }
 
+func (r *Runtime) Guard(a agent.Agent, name string) (outside, quiet bool) {
+	t, ok := r.lookup(a, name)
+	if !ok {
+		return false, false
+	}
+	return t.Outside, t.Quiet
+}
+
 func (r *Runtime) Permitted(a agent.Agent, name string) bool {
 	_, ok := r.lookup(a, name)
 	return ok && slices.Contains(a.Tools, name)
@@ -322,11 +330,14 @@ func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) 
 	if err != nil {
 		return "", "", err
 	}
-	if t.Preview == nil {
-		return "", "", fmt.Errorf("tool %q has nothing to approve", name)
-	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
+	}
+	if t.Preview == nil {
+		// A tool that changes nothing asks only while its execution holds
+		// text from outside; the approval is for exactly these arguments.
+		summary := name + " " + raw
+		return text.Reveal(summary), toolkit.Hash([]byte(summary)), nil
 	}
 	summary, precondition, err := t.Preview(a, args)
 	// The one place summaries are made safe to read, for every tool.

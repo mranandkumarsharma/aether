@@ -113,6 +113,8 @@ type Starter interface {
 	Prepare(ctx context.Context, agentID, input string) (execution.Session, execution.Execution, error)
 	// PrepareTool is Prepare for an execution that makes one tool call.
 	PrepareTool(ctx context.Context, agentID, tool, arguments string) (execution.Session, execution.Execution, error)
+	// Holds reports whether an execution holds text from outside.
+	Holds(ctx context.Context, executionID string) (bool, error)
 }
 
 type Runner struct {
@@ -415,6 +417,10 @@ func (r *Runner) begin(ctx context.Context, run Run, p *Program, st *State, acti
 	case ActionAgent:
 		session, x, err := r.starter.Prepare(ctx, action.AgentID, action.Text)
 		if err != nil {
+			return nil, false, err
+		}
+		// Its prompt may carry what an earlier step read from outside.
+		if x.Held, err = r.holdsOutside(ctx, run, *rows, map[string]bool{}); err != nil {
 			return nil, false, err
 		}
 		row.ExecutionID = x.ID
@@ -1385,4 +1391,48 @@ func (r *Runner) program(ctx context.Context, workflowID string) (Definition, *P
 	r.programs[workflowID] = c
 	r.programMu.Unlock()
 	return c.def, c.program, nil
+}
+
+// holdsOutside reports whether a run holds text from outside, which its agent
+// steps' prompts may carry: an earlier step's execution read some, a run it
+// started or the run that started it holds some, or a webhook or another
+// run's end started it. The last is cautious: the run that ended may have held
+// none. seen keeps a run from being looked at twice.
+func (r *Runner) holdsOutside(ctx context.Context, run Run, rows []RunStep, seen map[string]bool) (bool, error) {
+	seen[run.ID] = true
+	if run.TriggerID != "" {
+		d, _, err := r.program(ctx, run.WorkflowID)
+		if err != nil {
+			return false, err
+		}
+		for _, t := range d.Triggers {
+			if t.ID == run.TriggerID && (t.Type == TriggerWebhook || t.Type == TriggerAfter) {
+				return true, nil
+			}
+		}
+	}
+	others := []string{run.ParentRunID}
+	for _, row := range rows {
+		if row.ExecutionID != "" {
+			if held, err := r.starter.Holds(ctx, row.ExecutionID); held || err != nil {
+				return held, err
+			}
+		}
+		if row.ChildRunID != "" {
+			others = append(others, strings.Split(row.ChildRunID, ",")...)
+		}
+	}
+	for _, id := range others {
+		if id == "" || seen[id] {
+			continue
+		}
+		other, otherRows, err := r.store.GetRun(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if held, err := r.holdsOutside(ctx, other, otherRows, seen); held || err != nil {
+			return held, err
+		}
+	}
+	return false, nil
 }

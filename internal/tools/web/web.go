@@ -141,7 +141,7 @@ func Tools(client *Client) []toolkit.Tool {
 
 func (c *Client) tool() toolkit.Tool {
 	return toolkit.Tool{
-		Name: "web_fetch", Version: "1", ReadOnly: true, Needs: toolkit.NeedsHosts, Ask: always,
+		Name: "web_fetch", Version: "1", ReadOnly: true, Outside: true, Needs: toolkit.NeedsHosts, Ask: always,
 		Context:     func(a agent.Agent) string { return " Allowed sites: " + strings.Join(a.Options.Hosts, ", ") + "." },
 		Description: "Read a web page as text.",
 		Params: []toolkit.Param{

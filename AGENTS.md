@@ -114,6 +114,13 @@ Rules added with later features:
     call the recorded run did not make (`internal/replay`).
 -   **A web page watch** is approved once for its whole bound (address, how
     often, how long); `web_fetch` itself still asks every time.
+-   **Text from outside** (`Outside` tools: mail, web, HTTP, MCP, past runs):
+    once an execution holds some, every call that is not `Quiet` asks
+    (`internal/execution/outside.go`). It is worked out from the execution's
+    tool calls, earlier chat turns, and `executions.held` (set for a
+    workflow's agent steps). A new tool is neither quiet nor from outside until
+    `internal/tools/outside_test.go` says so; mark it quiet only if it changes
+    nothing and sends nothing off the Mac.
 
 If a task weakens a security boundary, stop and explain the risk before
 implementing it.

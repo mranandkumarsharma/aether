@@ -35,7 +35,7 @@ type Send func(ctx context.Context, title, message string) error
 // text is shown as plain text and is never read as a command.
 func Tools(send Send) []toolkit.Tool {
 	return []toolkit.Tool{{
-		Name: "notify", Version: "1", ReadOnly: true,
+		Name: "notify", Version: "1", ReadOnly: true, Quiet: true,
 		Description: "Show a notification on the user's Mac, such as to say that something failed.",
 		Params: []toolkit.Param{
 			{Name: "message", Kind: "string", Required: true, Description: fmt.Sprintf("What to say, up to %d characters.", maxMessage)},

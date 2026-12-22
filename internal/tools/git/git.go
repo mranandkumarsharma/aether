@@ -34,7 +34,7 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 	h := history{guard}
 	tools := []toolkit.Tool{
 		{
-			Name: "git_log", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+			Name: "git_log", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
 			Description: "List recent commits of a repository.",
 			Params: []toolkit.Param{
 				{Name: "path", Kind: "string", Required: true, Description: "Folder name."},
@@ -43,7 +43,7 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Timeout: 20 * time.Second, MaxOutput: toolkit.MaxOutput, Run: h.gitLog,
 		},
 		{
-			Name: "git_show", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+			Name: "git_show", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
 			Description: "Show what one commit changed.",
 			Params: []toolkit.Param{
 				{Name: "path", Kind: "string", Required: true, Description: "Folder name."},

@@ -51,7 +51,7 @@ func python() (string, error) {
 // Tools returns run_python, with Aether's data folder in protected.
 func Tools(protected string) []toolkit.Tool {
 	return []toolkit.Tool{{
-		Name: Name, Version: "1", ReadOnly: true,
+		Name: Name, Version: "1", ReadOnly: true, Quiet: true,
 		Description: "Run a short Python 3 program to work something out, such as reshaping text or adding up numbers. " +
 			"It gets `input` on stdin and its answer is what it prints. It has no network, cannot change any file, " +
 			"and may read only the folders this agent may read. At most 30 seconds.",

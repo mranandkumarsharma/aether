@@ -37,7 +37,8 @@ func (e *Engine) newInvocations(a agent.Agent, executionID string, iteration int
 
 // runTools runs pending invocations one at a time, persisting each step. done
 // reports that the execution is now waiting or finished.
-func (e *Engine) runTools(ctx, callCtx context.Context, executionID string, a agent.Agent, pending []ToolInvocation) (done bool, err error) {
+func (e *Engine) runTools(ctx, callCtx context.Context, x Execution, a agent.Agent, pending []ToolInvocation) (done bool, err error) {
+	executionID := x.ID
 	_, err = e.store.Transition(ctx, Transition{
 		ExecutionID: executionID, From: StateRunning, To: StateWaitingForTool, Event: EventWaitingForTool,
 	})
@@ -51,7 +52,7 @@ func (e *Engine) runTools(ctx, callCtx context.Context, executionID string, a ag
 		if callCtx.Err() != nil {
 			return true, e.fail(ctx, executionID, StateWaitingForTool, deadlineMessage)
 		}
-		if done, err := e.runTool(ctx, callCtx, a, i); err != nil || done {
+		if done, err := e.runTool(ctx, callCtx, x, a, i); err != nil || done {
 			return done, err
 		}
 	}
@@ -63,7 +64,7 @@ func (e *Engine) runTools(ctx, callCtx context.Context, executionID string, a ag
 
 // runTool advances one invocation. It stops the execution to wait for approval,
 // or for reconciliation if the outcome cannot be known.
-func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvocation) (stop bool, err error) {
+func (e *Engine) runTool(ctx, callCtx context.Context, x Execution, a agent.Agent, i ToolInvocation) (stop bool, err error) {
 	state := i.State
 	move := func(ctx context.Context, to InvocationState, output, message string) error {
 		if len(message) > maxErrorBytes {
@@ -80,6 +81,16 @@ func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvo
 	// A call needs approval if it changed something, or the runtime says so.
 	_, _, ask, _ := e.tools.Info(a, i.Name)
 	ask = ask || !i.ReadOnly
+	// While the execution holds text from outside, only quiet calls run by
+	// themselves. A workflow's tool step is exempt: a person wrote its call,
+	// and no model chose it.
+	held := false
+	if _, quiet := e.tools.Guard(a, i.Name); !ask && !quiet && x.Script.Tool == "" {
+		if held, err = e.holds(ctx, x, a); err != nil {
+			return false, err
+		}
+		ask = held
+	}
 
 	if state == InvocationRequested {
 		if !e.tools.Permitted(a, i.Name) {
@@ -95,6 +106,9 @@ func (e *Engine) runTool(ctx, callCtx context.Context, a agent.Agent, i ToolInvo
 			}
 			if err != nil {
 				return false, move(ctx, InvocationFailed, "", err.Error())
+			}
+			if held {
+				summary = heldNote + summary
 			}
 			return true, e.requestApproval(ctx, i, summary, precondition)
 		}

@@ -45,14 +45,14 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 	context := func(a agent.Agent) string { return fsguard.FolderList(a.AllowedPaths) }
 	tools := []toolkit.Tool{
 		{
-			Name: "list_files", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+			Name: "list_files", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
 			Description: "List the files in a folder.",
 			Params: []toolkit.Param{{Name: "path", Kind: "string",
 				Description: "Such as \"docs/guides\". Omit to list the available folders."}},
 			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.listFiles,
 		},
 		{
-			Name: "find_files", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+			Name: "find_files", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
 			Description: "Find files and folders by name, ignoring case.",
 			Params: []toolkit.Param{
 				{Name: "name", Kind: "string", Required: true, Description: "Part of a name, or a pattern like *.pdf."},
@@ -61,7 +61,7 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Timeout: 20 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.findFiles,
 		},
 		{
-			Name: "read_file", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+			Name: "read_file", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
 			Description: "Read part of a text file.",
 			Params: []toolkit.Param{
 				{Name: "path", Kind: "string", Required: true, Description: "Such as \"docs/readme.md\"."},
@@ -70,7 +70,7 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 			Timeout: 10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: ft.readFile,
 		},
 		{
-			Name: "search_files", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+			Name: "search_files", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
 			Description: "Find lines containing some text, ignoring case. Each match gives an offset for read_file.",
 			Params: []toolkit.Param{
 				{Name: "query", Kind: "string", Required: true, Description: "A word or short phrase."},

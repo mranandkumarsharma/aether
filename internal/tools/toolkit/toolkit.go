@@ -65,6 +65,14 @@ type Tool struct {
 	Validate func(raw string) (Args, error)
 	// Preview is required for tools that need approval.
 	Preview func(a agent.Agent, args Args) (summary, precondition string, err error)
+	// Outside tools give text that came from outside: a mail, a web page,
+	// another program's reply. Once an execution holds such text, each of
+	// its calls that is not Quiet asks first, since the text may carry
+	// instructions aimed at the agent.
+	Outside bool
+	// Quiet tools change nothing and send nothing off this Mac, so they run
+	// without asking even while an execution holds text from outside.
+	Quiet bool
 }
 
 // NeedsApproval reports whether each call must be approved by a person.

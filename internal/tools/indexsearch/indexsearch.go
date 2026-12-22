@@ -27,7 +27,7 @@ type Finder interface {
 func Tools(index func() Finder) []toolkit.Tool {
 	t := tool{index: index}
 	return []toolkit.Tool{{
-		Name: "search_index", Version: "1", ReadOnly: true, Needs: toolkit.NeedsRead,
+		Name: "search_index", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
 		Description: "Search the user's indexed files by meaning and by words. Returns passages with their file, lines and byte offset; read more around one with read_file.",
 		Params: []toolkit.Param{
 			{Name: "query", Kind: "string", Required: true, Description: `What to find, in plain words, or exact terms such as INV-2291; "quotes" for a phrase.`},

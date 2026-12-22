@@ -75,7 +75,10 @@ type Execution struct {
 	Output       string
 	Error        string
 	// Script is set when the execution calls one tool and no model.
-	Script    Script
+	Script Script
+	// Held is set when the execution starts holding text from outside, such
+	// as a workflow step given what an earlier step read; see Engine.Holds.
+	Held      bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	// StartedAt is when the execution first ran. It is zero before then and is

@@ -29,13 +29,13 @@ func Tools(memory Memory) []toolkit.Tool {
 	r := tools{memory}
 	return []toolkit.Tool{
 		{
-			Name: "recall", Version: "1", ReadOnly: true,
+			Name: "recall", Version: "1", ReadOnly: true, Quiet: true,
 			Description: "Search saved facts. Check before asking the user to repeat something.",
 			Params:      []toolkit.Param{{Name: "query", Kind: "string", Description: "Omit for the most recent."}},
 			Timeout:     10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: r.recall,
 		},
 		{
-			Name: "recall_runs", Version: "1", ReadOnly: true,
+			Name: "recall_runs", Version: "1", ReadOnly: true, Quiet: true, Outside: true,
 			Description: "Search your earlier questions and answers.",
 			Params:      []toolkit.Param{{Name: "query", Kind: "string", Description: "Omit for the most recent."}},
 			Timeout:     10 * time.Second, MaxOutput: toolkit.MaxOutput, Run: r.recallRuns,

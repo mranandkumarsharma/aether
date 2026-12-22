@@ -129,7 +129,7 @@ func (e *Engine) drive(ctx context.Context, x Execution) error {
 
 		var done bool
 		if pending := h.pending(); len(pending) > 0 {
-			done, err = e.runTools(ctx, callCtx, x.ID, a, pending)
+			done, err = e.runTools(ctx, callCtx, x, a, pending)
 		} else if x.Script.Tool != "" {
 			done, err = e.scripted(ctx, x, a, h)
 		} else if len(h.responses) >= e.limits.MaxModelCall {

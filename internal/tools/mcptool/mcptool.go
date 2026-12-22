@@ -262,6 +262,8 @@ func schemaArguments(schema []byte, raw string) (toolkit.Args, error) {
 func (c *Client) Tool(g agent.MCPTool) toolkit.Tool {
 	t := toolkit.Tool{
 		Name: g.Name, Version: g.Hash, Description: g.Description, ReadOnly: g.ReadOnly,
+		// Another program's reply, from a server Aether does not vouch for.
+		Outside: true,
 		Timeout: mcpTimeout + grace, MaxOutput: toolkit.MaxOutput,
 		Schema:   g.Schema,
 		Validate: func(raw string) (toolkit.Args, error) { return schemaArguments(g.Schema, raw) },

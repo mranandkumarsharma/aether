@@ -113,7 +113,7 @@ func Tools() []toolkit.Tool {
 
 func loadSkill() toolkit.Tool {
 	return toolkit.Tool{
-		Name: "load_skill", Version: "1", ReadOnly: true, Needs: toolkit.NeedsSkills,
+		Name: "load_skill", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsSkills,
 		Context:     func(a agent.Agent) string { return " Skills: " + skillList(a.Options.SkillsDir) + "." },
 		Description: "Load instructions for a task. Do this before the task.",
 		Params:      []toolkit.Param{{Name: "name", Kind: "string", Required: true}},

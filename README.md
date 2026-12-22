@@ -659,6 +659,15 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
     command line through the local socket, sign the owner in without it.
 -   Approvals do not expire. `notify` needs no approval, by design, so that
     unattended workflows can use it.
+-   **Text from outside** (a mail, a web page, an MCP server's or another
+    program's reply, past runs) may hold instructions aimed at the agent. Once
+    a run has read some, every call it makes asks you first, but for quiet
+    tools that change nothing and send nothing off the Mac (reading files and
+    mail, search, the time, notifications). A chat's later turns, and a
+    workflow's later agent steps, hold that text too; so does a run started
+    by a webhook or by another run's end. The guard does not mark which words
+    came from outside, and a workflow's tool steps, which a person wrote, do
+    not ask because of it. Files in your own folders count as yours.
 -   Timers and folder triggers run only while Aether does: a timer's missed
     times give one late run, or none if it skips them, never one each.
 -   Workflows are blocks, not a graph: conditions are comparisons, never code.

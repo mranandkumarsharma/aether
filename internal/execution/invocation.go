@@ -87,6 +87,10 @@ type Tools interface {
 	// crash. needsApproval calls wait for a person; it is true for every tool
 	// that is not read-only.
 	Info(a agent.Agent, name string) (version string, readOnly, needsApproval, ok bool)
+	// Guard says whether a tool's output is text from outside, and whether
+	// the tool is quiet: it may run without asking while an execution holds
+	// such text. An unknown tool is neither.
+	Guard(a agent.Agent, name string) (outside, quiet bool)
 	Permitted(a agent.Agent, name string) bool
 	Validate(a agent.Agent, name, arguments string) error
 	// Preview describes the change a call would make, for approval.

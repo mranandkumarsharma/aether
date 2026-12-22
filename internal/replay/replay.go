@@ -418,6 +418,9 @@ func (t *recordedTools) Info(_ agent.Agent, name string) (string, bool, bool, bo
 	return tool.Version, tool.ReadOnly, tool.NeedsApproval, ok
 }
 
+// Guard: a replay runs nothing and asks as the recorded run asked.
+func (t *recordedTools) Guard(agent.Agent, string) (bool, bool) { return false, true }
+
 func (t *recordedTools) Permitted(a agent.Agent, name string) bool {
 	_, ok := t.tools[name]
 	return ok && slices.Contains(a.Tools, name)

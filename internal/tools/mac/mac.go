@@ -364,10 +364,13 @@ func change(name, about string, params []toolkit.Param, summary func(toolkit.Arg
 	}
 }
 
-// read is a tool that changes nothing of note, and may run without asking.
+// read is a tool that changes nothing of note, and may run without asking. It
+// is quiet, but for the clipboard, which changes what a paste gives; the
+// mail tools give text from outside.
 func read(name, about string, params []toolkit.Param, do func(context.Context, toolkit.Args) (string, error)) toolkit.Tool {
 	return toolkit.Tool{
 		Name: name, Version: "1", Description: about, Params: params, Timeout: timeout, MaxOutput: 16000, ReadOnly: true,
+		Quiet: name != "clipboard_copy", Outside: strings.HasPrefix(name, "mail_"),
 		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
 			return do(ctx, args)
 		},

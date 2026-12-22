@@ -16,7 +16,7 @@ const maxZoneName = 64
 // Tools returns current_time.
 func Tools() []toolkit.Tool {
 	return []toolkit.Tool{{
-		Name: "current_time", Version: "1", ReadOnly: true,
+		Name: "current_time", Version: "1", ReadOnly: true, Quiet: true,
 		Description: "Today's date and the time now.",
 		Params: []toolkit.Param{{Name: "timezone", Kind: "string",
 			Description: "Such as Europe/London. Omit for the user's."}},

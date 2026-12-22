@@ -65,7 +65,7 @@ func parseRequest(a agent.Agent, args toolkit.Args) (request, error) {
 // every call is approved, and one whose outcome is unclear is never repeated.
 func (c *Client) requestTool() toolkit.Tool {
 	return toolkit.Tool{
-		Name: "http_request", Version: "1", Needs: toolkit.NeedsHosts,
+		Name: "http_request", Version: "1", Outside: true, Needs: toolkit.NeedsHosts,
 		Context:     func(a agent.Agent) string { return " Allowed sites: " + strings.Join(a.Options.Hosts, ", ") + "." },
 		Description: "Send data to a web site with POST, PUT, PATCH, or DELETE. To read a page, use web_fetch.",
 		Params: []toolkit.Param{

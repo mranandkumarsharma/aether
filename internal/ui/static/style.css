@@ -227,6 +227,7 @@ label.handler { margin-top:12px; }
 .tint.run { background:var(--tint-run); color:var(--tint-run-ink); }
 .tint.connection { background:var(--tint-connection); color:var(--tint-connection-ink); }
 .tint.home { background:var(--brand-soft); color:var(--brand); }
+.tint.search { background:var(--tint-connection); color:var(--tint-connection-ink); }
 .pagetitle { display:flex; align-items:center; gap:14px; margin-bottom:24px; flex-wrap:wrap; }
 .pagetitle .tint { width:44px; height:44px; border-radius:12px; }
 .pagetitle .words { display:flex; flex-direction:column; gap:3px; min-width:0; flex:1; }
@@ -815,3 +816,16 @@ body.viewing-other #detail { margin-top:40px; height:calc(100vh - 40px); }
 .replayout.bad { border-color:color-mix(in srgb, var(--bad) 55%, var(--line)); }
 .replayout ul { margin:8px 0 0; padding-left:18px; }
 .card.replay .actions { flex-wrap:wrap; gap:8px; }
+.searchbar { display:flex; gap:10px; margin:6px 0 18px; }
+.searchbar input { flex:1; font-size:15px; }
+.hits { display:flex; flex-direction:column; gap:12px; margin-bottom:22px; }
+.card.hit .hithead { display:flex; gap:10px; align-items:flex-start; }
+.card.hit .hithead .words { flex:1; min-width:0; }
+.card.hit .where { font-family:var(--mono, ui-monospace, monospace); font-size:12.5px; overflow-wrap:anywhere; }
+.hittext { white-space:pre-wrap; max-height:220px; overflow:auto; margin:10px 0 0; }
+.srcrow { display:flex; gap:12px; align-items:center; padding:12px 18px; border-top:1px solid var(--line); flex-wrap:wrap; }
+.srcrow .words { flex:1; min-width:240px; }
+.srcrow .acts { display:flex; gap:8px; align-items:center; }
+.srcrow .acts input { width:230px; }
+.padded { padding:14px 18px 0; }
+p.note { padding:8px 12px; border-radius:10px; background:color-mix(in srgb, var(--warn, #b7791f) 12%, var(--panel)); }

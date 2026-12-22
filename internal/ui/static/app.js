@@ -12,13 +12,14 @@ import { showAccount, showUsers } from "./views/users.js";
 import { showAudit } from "./views/audit.js";
 import { showChat, showChatList } from "./views/chat.js";
 import { showInbox } from "./views/inbox.js";
+import { showSearch } from "./views/search.js";
 import { el } from "./core/dom.js";
 import { updateNav } from "./views/nav.js";
 import { installPalette } from "./views/palette.js";
 
 const views = {
   home: showHome, runs: showRuns, agents: showAgents, workflows: showWorkflows, connections: showConnections,
-  account: showAccount, users: showUsers, audit: showAudit, chat: showChat, inbox: showInbox,
+  account: showAccount, users: showUsers, audit: showAudit, chat: showChat, inbox: showInbox, search: showSearch,
 };
 
 async function showCurrent() {

@@ -72,6 +72,9 @@ type Query struct {
 	// Since, when set, keeps files changed after it.
 	Since time.Time
 	Limit int
+	// Mode is how to search: by both (""), "words" or "meaning" only, such as
+	// to measure each.
+	Mode string
 }
 
 // Hit is a passage a search found.

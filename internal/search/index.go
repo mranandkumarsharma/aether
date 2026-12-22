@@ -270,9 +270,15 @@ func (x *Index) Find(ctx context.Context, q Query) (Result, error) {
 		q.Limit = DefaultLimit
 	}
 	q.Limit = min(q.Limit, MaxLimit)
-	words, err := keywordList(ctx, x.store, q)
-	if err != nil {
-		return Result{}, err
+	if len(phrases(q.Text)) == 0 {
+		return Result{}, ErrNoQuery
+	}
+	var words []Hit
+	if q.Mode != "meaning" {
+		var err error
+		if words, err = keywordList(ctx, x.store, q); err != nil {
+			return Result{}, err
+		}
 	}
 	// The models of the indexed folders that overlap what may be searched:
 	// inside one of them, or holding one.
@@ -295,7 +301,7 @@ func (x *Index) Find(ctx context.Context, q Query) (Result, error) {
 	slices.Sort(use)
 	var note string
 	var meaning [][]int64
-	if x.embed != nil && len(use) > 0 {
+	if x.embed != nil && len(use) > 0 && q.Mode != "words" {
 		if err := x.Load(ctx); err != nil {
 			return Result{}, err
 		}

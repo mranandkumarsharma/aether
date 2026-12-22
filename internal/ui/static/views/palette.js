@@ -10,7 +10,7 @@ import { historySearch } from "../parts/search.js";
 
 const ACTIONS = [
   ["New chat", "plus", "#chat"], ["Needs you", "approval", "#inbox"], ["Home", "home", "#home"],
-  ["History", "clock", "#runs"], ["New agent", "agent", "#agents/new"], ["New workflow", "workflow", "#workflows/new"],
+  ["History", "clock", "#runs"], ["Search files", "search", "#search"], ["New agent", "agent", "#agents/new"], ["New workflow", "workflow", "#workflows/new"],
 ];
 const SHOWN = 9;
 
@@ -22,7 +22,10 @@ function choices(words) {
   const w = words.trim().toLowerCase();
   const found = w ? things.filter((t) => t.name.toLowerCase().includes(w) || t.kind.toLowerCase().startsWith(w)) : things;
   const out = found.slice(0, SHOWN);
-  if (w) out.push({ kind: "Search", name: "Search History for “" + words.trim() + "”", icon: "search", search: words.trim() });
+  if (w) {
+    out.push({ kind: "Search", name: "Search History for “" + words.trim() + "”", icon: "search", search: words.trim() });
+    out.push({ kind: "Search", name: "Search files for “" + words.trim() + "”", icon: "search", href: "#search/" + encodeURIComponent(words.trim()) });
+  }
   return out;
 }
 

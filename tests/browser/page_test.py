@@ -408,7 +408,7 @@ def needs_you(t):
     assert os.path.exists(work + "/yes.txt")
 
 
-@section("⌘K goes to an agent or a chat, or searches History")
+@section("⌘K goes to an agent or a chat, or searches History or files")
 def palette(t):
     t.agents("rememberer", "echoer")
     t.chat_recall("my name is Ana")
@@ -433,11 +433,12 @@ def palette(t):
     expect(rows.filter(has_text="my name is Ana")).to_contain_text("Chat")
     page.keyboard.press("Enter")
     expect(page.locator(".chathead h1")).to_contain_text("my name is Ana")
-    # Words nothing is named after search History, which opens searching.
+    # Words nothing is named after search History, or your files.
     page.keyboard.press("Control+k")
     page.keyboard.type("heard")
-    expect(rows).to_have_count(1)
+    expect(rows).to_have_count(2)
     expect(rows.first).to_contain_text("Search History")
+    expect(rows.nth(1)).to_contain_text("Search files for “heard”")
     page.keyboard.press("Enter")
     expect(page).to_have_url(re.compile(r"#runs$"))
     expect(page.get_by_label("Search history")).to_have_value("heard")
@@ -1617,6 +1618,44 @@ def search_index(t):
     assert listed["embedded"] == listed["passages"], listed
     found = t.call("POST", "/v1/search", {"query": "carpenter quote"})
     assert found["hits"][0]["found"] == "both" and "note" not in found, found
+
+
+@section("the Search page: add a folder, search it, change its model, find it from ⌘K")
+def search_page(t):
+    page, base, work = t.page, t.base, t.work
+    pathlib.Path(work, "garden.md").write_text("# Garden\n\nPlant tulsi in March, near the window.\n")
+    page.goto(base + "#search")
+    expect(page.get_by_text("None yet.")).to_be_visible()
+    page.get_by_label("Folder to search").fill(work)
+    page.get_by_label("Model that makes vectors").fill("fake:embed")
+    page.get_by_role("button", name="Add folder").click()
+    row = page.locator(".srcrow", has_text=work)
+    expect(row).to_contain_text("Words and meaning · fake:embed")
+    # The indexer runs on its own; the page shows it when it is done.
+    for _ in range(100):
+        if "1 of 1 passages ready" in row.inner_text():
+            break
+        page.wait_for_timeout(200)
+        page.get_by_role("button", name="Scan now").click()
+    expect(row).to_contain_text("1 file, 1 passages")
+    expect(row).to_contain_text("1 of 1 passages ready")
+    page.get_by_label("Search your files").fill("tulsi window")
+    page.get_by_label("Search your files").press("Enter")
+    hit = page.locator(".card.hit").first
+    expect(hit).to_contain_text("garden.md:1")
+    expect(hit).to_contain_text("Garden · by words and meaning")
+    expect(hit.locator("pre")).to_contain_text("Plant tulsi in March")
+    # Words only, then from ⌘K.
+    row.get_by_label("Model for " + work).fill("")
+    row.get_by_role("button", name="Set model").click()
+    expect(row).to_contain_text("Words only")
+    page.keyboard.press("Control+k")
+    page.get_by_label("Search Aether").fill("march")
+    page.locator(".pal-row", has_text="Search files for").click()
+    expect(page.locator(".card.hit").first).to_contain_text("Garden · by words")
+    page.once("dialog", lambda d: d.accept())
+    row.get_by_role("button", name="Stop searching " + work).click()
+    expect(page.get_by_text("None yet.")).to_be_visible()
 
 @section("the audit log shows who did what")
 def section_26(t):

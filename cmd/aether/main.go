@@ -21,6 +21,7 @@ const usage = `usage:
   aether agent remove NAME
   aether run AGENT_NAME INPUT
   aether eval [-agent NAME ...] [-repeat N] [-json FILE] SUITE.json
+  aether eval search [-json FILE] SUITE.json
   aether index add FOLDER [-embedder PROVIDER:MODEL] | list | remove SOURCE_ID | scan
   aether index model SOURCE_ID PROVIDER:MODEL|off
   aether search "WORDS"
@@ -116,6 +117,8 @@ func run(ctx context.Context, args []string) error {
 		return runSearch(ctx, args[1])
 	case len(args) >= 1 && args[0] == "case":
 		return runCase(ctx, args[1:])
+	case len(args) >= 2 && args[0] == "eval" && args[1] == "search":
+		return runEvalSearch(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "eval":
 		return runEval(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "ui":

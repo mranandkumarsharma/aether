@@ -228,8 +228,16 @@ Choose folders to index, and agents can find passages in them with the
     vector (about 4 ms). Above that it uses an HNSW graph, built in the
     background, saved beside the database and checked against it at start.
     Vectors take at most 512 MB of memory per account; beyond that, passages
-    are found by words, and a search says so. A Search page is still to come:
-    see [docs/design-search.md](docs/design-search.md).
+    are found by words, and a search says so. See
+    [docs/design-search.md](docs/design-search.md).
+-   **On the page.** Search files (in the sidebar, or "Search files for …" in
+    ⌘K) searches every folder, shows how each passage was found, and lists the
+    folders with their files, passages, vectors ready and any problem: add one,
+    change its model, scan now, or stop searching it.
+-   **Measure it on your notes.** `aether eval search SUITE.json` asks each
+    question by words, by meaning, and both, and reports hit@5 and MRR@10 for
+    each. Searching both ways should beat either one; it says when it does not.
+    Try `examples/eval/search.json` after indexing `examples/eval/search-notes`.
 
 ## Test cases from real runs
 

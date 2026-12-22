@@ -68,6 +68,8 @@ type SearchRequest struct {
 	Folder string `json:"folder,omitempty"`
 	Since  string `json:"since,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
+	// Mode is "words" or "meaning" to search one way only; empty is both.
+	Mode string `json:"mode,omitempty"`
 }
 
 func (h *searchAPI) list(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +227,11 @@ func (h *searchAPI) find(w http.ResponseWriter, r *http.Request) {
 		}
 		allowed = grants.AllowFolder
 	}
-	q := search.Query{Text: req.Query, Limit: req.Limit}
+	if req.Mode != "" && req.Mode != "words" && req.Mode != "meaning" {
+		h.fail(w, http.StatusBadRequest, "invalid_request", `mode is "words", "meaning", or empty for both`)
+		return
+	}
+	q := search.Query{Text: req.Query, Limit: req.Limit, Mode: req.Mode}
 	for _, s := range sources {
 		if allowed(s.Folder) == nil {
 			q.Within = append(q.Within, s.Folder)

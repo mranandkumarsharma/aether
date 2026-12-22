@@ -1,0 +1,13 @@
+{
+  "name": "Sample notes",
+  "cases": [
+    {"query": "how much will the kitchen cupboards cost", "expect": "search-notes/house.md"},
+    {"query": "INV-2291", "expect": "search-notes/money.md"},
+    {"query": "what to grow in spring", "expect": "search-notes/house.md"},
+    {"query": "when is the tooth doctor", "expect": "search-notes/health.md"},
+    {"query": "who gets the spare keys", "expect": "search-notes/trips.md"},
+    {"query": "seaside holiday booking", "expect": "search-notes/trips.md"},
+    {"query": "vehicle cover renewal", "expect": "search-notes/money.md"},
+    {"query": "evening exercise habit", "expect": "search-notes/health.md"}
+  ]
+}

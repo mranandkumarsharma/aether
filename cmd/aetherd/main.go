@@ -180,6 +180,7 @@ func run(log *slog.Logger) error {
 	flows := workflow.NewRunner(store, engine, sched.Wake, log)
 	sched.Finished = flows.Wake
 	flows.Look = pageLooker(store, toolRuntime)
+	flows.Mail = mailReader(toolRuntime)
 
 	listener, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {

@@ -1125,7 +1125,17 @@ def mail_watch(t):
     mailed = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "mailed")
     assert mailed["triggers"] == [{"id": "mail1", "type": "mail", "from": "ana@example.com", "subject": "invoice",
                                    "every": "10m", "enabled": True}], mailed
-    # Under test Mail is a stand-in with no mail, so no run starts by itself.
+    # Under test Mail is a stand-in with no mail, so no run starts by itself,
+    # but the owner's daemon does look: it began watching.
+    for _ in range(40):
+        timers = api("/v1/workflows/" + mailed["id"] + "/timers")["timers"]
+        details = [e.get("detail", "") for e in timers[0]["events"]]
+        if any("began watching the inbox" in d for d in details):
+            break
+        page.wait_for_timeout(500)
+    else:
+        raise AssertionError(f"the mail watch did not begin: {timers}")
+    assert timers[0]["from"] == "ana@example.com", timers
     page.reload()
     page.get_by_role("button", name="Trigger: when it starts").click()
     expect(page.locator(".triggers .mail").get_by_label("From")).to_have_value("ana@example.com")

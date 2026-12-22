@@ -134,12 +134,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		} else if g != nil {
 			return nil, errors.New("mail triggers are for admins")
 		}
-		found, err := runtime.RecentMail(ctx, from, subject)
-		out := make([]workflow.Mail, len(found))
-		for i, m := range found {
-			out[i] = workflow.Mail{ID: m.ID, Received: m.Received, From: m.From, Subject: m.Subject}
-		}
-		return out, err
+		return mailReader(runtime)(ctx, from, subject)
 	}
 	flows.FolderCheck = func(folder string) error {
 		g, err := t.grants(name)
@@ -278,5 +273,18 @@ func reportTo(trail *audit.Log, account string, log *slog.Logger) func(agent.Age
 		if err := trail.Record(context.Background(), e); err != nil {
 			log.Error("audit entry not recorded", "action", e.Action, "error", err)
 		}
+	}
+}
+
+// mailReader reads the inbox through an account's tools, for mail triggers.
+// Only an admin's account may be given it.
+func mailReader(runtime *tools.Runtime) func(ctx context.Context, from, subject string) ([]workflow.Mail, error) {
+	return func(ctx context.Context, from, subject string) ([]workflow.Mail, error) {
+		found, err := runtime.RecentMail(ctx, from, subject)
+		out := make([]workflow.Mail, len(found))
+		for i, m := range found {
+			out[i] = workflow.Mail{ID: m.ID, Received: m.Received, From: m.From, Subject: m.Subject}
+		}
+		return out, err
 	}
 }

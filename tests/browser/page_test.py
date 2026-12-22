@@ -1141,6 +1141,26 @@ def mail_watch(t):
     expect(page.locator(".triggers .mail").get_by_label("From")).to_have_value("ana@example.com")
 
 
+@section("a notification goes to the phone only when its switch is on")
+def notify_phone(t):
+    t.agents("helper")
+    page, base, api = t.page, t.base, t.api
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("told")
+    t.add_step("notify")
+    inspector = page.locator(".inspector")
+    phone = inspector.get_by_label("Also send to my phone (Telegram): the message leaves the Mac")
+    expect(phone).not_to_be_checked()
+    phone.check()
+    page.locator(".node.agent").click()
+    page.get_by_role("button", name="Delete step").click()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    told = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "told")
+    assert told["steps"][0]["tool"] == "notify" and told["steps"][0]["arguments"]["phone"] is True, told
+
+
 @section("a tool step reads a file with no model")
 def section_17(t):
     t.agents("echoer", "assistant")

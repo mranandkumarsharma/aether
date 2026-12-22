@@ -419,7 +419,7 @@ func (t *recordedTools) Info(_ agent.Agent, name string) (string, bool, bool, bo
 }
 
 // Guard: a replay runs nothing and asks as the recorded run asked.
-func (t *recordedTools) Guard(agent.Agent, string) (bool, bool) { return false, true }
+func (t *recordedTools) Guard(agent.Agent, string, string) (bool, bool) { return false, true }
 
 func (t *recordedTools) Permitted(a agent.Agent, name string) bool {
 	_, ok := t.tools[name]

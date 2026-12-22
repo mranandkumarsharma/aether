@@ -130,7 +130,7 @@ func TestMCPGrantsArePinnedAndNeedApproval(t *testing.T) {
 	}
 	// Even read-only, a server's reply is from outside, and while a run holds
 	// text from outside the call asks.
-	if outside, quiet := e.r.Guard(reader, "ro__note"); !outside || quiet {
+	if outside, quiet := e.r.Guard(reader, "ro__note", `{}`); !outside || quiet {
 		t.Errorf("an MCP tool: outside %v, quiet %v", outside, quiet)
 	}
 	// Withdrawing the mark takes effect on agents already granted.

@@ -69,6 +69,10 @@ type Runtime struct {
 	// Arguments are not passed on: they may hold anything. May be set only
 	// before use.
 	Report func(a agent.Agent, tool string, refused bool, err error)
+	// Phone, when set, sends a notification to the owner's phone, for notify
+	// calls that ask for it. Only the owner's runtime has it. May be set only
+	// before use.
+	Phone func(ctx context.Context, title, message string) error
 }
 
 var _ execution.Tools = (*Runtime)(nil)
@@ -83,7 +87,12 @@ func New(protected string, memory recall.Memory) (*Runtime, error) {
 	r := &Runtime{guard: guard, pool: python.NewPool(), Web: web.NewClient(), Trash: organize.NewTrash()}
 	r.tools = slices.Concat(files.Tools(guard), edit.Tools(guard), recall.Tools(memory), git.Tools(guard),
 		web.Tools(r.Web), command.Tools(guard), skills.Tools(), organize.Tools(guard, r.Trash), clock.Tools(),
-		notify.Tools(notify.Desktop), code.Tools(guard.Protected()), indexsearch.Tools(func() indexsearch.Finder {
+		notify.Tools(notify.Desktop, func(ctx context.Context, title, message string) error {
+			if r.Phone == nil {
+				return notify.ErrNoPhone
+			}
+			return r.Phone(ctx, title, message)
+		}), code.Tools(guard.Protected()), indexsearch.Tools(func() indexsearch.Finder {
 			if r.Index == nil {
 				return nil
 			}
@@ -229,12 +238,15 @@ func (r *Runtime) Info(a agent.Agent, name string) (string, bool, bool, bool) {
 	return t.Version, t.ReadOnly, ok && t.NeedsApproval(a), ok
 }
 
-func (r *Runtime) Guard(a agent.Agent, name string) (outside, quiet bool) {
-	t, ok := r.lookup(a, name)
-	if !ok {
-		return false, false
+func (r *Runtime) Guard(a agent.Agent, name, arguments string) (outside, quiet bool) {
+	t, args, err := r.check(a, name, arguments)
+	if err != nil {
+		// Unknown or not valid: it may not run anyway, and is quiet only if
+		// its tool is known to be.
+		t, ok := r.lookup(a, name)
+		return ok && t.Outside, false
 	}
-	return t.Outside, t.Quiet
+	return t.Outside, t.Quiet && (t.Loud == nil || !t.Loud(args))
 }
 
 func (r *Runtime) Permitted(a agent.Agent, name string) bool {

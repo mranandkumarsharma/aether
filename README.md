@@ -401,6 +401,11 @@ the daemon makes outgoing requests to api.telegram.org and needs no public
 address. Anyone who gets into your Telegram account could approve what the
 phone may answer: unpair if you lose the phone.
 
+A **notification** goes to the phone too only when its step says so ("Also
+send to my phone", off by default): its words then leave the Mac. In a run
+that holds text from outside, such as a mail, that call asks first, and is
+answered on the page.
+
 ## Workflows
 
 A workflow is a list of steps that Aether carries out for you. Steps can hold

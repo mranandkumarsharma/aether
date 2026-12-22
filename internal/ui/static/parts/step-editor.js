@@ -130,6 +130,7 @@ const ARG_LABELS = {
   days: "Days, from today", body: "Text", folder: "Folder (empty: the default)", to: "To, separated by commas",
   subject: "Subject", text: "Text", url: "Web address", app: "App", message: "Message", method: "Method",
   content_type: "Content type", path: "File", content: "Content",
+  phone: "Also send to my phone (Telegram): the message leaves the Mac", unread: "Only unread",
 };
 const LONG = ["body", "text", "message", "notes", "content"];
 
@@ -143,6 +144,11 @@ function argFields(ctx, step) {
   const save = () => { step.arguments = JSON.stringify(args, null, 2); };
   const rows = Object.keys(args).map((key) => {
     const label = ARG_LABELS[key] || key.replace(/_/g, " ");
+    if (typeof args[key] === "boolean") {
+      const tick = el("input", { type: "checkbox", checked: args[key], "aria-label": label });
+      tick.addEventListener("change", () => { args[key] = tick.checked; save(); });
+      return el("label", { class: "inline" }, tick, label);
+    }
     const box = LONG.includes(key) ? area(3, "") : el("input", { type: typeof args[key] === "number" ? "number" : "text" });
     box.value = String(args[key]);
     box.setAttribute("aria-label", label);

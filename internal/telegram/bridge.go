@@ -354,3 +354,20 @@ func (b *Bridge) BotName(ctx context.Context) (string, error) {
 	b.mu.Unlock()
 	return name, nil
 }
+
+// ErrNotPaired is what Notify gives when no chat is paired.
+var ErrNotPaired = errors.New("no Telegram chat is paired: run aether telegram pair")
+
+// Notify sends a notification to the paired chat. It is sent only when a
+// step asked for it: what it says leaves the Mac.
+func (b *Bridge) Notify(ctx context.Context, title, message string) error {
+	chat, _, err := b.Store.TelegramChat(ctx)
+	if err != nil {
+		return err
+	}
+	if chat == 0 {
+		return ErrNotPaired
+	}
+	_, err = b.Client.Send(ctx, chat, title+"\n"+message)
+	return err
+}

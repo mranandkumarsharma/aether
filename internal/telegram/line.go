@@ -57,6 +57,8 @@ func Line(tool, arguments string) string {
 		line = "Make a note: " + s("title")
 	case "remember":
 		line = "Remember something for later"
+	case "notify":
+		line = "Send a notification to your phone"
 	case "clipboard_copy":
 		line = "Put text on the clipboard"
 	case "open_link":
@@ -76,6 +78,8 @@ func Line(tool, arguments string) string {
 // able to make them happen. Tools from MCP servers are such too.
 var pageOnly = map[string]bool{
 	"mail_send": true, "calendar_delete": true, "trash_file": true, "run_command": true, "http_request": true,
+	// Asked only when it would send an agent's words to the phone.
+	"notify": true,
 }
 
 // PageOnly reports whether a call of the tool is answered only on the page.

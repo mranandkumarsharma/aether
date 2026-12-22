@@ -73,6 +73,10 @@ type Tool struct {
 	// Quiet tools change nothing and send nothing off this Mac, so they run
 	// without asking even while an execution holds text from outside.
 	Quiet bool
+	// Loud, for a quiet tool, says a call sends something off the Mac after
+	// all, such as a notification also sent to the phone: that call is not
+	// quiet.
+	Loud func(args Args) bool
 }
 
 // NeedsApproval reports whether each call must be approved by a person.

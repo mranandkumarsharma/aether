@@ -85,7 +85,7 @@ func (e *Engine) runTool(ctx, callCtx context.Context, x Execution, a agent.Agen
 	// themselves. A workflow's tool step is exempt: a person wrote its call,
 	// and no model chose it.
 	held := false
-	if _, quiet := e.tools.Guard(a, i.Name); !ask && !quiet && x.Script.Tool == "" {
+	if _, quiet := e.tools.Guard(a, i.Name, i.Arguments); !ask && !quiet && x.Script.Tool == "" {
 		if held, err = e.holds(ctx, x, a); err != nil {
 			return false, err
 		}

@@ -16,7 +16,7 @@ func TestEveryToolSaysWhetherItIsQuietAndWhereItsTextComesFrom(t *testing.T) {
 		"git_show", "load_skill", "current_time", "notify", "run_python", "search_index", "reminders_list",
 		"calendar_list", "calendar_free", "mail_list", "mail_read", "speak"}
 	outside := []string{"recall_runs", "web_fetch", "http_request", "mail_list", "mail_read"}
-	r, a, _ := setup(t)
+	r, _, _ := setup(t)
 	var gotQuiet, gotOutside []string
 	for _, tl := range r.tools {
 		if tl.Quiet {
@@ -27,9 +27,6 @@ func TestEveryToolSaysWhetherItIsQuietAndWhereItsTextComesFrom(t *testing.T) {
 		}
 		if tl.Outside {
 			gotOutside = append(gotOutside, tl.Name)
-		}
-		if o, q := r.Guard(a, tl.Name); o != tl.Outside || q != tl.Quiet {
-			t.Errorf("Guard(%s) = %v, %v", tl.Name, o, q)
 		}
 	}
 	slices.Sort(quiet)
@@ -42,7 +39,27 @@ func TestEveryToolSaysWhetherItIsQuietAndWhereItsTextComesFrom(t *testing.T) {
 	if !slices.Equal(outside, gotOutside) {
 		t.Errorf("tools from outside %v, want %v", gotOutside, outside)
 	}
-	if o, q := r.Guard(agent.Agent{}, "no_such_tool"); o || q {
+	if o, q := r.Guard(agent.Agent{}, "no_such_tool", `{}`); o || q {
 		t.Error("an unknown tool is quiet or from outside")
+	}
+}
+
+// A notification is quiet, unless it is also sent to the phone: then it
+// leaves the Mac, and a run holding text from outside asks first.
+func TestANotificationToThePhoneIsNotQuiet(t *testing.T) {
+	r, a, _ := setup(t)
+	a.Tools = append(a.Tools, "notify", "read_file")
+	for args, want := range map[string]bool{
+		`{"message":"hi"}`:               true,
+		`{"message":"hi","phone":false}`: true,
+		`{"message":"hi","phone":true}`:  false,
+		`{"phone":true}`:                 false,
+	} {
+		if _, quiet := r.Guard(a, "notify", args); quiet != want {
+			t.Errorf("%s: quiet %v", args, quiet)
+		}
+	}
+	if outside, quiet := r.Guard(a, "read_file", `{"path":"notes/a.txt"}`); outside || !quiet {
+		t.Errorf("read_file: outside %v, quiet %v", outside, quiet)
 	}
 }

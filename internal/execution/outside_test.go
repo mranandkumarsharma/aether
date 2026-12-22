@@ -15,14 +15,14 @@ import (
 // read-only MCP tool that may send what it is given away.
 type mailLike struct{ execution.Tools }
 
-func (m mailLike) Guard(a agent.Agent, name string) (bool, bool) {
+func (m mailLike) Guard(a agent.Agent, name, arguments string) (bool, bool) {
 	switch name {
 	case "read_file":
 		return true, true
 	case "list_files":
 		return false, false
 	}
-	return m.Tools.Guard(a, name)
+	return m.Tools.Guard(a, name, arguments)
 }
 
 // inTurn proposes the calls one at a time, then answers.

@@ -70,7 +70,7 @@ func (e *Engine) readOutside(ctx context.Context, x Execution, a agent.Agent) (b
 		if c.State != InvocationSucceeded && c.State != InvocationRunning && c.State != InvocationUnknown {
 			continue
 		}
-		if outside, _ := e.tools.Guard(a, c.Name); outside {
+		if outside, _ := e.tools.Guard(a, c.Name, c.Arguments); outside {
 			return true, nil
 		}
 	}

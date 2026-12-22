@@ -19,7 +19,7 @@ export const PRESETS = [
     arguments: { code: "import sys\n\ntext = sys.stdin.read()\nprint(len(text.split()), 'words')", input: "{{input}}" } },
   { key: "notify", type: "tool", tool: "notify", category: "action", name: "Show a notification",
     description: "A macOS notification with a title and a message.",
-    arguments: { title: "Aether", message: "{{input}}" } },
+    arguments: { title: "Aether", message: "{{input}}", phone: false } },
   // The Mac's own apps. The agent needs the matching ability; anything that
   // adds or changes something asks first.
   { key: "reminders_add", group: "mac", type: "tool", tool: "reminders_add", category: "action", name: "Add a reminder",

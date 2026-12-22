@@ -29,9 +29,9 @@ func (noTools) Definitions(agent.Agent) []inference.ToolDefinition { return nil 
 func (noTools) Info(agent.Agent, string) (string, bool, bool, bool) {
 	return "", false, false, false
 }
-func (noTools) Guard(agent.Agent, string) (bool, bool)     { return false, false }
-func (noTools) Permitted(agent.Agent, string) bool         { return false }
-func (noTools) Validate(agent.Agent, string, string) error { return nil }
+func (noTools) Guard(agent.Agent, string, string) (bool, bool) { return false, false }
+func (noTools) Permitted(agent.Agent, string) bool             { return false }
+func (noTools) Validate(agent.Agent, string, string) error     { return nil }
 func (noTools) Preview(context.Context, agent.Agent, string, string) (string, string, error) {
 	return "", "", errors.New("no tools")
 }

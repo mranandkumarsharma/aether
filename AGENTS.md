@@ -118,7 +118,8 @@ Rules added with later features:
     (`telegram.Line`: tool and target, never bodies or contents; bot chats go
     through Telegram's servers), listens only to the chat paired with a code,
     and leaves sending and deleting to the page (`telegram.PageOnly`). It is
-    the owner's account only. Tests use a stand-in Bot API
+    the owner's account only. `notify` reaches the phone only with
+    `phone: true`; such a call is not quiet (`toolkit.Tool.Loud`). Tests use a stand-in Bot API
     (`AETHER_TELEGRAM_URL`); under `AETHER_TEST_MODELS=1` the daemon never
     calls the real one.
 -   **Text from outside** (`Outside` tools: mail, web, HTTP, MCP, past runs):

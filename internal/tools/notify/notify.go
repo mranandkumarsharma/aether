@@ -27,19 +27,27 @@ const (
 // Send shows a notification. It is a parameter so that tests show none.
 type Send func(ctx context.Context, title, message string) error
 
-// Tools returns notify.
+// ErrNoPhone is what a phone Send gives when no phone is paired.
+var ErrNoPhone = errors.New("no phone is paired: run aether telegram pair")
+
+// Tools returns notify. phone sends to the owner's phone, and is nil for an
+// account that has none.
 //
 // A notification changes nothing on the Mac and can be repeated, so it needs no
 // approval, and an unattended workflow can use it. Only an agent that was given
 // the tool can, and the number of calls is bounded by the run's own limits. The
-// text is shown as plain text and is never read as a command.
-func Tools(send Send) []toolkit.Tool {
+// text is shown as plain text and is never read as a command. Sent to the
+// phone too, it leaves the Mac, through Telegram's servers: only when the call
+// says so, and such a call is not quiet.
+func Tools(send, phone Send) []toolkit.Tool {
 	return []toolkit.Tool{{
-		Name: "notify", Version: "1", ReadOnly: true, Quiet: true,
+		Name: "notify", Version: "2", ReadOnly: true, Quiet: true,
+		Loud:        func(args toolkit.Args) bool { b, _ := args["phone"].(bool); return b },
 		Description: "Show a notification on the user's Mac, such as to say that something failed.",
 		Params: []toolkit.Param{
 			{Name: "message", Kind: "string", Required: true, Description: fmt.Sprintf("What to say, up to %d characters.", maxMessage)},
 			{Name: "title", Kind: "string", Description: fmt.Sprintf("A heading, up to %d characters. Aether if omitted.", maxTitle)},
+			{Name: "phone", Kind: "boolean", Description: "Also send it to the user's phone through Telegram, if paired. Only when the user asked for it; off if omitted."},
 		},
 		Timeout: 10 * time.Second, MaxOutput: 200,
 		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
@@ -60,6 +68,15 @@ func Tools(send Send) []toolkit.Tool {
 			}
 			if err := send(ctx, title, message); err != nil {
 				return "", err
+			}
+			if toPhone, _ := args["phone"].(bool); toPhone {
+				if phone == nil {
+					return "Notification shown; not sent to a phone: " + ErrNoPhone.Error(), nil
+				}
+				if err := phone(ctx, title, message); err != nil {
+					return "Notification shown; not sent to the phone: " + err.Error(), nil
+				}
+				return "Notification shown, and sent to the phone.", nil
 			}
 			return "Notification shown.", nil
 		},

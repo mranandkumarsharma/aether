@@ -19,7 +19,7 @@ import (
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
 	"cmd/aetherd": "accounts agent api attention audit config execution inference inference/fake inference/gemini inference/groq " +
-		"replay scheduler search security storage/sqlite tools tools/notify ui workflow",
+		"replay scheduler search security storage/sqlite telegram tools tools/notify ui workflow",
 	"cmd/aether": "agent api config mcp replay search security golang.org/x/sys/unix",
 
 	// Types with no dependencies of their own.
@@ -41,6 +41,9 @@ var modules = map[string]string{
 	// Tells a person that something is waiting. It reads what the store holds.
 	"internal/attention": "execution workflow",
 	"internal/workflow":  "agent execution id text",
+	// Brings what waits to the owner's phone, through a store and functions
+	// it is given.
+	"internal/telegram": "",
 	// Indexes chosen folders and searches them, through a store it is given.
 	"internal/search": "",
 	// Replays a recorded run, in a database it is given, with recorded results.
@@ -54,7 +57,7 @@ var modules = map[string]string{
 	"internal/inference/inferencetest": "inference inference/httpapi",
 
 	// Storage implements the interfaces; nothing but the daemon imports it.
-	"internal/storage/sqlite": "agent execution mcp memory search workflow migrations modernc.org/sqlite",
+	"internal/storage/sqlite": "agent execution mcp memory search telegram workflow migrations modernc.org/sqlite",
 	"migrations":              "",
 
 	// The tool runtime, then one package per kind of tool. Kinds do not import

@@ -38,6 +38,7 @@ const usage = `usage:
   aether service install [-public-url URL] [-print] | uninstall | status
   aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
   aether mcp list
+  aether telegram pair | status | unpair
   aether mcp tools NAME
   aether mcp remove NAME
   aether workflow list
@@ -125,6 +126,8 @@ func run(ctx context.Context, args []string) error {
 		return openDashboard(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "user":
 		return runUser(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "telegram":
+		return runTelegram(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "service":
 		return runService(args[1:])
 	case command == "agent create":

@@ -214,6 +214,11 @@ func run(log *slog.Logger) error {
 		PublicURL: cfg.PublicURL, TLS: cfg.TLSCert != "", Audit: trail, CaseStore: openCaseStore, Indexer: index,
 		SearchIndex: searchIndex, Embedders: embedderCheck(providers),
 	}
+	// The owner's phone, if a Telegram bot is set up.
+	bridge := phone(ctx, store, engine, sched, flows, toolRuntime, trail, log)
+	if bridge != nil {
+		handlers.Phone = bridge
+	}
 	others.startAll(ctx)
 	server, local := newServer(handlers.NetworkHandler()), newServer(handlers.Handler())
 
@@ -231,6 +236,13 @@ func run(log *slog.Logger) error {
 	go func() {
 		defer close(indexDone)
 		index.Run(ctx)
+	}()
+	phoneDone := make(chan struct{})
+	go func() {
+		defer close(phoneDone)
+		if bridge != nil {
+			bridge.Run(ctx)
+		}
 	}()
 	attentionDone := make(chan struct{})
 	go func() {
@@ -265,6 +277,7 @@ func run(log *slog.Logger) error {
 	<-schedulerDone
 	<-flowsDone
 	<-attentionDone
+	<-phoneDone
 	<-indexDone
 	return err
 }

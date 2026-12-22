@@ -17,6 +17,7 @@ import (
 
 	"aether/internal/execution"
 	"aether/internal/search"
+	"aether/internal/telegram"
 	"aether/internal/workflow"
 	"aether/migrations"
 )
@@ -42,6 +43,8 @@ type (
 	Maintenance struct{ database }
 	// Search holds the folders searched, their files and passages.
 	Search struct{ database }
+	// Telegram holds the owner's paired chat and what was sent to it.
+	Telegram struct{ database }
 )
 
 // Store is every area together. Consumers declare the part they need.
@@ -54,12 +57,14 @@ type Store struct {
 	Servers
 	Maintenance
 	Search
+	Telegram
 }
 
 var (
 	_ execution.Store    = (*Store)(nil)
 	_ workflow.Store     = (*Store)(nil)
 	_ search.VectorStore = (*Store)(nil)
+	_ telegram.Store     = (*Store)(nil)
 )
 
 // Open opens or creates the database at an absolute path and migrates it.
@@ -94,7 +99,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{
 		database: shared, Agents: Agents{shared}, Executions: Executions{shared},
 		Workflows: Workflows{shared}, Memory: Memory{shared}, Servers: Servers{shared},
-		Maintenance: Maintenance{shared}, Search: Search{shared},
+		Maintenance: Maintenance{shared}, Search: Search{shared}, Telegram: Telegram{shared},
 	}, nil
 }
 

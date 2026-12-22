@@ -114,6 +114,13 @@ Rules added with later features:
     call the recorded run did not make (`internal/replay`).
 -   **A web page watch** is approved once for its whole bound (address, how
     often, how long); `web_fetch` itself still asks every time.
+-   **The Telegram bridge** (`internal/telegram`) sends only short lines
+    (`telegram.Line`: tool and target, never bodies or contents; bot chats go
+    through Telegram's servers), listens only to the chat paired with a code,
+    and leaves sending and deleting to the page (`telegram.PageOnly`). It is
+    the owner's account only. Tests use a stand-in Bot API
+    (`AETHER_TELEGRAM_URL`); under `AETHER_TEST_MODELS=1` the daemon never
+    calls the real one.
 -   **Text from outside** (`Outside` tools: mail, web, HTTP, MCP, past runs):
     once an execution holds some, every call that is not `Quiet` asks
     (`internal/execution/outside.go`). It is worked out from the execution's

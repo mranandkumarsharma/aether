@@ -105,6 +105,10 @@ func (r *Runtime) find(name string) (toolkit.Tool, bool) {
 	return toolkit.Tool{}, false
 }
 
+// Builtin reports whether a tool is one of Aether's own, not an MCP server's
+// or an agent's own Python tool.
+func (r *Runtime) Builtin(name string) bool { return r.builtin(name) }
+
 func (r *Runtime) builtin(name string) bool {
 	_, ok := r.find(name)
 	return ok

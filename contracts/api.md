@@ -380,6 +380,30 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
     one returns `409`.
 
+## Telegram
+
+The owner's phone, through a Telegram bot (installation token only; members
+get `403`). The daemon has a bot when it found a token at start
+(`AETHER_TELEGRAM_TOKEN`, or the Keychain item `aether-telegram`).
+
+| Method and path | Body | Result |
+|---|---|---|
+| `GET /v1/telegram` | | `200` `{ready, paired, bot?, hint?}` |
+| `POST /v1/telegram/pair` | | `200` `{code, until, bot?, message}`; `409` without a bot |
+| `DELETE /v1/telegram` | | `200` `{status: "unpaired"}`; `409` without a bot |
+
+`pair` makes a code of 8 letters and digits, good for 10 minutes and once; the
+chat that sends it to the bot (`/start CODE`) becomes the only one listened
+to, in place of any before. What waits for the owner (an agent's call to
+approve, a workflow's approval step or question) is sent once as a short line:
+the tool and its target, never a body or contents. A call of `mail_send`,
+`calendar_delete`, `trash_file`, `run_command` or `http_request`, of an MCP
+server's tool or an agent's Python tool, and a workflow's question, come with
+no buttons: they are answered on the page. A tap is checked against the
+paired chat, the message it was on, and what still waits, then decided as the
+page decides and recorded in the audit log with "(answered in Telegram)".
+Messages of things answered elsewhere are edited to say so.
+
 ## Chats
 
 A chat is a conversation with one agent. Each message is a turn: an

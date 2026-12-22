@@ -111,6 +111,9 @@ type Server struct {
 	// CaseStore, when set, opens the database a replay runs in; without it
 	// runs can become test cases but not be replayed.
 	CaseStore replay.Opener
+	// Phone, when set, is the owner's Telegram bot. Only the owner's server
+	// has it.
+	Phone Phone
 
 	// The features are built once, so that every handler shares their state.
 	build   sync.Once

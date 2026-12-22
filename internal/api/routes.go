@@ -56,6 +56,7 @@ func (s *Server) routes() []route {
 		}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
 			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(), chats.routes(), models.routes(), cases, finding,
+			(&phoneAPI{replier: reply, phone: s.Phone}).routes(),
 			[]route{{"POST /v1/ui/codes", s.newCode, false}})
 	})
 	return s.table
@@ -89,6 +90,7 @@ var memberDenied = map[string]bool{
 	"PUT /v1/users/{name}/grants": true, "GET /v1/audit": true, "GET /v1/audit/verify": true,
 	"PUT /v1/mcp/servers": true, "GET /v1/mcp/servers": true, "DELETE /v1/mcp/servers/{name}": true,
 	"GET /v1/mcp/servers/{name}/tools": true,
+	"GET /v1/telegram":                 true, "POST /v1/telegram/pair": true, "DELETE /v1/telegram": true,
 }
 
 func (s *Server) muxes() *muxes {

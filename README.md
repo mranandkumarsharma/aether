@@ -375,6 +375,32 @@ give its path instead to pin a version.
     provider.
 -   stdio servers only: no remote servers, OAuth, resources, or prompts.
 
+## Approve from your phone (Telegram)
+
+Aether can send what waits for you to a Telegram bot you make, with Approve
+and Deny buttons, so you can answer away from the Mac.
+
+1.  In Telegram, ask @BotFather for a new bot (`/newbot`) and copy its token.
+2.  Keep the token in the Keychain, then restart the daemon:
+    `security add-generic-password -a "$USER" -s aether-telegram -w`
+3.  Run `aether telegram pair` and send the bot the line it prints
+    (`/start CODE`, within 10 minutes). `aether telegram status` and
+    `aether telegram unpair` do what they say.
+
+Each approval comes as a **short line**: the tool and its target, such as
+"Write the file docs/plan.md" or "Send an email to ana@x.org: Lunch", never a
+mail's body or a file's contents, because bot chats pass through Telegram's
+servers. A workflow's approval step says which workflow and step. Sending
+mail, deleting an event, moving to the Trash, commands, web requests, MCP
+tools and Python tools are told but **answered on the page only**, as are a
+workflow's questions. Only the paired chat is listened to; messages from
+anyone else are not answered. An answer from the phone is recorded in the
+audit log. A message is sent once, even across restarts, and says so when the
+thing was answered on the page instead. Only the owner's account is sent to;
+the daemon makes outgoing requests to api.telegram.org and needs no public
+address. Anyone who gets into your Telegram account could approve what the
+phone may answer: unpair if you lose the phone.
+
 ## Workflows
 
 A workflow is a list of steps that Aether carries out for you. Steps can hold

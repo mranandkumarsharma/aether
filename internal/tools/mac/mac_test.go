@@ -192,7 +192,7 @@ func TestMailIsListedNewestFirstWithItsWordsOnlyAsArguments(t *testing.T) {
 	if out != want {
 		t.Errorf("got\n%s\nwant\n%s", out, want)
 	}
-	if got := f.given(); !slices.Equal(got, []string{"3", "\" & quit & \"", "Hi", "1", "5", "200"}) {
+	if got := f.given(); !slices.Equal(got, []string{"3", "\" & quit & \"", "Hi", "1", "5", "100"}) {
 		t.Errorf("given %q", got)
 	}
 	for _, a := range f.args[:slices.Index(f.args, "--")] {
@@ -205,7 +205,7 @@ func TestMailIsListedNewestFirstWithItsWordsOnlyAsArguments(t *testing.T) {
 	if out, err := call(t, f, "mail_list", toolkit.Args{}); err != nil || out != "No mail found." {
 		t.Errorf("%q %v", out, err)
 	}
-	if got := f.given(); !slices.Equal(got, []string{"7", "", "", "0", "20", "200"}) {
+	if got := f.given(); !slices.Equal(got, []string{"7", "", "", "0", "20", "100"}) {
 		t.Errorf("defaults %q", got)
 	}
 	for _, bad := range []toolkit.Args{{"days": float64(0)}, {"days": float64(400)}, {"limit": float64(51)}, {"limit": 2.5}, {"limit": "5"}} {

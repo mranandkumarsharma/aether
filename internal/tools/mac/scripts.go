@@ -139,18 +139,19 @@ var draftMail = []string{
 }
 
 // newest gives the first and last place, in the inbox, of its newest n
-// messages, whichever end of the inbox Mail keeps them at. Mail is never asked
+// messages, whichever end of the inbox Mail keeps them at, and whether the
+// first is the newest. Mail is never asked
 // to search: on a large inbox a search by date takes minutes.
 var newest = []string{
 	"on newest(n)",
 	"tell application \"Mail\"",
 	"set total to count of messages of inbox",
-	"if total is 0 then return {0, -1}",
+	"if total is 0 then return {0, -1, true}",
 	"if n > total then set n to total",
 	"if total > 1 and (date received of message 1 of inbox) < (date received of message total of inbox) then",
-	"return {total - n + 1, total}",
+	"return {total - n + 1, total, false}",
 	"end if",
-	"return {1, n}",
+	"return {1, n, true}",
 	"end tell",
 	"end newest",
 }
@@ -173,8 +174,13 @@ var keepMail = []string{
 // listMail: days back, sender contains, subject contains, unread only (1 or
 // 0), the most to give, how many of the newest to look at. Records split by
 // character 30, fields by 31: id, received, sender, subject, read (1 or 0).
-// Each property of the newest messages is read in one request; the filters
-// are applied here, so an empty one matches every message.
+//
+// Mail is slow for each message it is asked about, less so for many at once
+// (on the owner's inbox about 4 s for one property of 50 messages before it
+// has them in memory, 0.5 s for one of one), so it is asked for as little as
+// can be: the dates of the newest messages, then, for the block received in
+// the window, the one property a filter needs, all at once; then the rest
+// only for the messages that will be given.
 var listMail = with(append(append(append(append([]string{}, mkdate...), fmtdate...), newest...), keepMail...),
 	"on run argv",
 	"set cutoff to (current date) - (item 1 of argv as integer) * days",
@@ -184,30 +190,72 @@ var listMail = with(append(append(append(append([]string{}, mkdate...), fmtdate.
 	"set most to item 5 of argv as integer",
 	"set fs to character id 31",
 	"set out to {}",
-	"with timeout of 10 seconds",
+	"with timeout of 30 seconds",
 	"set span to my newest(item 6 of argv as integer)",
 	"if item 2 of span < item 1 of span then return \"\"",
 	"set a to item 1 of span",
 	"set b to item 2 of span",
-	"tell application \"Mail\"",
-	"set ids to id of messages a thru b of inbox",
-	"set ds to date received of messages a thru b of inbox",
-	"set ss to sender of messages a thru b of inbox",
-	"set js to subject of messages a thru b of inbox",
-	"set rs to read status of messages a thru b of inbox",
-	"end tell",
-	"end timeout",
-	"repeat with i from 1 to count of ids",
-	"set d to item i of ds",
-	"set fromText to item i of ss as text",
-	"set subjText to \"\"",
-	"if item i of js is not missing value then set subjText to item i of js as text",
-	"if my keepMail(d, fromText, subjText, item i of rs, cutoff, fromWord, subjWord, onlyUnread) then",
-	"set r to \"0\"",
-	"if item i of rs then set r to \"1\"",
-	"set end of out to ((item i of ids) as text) & fs & my fmtdate(d) & fs & fromText & fs & subjText & fs & r",
-	"end if",
+	"tell application \"Mail\" to set ds to date received of messages a thru b of inbox",
+	// The window is a block at the newest end: n messages.
+	"set n to 0",
+	"if item 3 of span then",
+	"repeat with k from 1 to count of ds",
+	"if item k of ds < cutoff then exit repeat",
+	"set n to n + 1",
 	"end repeat",
+	"set first_ to a",
+	"else",
+	"repeat with k from (count of ds) to 1 by -1",
+	"if item k of ds < cutoff then exit repeat",
+	"set n to n + 1",
+	"end repeat",
+	"set first_ to b - n + 1",
+	"end if",
+	"if n is 0 then return \"\"",
+	"set last_ to first_ + n - 1",
+	// The places to give, newest first: those that pass the one filter
+	// read for the whole block, or, with none, the newest `most`.
+	"set places to {}",
+	"if fromWord is not \"\" then",
+	"tell application \"Mail\" to set ss to sender of messages first_ thru last_ of inbox",
+	"repeat with k from 1 to n",
+	"if my keepMail(cutoff, (item k of ss) as text, \"\", false, cutoff, fromWord, \"\", false) then set end of places to first_ + k - 1",
+	"end repeat",
+	"else if subjWord is not \"\" then",
+	"tell application \"Mail\" to set js to subject of messages first_ thru last_ of inbox",
+	"repeat with k from 1 to n",
+	"set t to item k of js",
+	"if t is missing value then set t to \"\"",
+	"if my keepMail(cutoff, \"\", t as text, false, cutoff, \"\", subjWord, false) then set end of places to first_ + k - 1",
+	"end repeat",
+	"else if onlyUnread then",
+	"tell application \"Mail\" to set rs to read status of messages first_ thru last_ of inbox",
+	"repeat with k from 1 to n",
+	"if not (item k of rs) then set end of places to first_ + k - 1",
+	"end repeat",
+	"else",
+	"repeat with k from 1 to n",
+	"set end of places to first_ + k - 1",
+	"end repeat",
+	"end if",
+	"if not (item 3 of span) then set places to reverse of places",
+	"repeat with p in places",
+	"if (count of out) ≥ most then exit repeat",
+	"tell application \"Mail\"",
+	"set m to message p of inbox",
+	"set fromText to (sender of m) as text",
+	"set subjText to subject of m",
+	"if subjText is missing value then set subjText to \"\"",
+	"set isRead to read status of m",
+	"set d to item (p - a + 1) of ds",
+	"if my keepMail(d, fromText, subjText as text, isRead, cutoff, fromWord, subjWord, onlyUnread) then",
+	"set r to \"0\"",
+	"if isRead then set r to \"1\"",
+	"set end of out to ((id of m) as text) & fs & my fmtdate(d) & fs & fromText & fs & (subjText as text) & fs & r",
+	"end if",
+	"end tell",
+	"end repeat",
+	"end timeout",
 	"set AppleScript's text item delimiters to (character id 30)",
 	"return out as text",
 	"end run")
@@ -219,7 +267,7 @@ var listMail = with(append(append(append(append([]string{}, mkdate...), fmtdate.
 var readMail = with(append(append([]string{}, fmtdate...), newest...),
 	"on run argv",
 	"set wanted to item 1 of argv as integer",
-	"with timeout of 10 seconds",
+	"with timeout of 30 seconds",
 	"set span to my newest(500)",
 	"if item 2 of span < item 1 of span then return \"\"",
 	"set a to item 1 of span",

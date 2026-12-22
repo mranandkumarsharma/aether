@@ -72,14 +72,18 @@ const busy = "the app did not answer in time: it may be busy, such as Mail still
 	"(see Window, Activity), or showing a dialog that waits for a click. Try again once it is free"
 
 const (
-	maxText  = 4000
-	maxTitle = 200
-	maxMail  = 12000
+	maxText     = 4000
+	mailTimeout = 60 * time.Second
+	maxTitle    = 200
+	maxMail     = 12000
 	// mailScan is how many of the inbox's newest messages a list looks at:
 	// Mail reads them in a few requests, where a search of a large inbox
 	// takes minutes.
-	mailScan = 200
-	timeout  = 30 * time.Second
+	mailScan = 100
+	// triggerScan is how many a mail trigger looks at each time: it looks
+	// every few minutes, and the owner gets about 25 mails a day.
+	triggerScan = 30
+	timeout     = 30 * time.Second
 )
 
 // Tools returns the tools, which run programs with run.
@@ -374,7 +378,7 @@ func Tools(run Run) []toolkit.Tool {
 				}
 				return "Sent " + strconv.Quote(m.subject) + " to " + strings.Join(append(m.to, m.cc...), ", ") + ".", nil
 			}),
-		read("mail_list", "List mail in Mail's inbox, newest first: sender, subject, when, and whether it is read. Give words to look for in the sender or subject to search among the newest 200 messages. Use mail_read for a message's text.",
+		read("mail_list", "List mail in Mail's inbox, newest first: sender, subject, when, and whether it is read. Give words to look for in the sender or subject to search among the newest 100 messages. Use mail_read for a message's text.",
 			[]toolkit.Param{
 				{Name: "from", Kind: "string", Description: "Only mail whose sender (name or address) contains this."},
 				{Name: "subject", Kind: "string", Description: "Only mail whose subject contains this."},
@@ -496,12 +500,21 @@ func change(name, about string, params []toolkit.Param, summary func(toolkit.Arg
 // mail tools give text from outside.
 func read(name, about string, params []toolkit.Param, do func(context.Context, toolkit.Args) (string, error)) toolkit.Tool {
 	return toolkit.Tool{
-		Name: name, Version: "1", Description: about, Params: params, Timeout: timeout, MaxOutput: 16000, ReadOnly: true,
+		Name: name, Version: "1", Description: about, Params: params, Timeout: readTimeout(name), MaxOutput: 16000, ReadOnly: true,
 		Quiet: name != "clipboard_copy", Outside: strings.HasPrefix(name, "mail_"),
 		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
 			return do(ctx, args)
 		},
 	}
+}
+
+// readTimeout is how long a read may take: Mail, before it has a large
+// inbox's messages in memory, takes a while to answer.
+func readTimeout(name string) time.Duration {
+	if strings.HasPrefix(name, "mail_") {
+		return mailTimeout
+	}
+	return timeout
 }
 
 func str(args toolkit.Args, name string) string {
@@ -622,14 +635,14 @@ func parseMail(out string) []Header {
 	return ms
 }
 
-// Recent gives the inbox's mail of the last two days, newest first, at most
-// 50, whose sender and subject contain from and subject. A mail trigger
+// Recent gives the inbox's mail of the last two days among its newest 30,
+// newest first, whose sender and subject contain from and subject. A mail trigger
 // looks with it.
 func Recent(ctx context.Context, run Run, from, subject string) ([]Header, error) {
 	if len(from) > maxTitle || len(subject) > maxTitle {
 		return nil, errors.New("from and subject are too long")
 	}
-	out, err := osascript(ctx, run, listMail, "2", from, subject, "0", "50", strconv.Itoa(mailScan))
+	out, err := osascript(ctx, run, listMail, "2", from, subject, "0", "50", strconv.Itoa(triggerScan))
 	if err != nil {
 		return nil, err
 	}

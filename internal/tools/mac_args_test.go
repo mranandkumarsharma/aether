@@ -23,9 +23,9 @@ func TestMacToolsTakeTheArgumentsAModelSends(t *testing.T) {
 		tool, args string
 		want       []string
 	}{
-		{"mail_list", `{"days":30,"limit":50}`, []string{"30", "", "", "0", "50", "200"}},
-		{"mail_list", `{"from":"Isha Singh"}`, []string{"7", "Isha Singh", "", "0", "20", "200"}},
-		{"mail_list", `{"unread":true,"days":2}`, []string{"2", "", "", "1", "20", "200"}},
+		{"mail_list", `{"days":30,"limit":50}`, []string{"30", "", "", "0", "50", "100"}},
+		{"mail_list", `{"from":"Isha Singh"}`, []string{"7", "Isha Singh", "", "0", "20", "100"}},
+		{"mail_list", `{"unread":true,"days":2}`, []string{"2", "", "", "1", "20", "100"}},
 		{"calendar_list", `{"days":3}`, []string{"3"}},
 		{"calendar_free", `{"day":"2026-12-22","minutes":15}`, []string{"2026", "12", "22"}},
 	} {

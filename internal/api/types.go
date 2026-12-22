@@ -113,6 +113,9 @@ type Approval struct {
 	State        string     `json:"state"`
 	CreatedAt    time.Time  `json:"created_at"`
 	DecidedAt    *time.Time `json:"decided_at,omitempty"`
+	// Rule, on one still pending, is the rule that would let such calls run
+	// without asking, when one may be made.
+	Rule *RuleRequest `json:"rule,omitempty"`
 }
 
 type ApprovalList struct {

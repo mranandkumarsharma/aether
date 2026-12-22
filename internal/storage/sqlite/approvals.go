@@ -237,3 +237,34 @@ func (s *Executions) Reconcile(ctx context.Context, invocationID string, succeed
 	}
 	return i, nil
 }
+
+// ApproveByRule records an approval given by a person's rule, and authorizes
+// its call, at once: the execution does not stop to wait.
+func (s *Executions) ApproveByRule(ctx context.Context, a execution.Approval, ruleID string) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		now := time.Now().UTC()
+		a.State, a.CreatedAt, a.DecidedAt = execution.ApprovalApproved, now, now
+		if err := insertApproval(ctx, tx, a); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET decided_at = ? WHERE id = ?`, now.UnixNano(), a.ID); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE tool_invocations SET state = ?, updated_at = ? WHERE id = ? AND state = ?`,
+			execution.InvocationAuthorized, now.UnixNano(), a.InvocationID, execution.InvocationRequested)
+		if err != nil {
+			return fmt.Errorf("update tool invocation: %w", err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return fmt.Errorf("%w: tool invocation is no longer waiting", execution.ErrConflict)
+		}
+		data, err := json.Marshal(map[string]string{"approval_id": a.ID, "invocation_id": a.InvocationID, "rule_id": ruleID})
+		if err != nil {
+			return err
+		}
+		if err := appendEvent(ctx, tx, a.ExecutionID, execution.EventApprovalGranted, data, now); err != nil {
+			return err
+		}
+		return appendInvocationEvent(ctx, tx, a.ExecutionID, invocationEvents[execution.InvocationAuthorized], a.InvocationID, a.ToolName, "", now)
+	})
+}

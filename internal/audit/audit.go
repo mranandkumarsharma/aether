@@ -42,6 +42,8 @@ const (
 	ToolFailed      = "tool_failed"
 	ToolRefused     = "tool_refused"
 	Answered        = "answered"
+	RuleMade        = "rule_made"
+	RuleRemoved     = "rule_removed"
 	// WorkflowChanged and WorkflowRemoved are an admin's changes to the
 	// workflows of another account.
 	WorkflowChanged = "workflow_changed"

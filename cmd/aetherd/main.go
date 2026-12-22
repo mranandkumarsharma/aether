@@ -31,6 +31,7 @@ import (
 	"aether/internal/inference/fake"
 	"aether/internal/inference/gemini"
 	"aether/internal/inference/groq"
+	"aether/internal/rules"
 	"aether/internal/scheduler"
 	"aether/internal/security"
 	"aether/internal/storage/sqlite"
@@ -180,6 +181,7 @@ func run(log *slog.Logger) error {
 	}
 	toolRuntime.Report = reportTo(trail, accounts.Owner, log)
 	engine := execution.NewEngine(store, providers, toolRuntime, limits)
+	engine.UseRules(&rules.Matcher{Store: store, Builtin: toolRuntime.Builtin})
 	if err := engine.Recover(ctx); err != nil {
 		return err
 	}

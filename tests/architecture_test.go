@@ -19,7 +19,7 @@ import (
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
 	"cmd/aetherd": "accounts agent api attention audit config docs execution inference inference/fake inference/gemini inference/groq " +
-		"replay scheduler search security storage/sqlite telegram tools tools/notify ui workflow",
+		"replay rules scheduler search security storage/sqlite telegram tools tools/notify ui workflow",
 	"cmd/aether": "agent api config mcp replay search security golang.org/x/sys/unix",
 
 	// Types with no dependencies of their own.
@@ -44,6 +44,8 @@ var modules = map[string]string{
 	// Brings what waits to the owner's phone, through a store and functions
 	// it is given.
 	"internal/telegram": "",
+	// Rules that let routine calls run without asking.
+	"internal/rules": "",
 	// Reads documents' text for search, in the sandbox.
 	"internal/docs": "sandbox",
 	// Indexes chosen folders and searches them, through a store it is given.
@@ -59,7 +61,7 @@ var modules = map[string]string{
 	"internal/inference/inferencetest": "inference inference/httpapi",
 
 	// Storage implements the interfaces; nothing but the daemon imports it.
-	"internal/storage/sqlite": "agent execution mcp memory search telegram workflow migrations modernc.org/sqlite",
+	"internal/storage/sqlite": "agent execution id mcp memory rules search telegram workflow migrations modernc.org/sqlite",
 	"migrations":              "",
 
 	// The tool runtime, then one package per kind of tool. Kinds do not import
@@ -89,7 +91,7 @@ var modules = map[string]string{
 	"internal/registry": "agent inference",
 
 	// Delivery. It reaches tools and storage only through its own interfaces.
-	"internal/api": "accounts agent audit execution inference mcp memory registry replay search security ui workflow",
+	"internal/api": "accounts agent audit execution inference mcp memory registry replay rules search security ui workflow",
 	"internal/ui":  "",
 }
 

@@ -724,6 +724,14 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
     have. The database is not encrypted; its folder is readable only by you.
 -   Two-step sign-in guards password sign-ins. `aether ui` on this Mac, and the
     command line through the local socket, sign the owner in without it.
+-   **Rules** let routine calls run without asking: "Always allow" on an
+    approval, or `aether rule add TOOL [-agent NAME] [-site HOST]`, allows
+    that tool (for that agent, and for `web_fetch` and `open_link` that
+    site) for 30 days; making it again renews it. A rule is never used for
+    an agent's call in a run that has read text from outside (a mail, a web
+    page), and sending mail, deleting an event, the Trash, commands, web
+    requests, MCP and Python tools never have one. Needs you lists the rules,
+    each with Remove; making and removing them is in the audit log.
 -   An approval left unanswered for an hour is denied, and the run goes on
     without the call (`aetherd -approval-expiry`, 0 to wait for ever).
     A workflow's approval and question steps wait as long as the step says,

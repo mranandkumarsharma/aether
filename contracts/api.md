@@ -384,6 +384,30 @@ and recorded in the audit log; a decision after that gives `409`.
 -   Cancelling a cancelled execution succeeds. Cancelling a completed or failed
     one returns `409`.
 
+## Rules
+
+Rules let routine calls run without asking (installation token or a
+signed-in account; not the page's plain sessions).
+
+| Method and path | Body | Result |
+|---|---|---|
+| `GET /v1/rules` | | `200` `{rules: [{id, tool, agent?, host?, created_at, until, uses, last_used?}]}` |
+| `POST /v1/rules` | `{tool, agent?, host?}` | `200` the rule; `400` if none may be made |
+| `DELETE /v1/rules/{id}` | | `200` `{status: "removed"}`; `404` |
+
+A rule allows one of Aether's own tools, for one agent (by name) or any, and
+for `web_fetch` and `open_link` one site (exact, `www.` ignored), for 30 days;
+posting the same tool, agent and site again renews it. No rule may be made
+for `mail_send`, `calendar_delete`, `trash_file`, `run_command`,
+`http_request`, MCP tools or agents' Python tools. A call a rule covers is
+approved at once, recorded as an approval whose summary begins "Allowed by
+your rule", and its `approval.granted` event carries `rule_id`; it is not used
+for an agent's call in an execution that holds text from outside (a
+workflow's tool step may use it). A pending approval from
+`GET /v1/executions/{id}/approvals` carries `rule`, `{tool, agent, host?}`,
+when a rule may be made for such calls. Making and removing a rule is in the
+audit log (`rule_made`, `rule_removed`).
+
 ## Version
 
 `GET /v1/version` gives `{version}`, the daemon's build: a release's version,

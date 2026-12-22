@@ -159,6 +159,9 @@ type Store interface {
 	// Decide atomically settles a pending approval, authorizes or denies its
 	// invocation, and queues the execution.
 	Decide(ctx context.Context, approvalID string, approve bool) (Approval, error)
+	// ApproveByRule records an approval a rule gave, and authorizes its
+	// call, without the execution stopping.
+	ApproveByRule(ctx context.Context, a Approval, ruleID string) error
 	// ExpireApprovals denies, with why, the approvals still pending that were
 	// asked for before a time.
 	ExpireApprovals(ctx context.Context, before time.Time, why string) ([]Approval, error)

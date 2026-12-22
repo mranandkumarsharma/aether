@@ -110,9 +110,22 @@ func (e *Engine) runTool(ctx, callCtx context.Context, x Execution, a agent.Agen
 			if held {
 				summary = heldNote + summary
 			}
-			return true, e.requestApproval(ctx, i, summary, precondition)
-		}
-		if err := move(ctx, InvocationAuthorized, "", ""); err != nil {
+			rule, err := e.ruleFor(ctx, x, a, i, held)
+			if err != nil {
+				return false, err
+			}
+			if rule == "" {
+				return true, e.requestApproval(ctx, i, summary, precondition)
+			}
+			err = e.store.ApproveByRule(ctx, Approval{
+				ID: id.New("appr"), ExecutionID: i.ExecutionID, InvocationID: i.ID, ToolName: i.Name,
+				Arguments: i.Arguments, Summary: "Allowed by your rule " + rule + ".\n\n" + summary, Precondition: precondition,
+			}, rule)
+			if err != nil {
+				return false, err
+			}
+			state = InvocationAuthorized
+		} else if err := move(ctx, InvocationAuthorized, "", ""); err != nil {
 			return false, err
 		}
 	}
@@ -174,4 +187,21 @@ func (e *Engine) requestApproval(ctx context.Context, i ToolInvocation, summary,
 		Approval: &approval,
 	})
 	return err
+}
+
+// ruleFor gives the rule that lets a call run without asking, or "". No rule
+// is used for an agent's call in a run that holds text from outside: what it
+// read may be steering it. A workflow's tool step, which a person wrote, may
+// use one.
+func (e *Engine) ruleFor(ctx context.Context, x Execution, a agent.Agent, i ToolInvocation, held bool) (string, error) {
+	if e.rules == nil || held {
+		return "", nil
+	}
+	if x.Script.Tool == "" {
+		holds, err := e.holds(ctx, x, a)
+		if err != nil || holds {
+			return "", err
+		}
+	}
+	return e.rules.Allow(ctx, a.Name, i.Name, i.Arguments)
 }

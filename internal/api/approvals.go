@@ -4,6 +4,8 @@ import (
 	"net/http"
 
 	"aether/internal/audit"
+	"aether/internal/execution"
+	"aether/internal/rules"
 )
 
 func (h *runAPI) listApprovals(w http.ResponseWriter, r *http.Request) {
@@ -18,8 +20,20 @@ func (h *runAPI) listApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := ApprovalList{Approvals: make([]Approval, 0, len(approvals))}
+	agentName := ""
+	if x, err := h.store.GetExecution(r.Context(), id); err == nil {
+		if a, err := h.store.GetAgent(r.Context(), x.AgentID); err == nil {
+			agentName = a.Name
+		}
+	}
 	for _, a := range approvals {
-		out.Approvals = append(out.Approvals, toApproval(a))
+		item := toApproval(a)
+		if a.State == execution.ApprovalPending && agentName != "" {
+			if rule, ok := rules.Suggest(agentName, a.ToolName, a.Arguments, builtinOf(h.tools)); ok {
+				item.Rule = &RuleRequest{Tool: rule.Tool, Agent: rule.Agent, Host: rule.Host}
+			}
+		}
+		out.Approvals = append(out.Approvals, item)
 	}
 	h.respond(w, http.StatusOK, out)
 }

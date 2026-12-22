@@ -72,10 +72,20 @@ type Engine struct {
 	providers Providers
 	tools     Tools
 	limits    Limits
+	rules     Rules
 	// partial holds the text of answers still arriving, by execution ID. It is
 	// only for showing progress, and is lost on restart.
 	partial sync.Map
 }
+
+// Rules finds a person's rule that covers a call, so it runs without asking.
+type Rules interface {
+	// Allow gives the ID of a live rule covering the agent's call, or "".
+	Allow(ctx context.Context, agent, tool, arguments string) (string, error)
+}
+
+// UseRules lets calls a rule covers run without asking. Set it before use.
+func (e *Engine) UseRules(r Rules) { e.rules = r }
 
 // Partial is the text received so far of the answer an execution is waiting
 // for, or "".

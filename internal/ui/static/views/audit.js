@@ -13,6 +13,7 @@ const WORDS = {
   password_changed: ["Password changed", ""], account_added: ["Account added", ""],
   account_changed: ["Account changed", "wait"], account_removed: ["Account removed", "wait"],
   grants_changed: ["Access changed", "wait"], approved: ["Approved", "ok"], denied: ["Denied", "bad"],
+  rule_made: ["Rule made", "wait"], rule_removed: ["Rule removed", "wait"],
   tool_ran: ["Tool ran", ""], tool_failed: ["Tool failed", "wait"], tool_refused: ["Tool refused", "bad"],
   answered: ["Answered", "ok"], workflow_changed: ["Workflow changed by an admin", "wait"], workflow_removed: ["Workflow removed by an admin", "bad"],
 };

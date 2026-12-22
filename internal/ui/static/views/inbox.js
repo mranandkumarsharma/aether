@@ -5,7 +5,7 @@ import { api, enc } from "../core/api.js";
 import { button, el, empty } from "../core/dom.js";
 import { decision, detail, draw } from "../core/page.js";
 import { waiting } from "../parts/waiting.js";
-import { answerBox, approvalCard } from "../parts/approvals.js";
+import { answerBox, approvalCard, rulesList } from "../parts/approvals.js";
 import { fact, pageTitle } from "../parts/activity.js";
 import { agentNames } from "../parts/agents.js";
 import { ago } from "../parts/words.js";
@@ -61,6 +61,7 @@ export async function showInbox() {
     return lists.flat();
   }));
   const n = executions.length + runs.length + asked.length;
+  const rules = await api("GET", "/v1/rules").then((r) => r.rules).catch(() => []);
   const items = [
     ...executions.map((x, i) => {
       const from = x.source ? x.source.kind : "";
@@ -79,10 +80,11 @@ export async function showInbox() {
   ].sort((a, b) => (a.at < b.at ? -1 : 1));
   const signature = ["inbox", executions.map((x) => [x.id, x.state]), runs.map((r) => [r.id, r.state]), pending.map((p) => p.map((a) => a.id)),
     detailOf.map((run) => run.steps.map((s) => [s.id, s.state, s.execution_state])), stepPending.map((p) => p.map((a) => a.id)),
-    asked.map((q) => [q.account, q.run_id, q.step])];
+    asked.map((q) => [q.account, q.run_id, q.step]), rules.map((r) => [r.id, r.uses, r.until])];
   draw(detail, signature, () => el("div", { class: "page" },
     pageTitle("run", "approval", "Needs you", [n ? fact(n, n === 1 ? "thing waits for you" : "things wait for you") : "All clear"]),
     n === 0
       ? empty("Nothing needs you", "When an agent asks before it acts, or a workflow asks you something, it waits here.")
-      : el("div", { class: "inbox" }, items.map((i) => i.node))));
+      : el("div", { class: "inbox" }, items.map((i) => i.node)),
+    rulesList(rules)));
 }

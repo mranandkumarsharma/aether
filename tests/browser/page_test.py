@@ -415,6 +415,34 @@ def needs_you(t):
     assert os.path.exists(work + "/yes.txt")
 
 
+@section("always allow: a rule lets the next call run, and can be removed")
+def always_allow(t):
+    t.agents("writer")
+    page, base, work = t.page, t.base, t.work
+    t.run("writer", json.dumps({"path": "work/first.txt", "content": "one"}))
+    card = page.locator(".card.attention")
+    expect(card).to_contain_text("Always allow: this, and from now on write a file for writer, for 30 days.")
+    page.wait_for_timeout(1000)
+    card.get_by_role("button", name="Always allow").click()
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    assert open(work + "/first.txt").read() == "one"
+    rules = t.api("/v1/rules")["rules"]
+    assert [(r["tool"], r["agent"]) for r in rules] == [("write_file", "writer")], rules
+    # The next call runs without asking.
+    t.run("writer", json.dumps({"path": "work/second.txt", "content": "two"}))
+    expect(page.locator(".pagehead .pill").first).to_have_text("Done", timeout=10000)
+    assert open(work + "/second.txt").read() == "two"
+    # Needs you lists the rule; removed, the next call asks again.
+    page.goto(base + "#inbox")
+    listed = page.locator("ul.rules li")
+    expect(listed).to_have_count(1)
+    expect(listed).to_contain_text("used 1 time")
+    listed.get_by_role("button", name="Remove").click()
+    expect(listed).to_have_count(0)
+    t.run("writer", json.dumps({"path": "work/third.txt", "content": "three"}))
+    expect(page.get_by_text("Allow this? Write a file")).to_be_visible()
+
+
 @section("⌘K goes to an agent or a chat, or searches History or files")
 def palette(t):
     t.agents("rememberer", "echoer")

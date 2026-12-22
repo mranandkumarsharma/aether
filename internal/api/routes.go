@@ -50,13 +50,17 @@ func (s *Server) routes() []route {
 		if index, ok := s.Store.(searchStore); ok {
 			finding = (&searchAPI{replier: reply, store: index, indexer: s.Indexer, server: s}).routes()
 		}
+		var ruling []route
+		if keep, ok := s.Store.(ruleStore); ok {
+			ruling = (&ruleAPI{replier: reply, store: keep, builtin: builtinOf(s.Tools), note: s.note, account: s.accountName()}).routes()
+		}
 		var cases []route
 		if source, ok := s.Store.(replay.Source); ok {
 			cases = (&replayAPI{replier: reply, store: source, tools: s.Tools, providers: s.Providers, open: s.CaseStore}).routes()
 		}
 		s.table = slices.Concat(agents.routes(), runs.routes(), workflows.routes(), connections.routes(),
 			maintenance.routes(), stats.routes(), changes.routes(), users, trail.routes(), chats.routes(), models.routes(), cases, finding,
-			(&phoneAPI{replier: reply, phone: s.Phone}).routes(),
+			(&phoneAPI{replier: reply, phone: s.Phone}).routes(), ruling,
 			[]route{{"POST /v1/ui/codes", s.newCode, false}, {"GET /v1/version", s.version, true}})
 	})
 	return s.table

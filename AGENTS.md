@@ -122,6 +122,10 @@ Rules added with later features:
     `phone: true`; such a call is not quiet (`toolkit.Tool.Loud`). Tests use a stand-in Bot API
     (`AETHER_TELEGRAM_URL`); under `AETHER_TEST_MODELS=1` the daemon never
     calls the real one.
+-   **Approval rules** (`internal/rules`, `Engine.ruleFor`): never for
+    sending or deleting, nor for tools Aether does not vouch for, and never
+    used for an agent's call in a run holding outside text. Keep `rules.never`
+    and `telegram.pageOnly` in step.
 -   **Text from outside** (`Outside` tools: mail, web, HTTP, MCP, past runs):
     once an execution holds some, every call that is not `Quiet` asks
     (`internal/execution/outside.go`). It is worked out from the execution's

@@ -13,14 +13,43 @@ function changeView(text) {
   }));
 }
 
+// ruleWords say what a rule allows: "Make a note for helper", "Read a page
+// of github.com for any agent".
+export function ruleWords(rule) {
+  return toolWords(rule.tool) + (rule.host ? " on " + rule.host : "") + " for " + (rule.agent || "any agent");
+}
+
 export function approvalCard(approval) {
   const decide = (value) => () => api("POST", "/v1/approvals/" + enc(approval.id) + "/decision", { decision: value });
+  // A rule lets such calls run without asking for 30 days, but never in a
+  // run that has read text from outside.
+  const always = approval.rule && decision(button("Always allow", {
+    title: "Allow this, and from now on, for 30 days: " + ruleWords(approval.rule) + ". Never in a run that has read a mail or a web page.",
+  }), async () => {
+    await api("POST", "/v1/rules", approval.rule);
+    await decide("approve")();
+  });
   return el("div", { class: "card attention" },
     el("h2", {}, "Allow this? " + toolWords(approval.tool_name)),
     changeView(approval.summary),
     el("div", { class: "actions" },
       decision(button("Approve", { class: "primary" }), decide("approve")),
-      decision(button("Deny"), decide("deny"))));
+      always,
+      decision(button("Deny"), decide("deny"))),
+    approval.rule && el("p", { class: "muted" }, "Always allow: this, and from now on " + ruleWords(approval.rule).toLowerCase() + ", for 30 days."));
+}
+
+// rulesList shows the rules that let calls run without asking, each with a
+// way to remove it.
+export function rulesList(list) {
+  if (!list.length) return null;
+  return el("div", { class: "card" },
+    el("h2", {}, "Allowed without asking"),
+    el("p", { class: "muted" }, "Never in a run that has read a mail or a web page; sending and deleting always ask."),
+    el("ul", { class: "rules" }, list.map((r) => el("li", {},
+      el("span", {}, ruleWords(r) + ", until " + new Date(r.until).toLocaleDateString() + (r.uses ? ", used " + r.uses + (r.uses === 1 ? " time" : " times") : "")),
+      act(button("Remove", { class: "quiet", "aria-label": "Remove the rule: " + ruleWords(r) }),
+        () => api("DELETE", "/v1/rules/" + enc(r.id)))))));
 }
 
 // The answer to a workflow's ask step: a button for each choice, or a box to

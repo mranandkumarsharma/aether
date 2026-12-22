@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"aether/internal/execution"
+	"aether/internal/rules"
 	"aether/internal/search"
 	"aether/internal/telegram"
 	"aether/internal/workflow"
@@ -45,6 +46,8 @@ type (
 	Search struct{ database }
 	// Telegram holds the owner's paired chat and what was sent to it.
 	Telegram struct{ database }
+	// Rules holds the rules that let routine calls run without asking.
+	Rules struct{ database }
 )
 
 // Store is every area together. Consumers declare the part they need.
@@ -58,6 +61,7 @@ type Store struct {
 	Maintenance
 	Search
 	Telegram
+	Rules
 }
 
 var (
@@ -65,6 +69,7 @@ var (
 	_ workflow.Store     = (*Store)(nil)
 	_ search.VectorStore = (*Store)(nil)
 	_ telegram.Store     = (*Store)(nil)
+	_ rules.Store        = (*Store)(nil)
 )
 
 // Open opens or creates the database at an absolute path and migrates it.
@@ -99,7 +104,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{
 		database: shared, Agents: Agents{shared}, Executions: Executions{shared},
 		Workflows: Workflows{shared}, Memory: Memory{shared}, Servers: Servers{shared},
-		Maintenance: Maintenance{shared}, Search: Search{shared}, Telegram: Telegram{shared},
+		Maintenance: Maintenance{shared}, Search: Search{shared}, Telegram: Telegram{shared}, Rules: Rules{shared},
 	}, nil
 }
 

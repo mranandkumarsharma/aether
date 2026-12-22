@@ -19,6 +19,7 @@ import (
 	"aether/internal/docs"
 	"aether/internal/execution"
 	"aether/internal/inference"
+	"aether/internal/rules"
 	"aether/internal/scheduler"
 	"aether/internal/security"
 	"aether/internal/storage/sqlite"
@@ -121,6 +122,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 		return g.Allow(a)
 	}
 	engine := execution.NewEngine(store, t.providers, runtime, t.limits)
+	engine.UseRules(&rules.Matcher{Store: store, Builtin: runtime.Builtin})
 	if err := engine.Recover(ctx); err != nil {
 		runtime.Close()
 		store.Close()

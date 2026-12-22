@@ -340,6 +340,10 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | `GET /v1/executions/{id}/tool-invocations` |                             | `200` `{tool_invocations}` |
 | `GET /v1/executions/{id}/approvals`  |                                   | `200` `{approvals}` |
 | `POST /v1/approvals/{id}/decision`   | `{decision: "approve" \| "deny"}` | `200` Approval      |
+
+An approval still pending after `aetherd -approval-expiry` (1 hour by
+default; 0 for ever) is denied by the daemon, as if the person had said no,
+and recorded in the audit log; a decision after that gives `409`.
 | `POST /v1/tool-invocations/{id}/reconcile` | `{outcome: "succeeded" \| "failed"}` | `200` Tool invocation |
 
 -   `name` is 1-64 letters, digits, `-` or `_`, and unique.
@@ -409,7 +413,7 @@ server's tool or an agent's Python tool, and a workflow's question, come with
 no buttons: they are answered on the page. A tap is checked against the
 paired chat, the message it was on, and what still waits, then decided as the
 page decides and recorded in the audit log with "(answered in Telegram)".
-Messages of things answered elsewhere are edited to say so.
+Messages of things answered elsewhere, or ended unanswered, are edited to say so.
 
 ## Chats
 

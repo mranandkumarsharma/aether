@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -40,6 +41,32 @@ type Approval struct {
 // Decide approves or denies a pending request and queues its execution.
 func (e *Engine) Decide(ctx context.Context, approvalID string, approve bool) (Approval, error) {
 	return e.store.Decide(ctx, approvalID, approve)
+}
+
+// ExpireApprovals denies the approvals left unanswered for longer than
+// after, as if the person had said no: the run goes on without the call. It
+// gives what it denied.
+func (e *Engine) ExpireApprovals(ctx context.Context, after time.Duration) ([]Approval, error) {
+	if after <= 0 {
+		return nil, nil
+	}
+	return e.store.ExpireApprovals(ctx, time.Now().Add(-after),
+		"no one answered within "+Wait(after)+", so it was not done")
+}
+
+// Wait says a length of time in words, such as 1 hour or 90 minutes.
+func Wait(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0 && d == time.Hour:
+		return "1 hour"
+	case d%time.Hour == 0:
+		return strconv.Itoa(int(d/time.Hour)) + " hours"
+	case d%time.Minute == 0 && d == time.Minute:
+		return "1 minute"
+	case d%time.Minute == 0:
+		return strconv.Itoa(int(d/time.Minute)) + " minutes"
+	}
+	return d.String()
 }
 
 // Reconcile records what a person found out about an UNKNOWN invocation. It

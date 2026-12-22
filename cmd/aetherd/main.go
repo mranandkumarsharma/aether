@@ -55,6 +55,7 @@ func main() {
 
 func run(log *slog.Logger) error {
 	maxConcurrent := flag.Int("max-concurrent", 3, "maximum executions running at once")
+	expireAfter := flag.Duration("approval-expiry", time.Hour, "deny an approval left unanswered this long; 0 to wait for ever")
 	notifyMe := flag.Bool("notify", false, "show a notification when something is waiting for you (macOS)")
 	localURL := flag.String("local", defaultLocal(), "address of an OpenAI-format model server on this Mac, such as Ollama's; empty for none")
 	limits := execution.DefaultLimits()
@@ -209,7 +210,7 @@ func run(log *slog.Logger) error {
 	others := &tenants{
 		ctx: ctx, home: cfg.Home, people: people, providers: providers, limits: limits, most: *maxConcurrent, log: log,
 		sessions: sessions, address: listener.Addr().String(), byName: map[string]*tenant{},
-		publicURL: cfg.PublicURL, tls: cfg.TLSCert != "", trail: trail, models: models,
+		publicURL: cfg.PublicURL, tls: cfg.TLSCert != "", trail: trail, models: models, expireAfter: *expireAfter,
 	}
 	defer others.close()
 	handlers := &api.Server{
@@ -244,6 +245,11 @@ func run(log *slog.Logger) error {
 	go func() {
 		defer close(indexDone)
 		index.Run(ctx)
+	}()
+	expireDone := make(chan struct{})
+	go func() {
+		defer close(expireDone)
+		expireApprovals(ctx, engine, sched.Wake, trail, accounts.Owner, *expireAfter, log)
 	}()
 	phoneDone := make(chan struct{})
 	go func() {
@@ -286,6 +292,7 @@ func run(log *slog.Logger) error {
 	<-flowsDone
 	<-attentionDone
 	<-phoneDone
+	<-expireDone
 	<-indexDone
 	return err
 }

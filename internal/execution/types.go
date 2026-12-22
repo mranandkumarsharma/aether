@@ -159,6 +159,9 @@ type Store interface {
 	// Decide atomically settles a pending approval, authorizes or denies its
 	// invocation, and queues the execution.
 	Decide(ctx context.Context, approvalID string, approve bool) (Approval, error)
+	// ExpireApprovals denies, with why, the approvals still pending that were
+	// asked for before a time.
+	ExpireApprovals(ctx context.Context, before time.Time, why string) ([]Approval, error)
 	// Reconcile atomically settles an UNKNOWN invocation, and queues the
 	// execution if it was waiting only for that.
 	Reconcile(ctx context.Context, invocationID string, succeeded bool) (ToolInvocation, error)

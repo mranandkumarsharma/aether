@@ -83,6 +83,56 @@ func (s *Executions) Decide(ctx context.Context, approvalID string, approve bool
 	var a execution.Approval
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var err error
+		a, err = decide(ctx, tx, approvalID, approve, "the user did not approve this")
+		return err
+	})
+	if err != nil {
+		return execution.Approval{}, err
+	}
+	return a, nil
+}
+
+// ExpireApprovals denies the approvals still pending that were asked for
+// before, as if the person had said no, and gives them.
+func (s *Executions) ExpireApprovals(ctx context.Context, before time.Time, why string) ([]execution.Approval, error) {
+	var out []execution.Approval
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM approvals WHERE state = ? AND created_at < ? ORDER BY created_at LIMIT 100`,
+			execution.ApprovalPending, before.UnixNano())
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			a, err := decide(ctx, tx, id, false, why)
+			if err != nil {
+				return err
+			}
+			out = append(out, a)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// decide approves or denies a pending approval within tx; why is what a
+// denial records.
+func decide(ctx context.Context, tx *sql.Tx, approvalID string, approve bool, why string) (execution.Approval, error) {
+	var a execution.Approval
+	err := func() error {
+		var err error
 		a, err = getApproval(tx.QueryRowContext(ctx,
 			`SELECT `+approvalColumns+` FROM approvals WHERE id = ?`, approvalID))
 		if err != nil {
@@ -94,7 +144,7 @@ func (s *Executions) Decide(ctx context.Context, approvalID string, approve bool
 		now := time.Now().UTC()
 		state, invocation, event, message := execution.ApprovalApproved, execution.InvocationAuthorized, execution.EventApprovalGranted, ""
 		if !approve {
-			state, invocation, event, message = execution.ApprovalDenied, execution.InvocationDenied, execution.EventApprovalDenied, "the user did not approve this"
+			state, invocation, event, message = execution.ApprovalDenied, execution.InvocationDenied, execution.EventApprovalDenied, why
 		}
 		a.State, a.DecidedAt = state, now
 		_, err = tx.ExecContext(ctx, `UPDATE approvals SET state = ?, decided_at = ? WHERE id = ?`,
@@ -124,11 +174,8 @@ func (s *Executions) Decide(ctx context.Context, approvalID string, approve bool
 			return fmt.Errorf("%w: tool invocation is no longer waiting", execution.ErrConflict)
 		}
 		return appendInvocationEvent(ctx, tx, a.ExecutionID, invocationEvents[invocation], a.InvocationID, a.ToolName, message, now)
-	})
-	if err != nil {
-		return execution.Approval{}, err
-	}
-	return a, nil
+	}()
+	return a, err
 }
 
 func (s *Executions) Reconcile(ctx context.Context, invocationID string, succeeded bool) (execution.ToolInvocation, error) {

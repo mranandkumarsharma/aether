@@ -724,8 +724,12 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
     have. The database is not encrypted; its folder is readable only by you.
 -   Two-step sign-in guards password sign-ins. `aether ui` on this Mac, and the
     command line through the local socket, sign the owner in without it.
--   Approvals do not expire. `notify` needs no approval, by design, so that
-    unattended workflows can use it.
+-   An approval left unanswered for an hour is denied, and the run goes on
+    without the call (`aetherd -approval-expiry`, 0 to wait for ever).
+    A workflow's approval and question steps wait as long as the step says,
+    and for ever if it says nothing.
+    `notify` needs no approval, by design, so that unattended workflows can
+    use it.
 -   **Text from outside** (a mail, a web page, an MCP server's or another
     program's reply, past runs) may hold instructions aimed at the agent. Once
     a run has read some, every call it makes asks you first, but for quiet

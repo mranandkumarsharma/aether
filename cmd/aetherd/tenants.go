@@ -45,6 +45,8 @@ type tenants struct {
 	publicURL string
 	tls       bool
 	trail     *audit.Log
+	// expireAfter is how long an approval may wait unanswered; 0 for ever.
+	expireAfter time.Duration
 
 	mu     sync.Mutex
 	byName map[string]*tenant
@@ -154,7 +156,8 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	}
 	work, stop := context.WithCancel(t.ctx)
 	one.stop = stop
-	for _, run := range []func(context.Context){sched.Run, flows.Run, index.Run} {
+	expire := func(ctx context.Context) { expireApprovals(ctx, engine, sched.Wake, t.trail, name, t.expireAfter, log) }
+	for _, run := range []func(context.Context){sched.Run, flows.Run, index.Run, expire} {
 		one.stopped.Add(1)
 		t.done.Add(1)
 		go func() {

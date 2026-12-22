@@ -327,3 +327,39 @@ func TestCrashAtEveryBoundaryNeverRepeatsAWrite(t *testing.T) {
 		t.Error("no crash led to an unknown outcome")
 	}
 }
+
+func TestAnUnansweredApprovalEndsAsADenial(t *testing.T) {
+	w := newWriter(t)
+	ctx := context.Background()
+	if got := w.run(t).State; got != execution.StateWaitingForApproval {
+		t.Fatalf("state = %s", got)
+	}
+	// Not yet: it was asked for just now.
+	if ended, err := w.engine.ExpireApprovals(ctx, time.Hour); err != nil || len(ended) != 0 {
+		t.Fatalf("ended %v, %v", ended, err)
+	}
+	// Zero means wait for ever.
+	if ended, _ := w.engine.ExpireApprovals(ctx, 0); len(ended) != 0 {
+		t.Fatalf("ended with 0: %v", ended)
+	}
+	time.Sleep(5 * time.Millisecond)
+	ended, err := w.engine.ExpireApprovals(ctx, time.Millisecond)
+	if err != nil || len(ended) != 1 || ended[0].State != execution.ApprovalDenied {
+		t.Fatalf("ended %v, %v", ended, err)
+	}
+	// The run goes on without the call, and nothing was written.
+	if got := w.run(t).State; got != execution.StateCompleted {
+		t.Fatalf("state = %s", got)
+	}
+	i := w.invocation(t)
+	if i.State != execution.InvocationDenied || !strings.Contains(i.Error, "no one answered within") || w.content() != "" {
+		t.Fatalf("invocation %s %q, content %q", i.State, i.Error, w.content())
+	}
+	// An answer after it ended changes nothing.
+	if _, err := w.engine.Decide(ctx, ended[0].ID, true); !errors.Is(err, execution.ErrConflict) {
+		t.Fatalf("late answer: %v", err)
+	}
+	if execution.Wait(time.Hour) != "1 hour" || execution.Wait(90*time.Minute) != "90 minutes" || execution.Wait(2*time.Hour) != "2 hours" {
+		t.Error("wait words")
+	}
+}

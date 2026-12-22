@@ -269,7 +269,7 @@ func TestAWaitingItemIsSentOnceAndAnsweredFromThePhone(t *testing.T) {
 	f.pending = f.pending[1:]
 	f.relay(t)
 	calls = f.bot.took()
-	if len(calls) != 1 || calls[0].method != "editMessageText" || calls[0].body["text"] != "Write the file notes/plan.md\n\nAnswered on the page." {
+	if len(calls) != 1 || calls[0].method != "editMessageText" || calls[0].body["text"] != "Write the file notes/plan.md\n\nNo longer waiting: answered on the page, or ended unanswered." {
 		t.Fatalf("calls %v", calls)
 	}
 	if open, _ := f.store.OpenTelegram(ctx); len(open) != 1 || open[0].Key != "approval:a2" {

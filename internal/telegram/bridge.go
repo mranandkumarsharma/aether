@@ -329,7 +329,7 @@ func (b *Bridge) Relay(ctx context.Context) error {
 	}
 	for _, s := range open {
 		if !waiting[s.Key] {
-			if err := b.close(ctx, chat, s, "Answered on the page."); err != nil {
+			if err := b.close(ctx, chat, s, "No longer waiting: answered on the page, or ended unanswered."); err != nil {
 				failures = append(failures, err)
 			}
 		}

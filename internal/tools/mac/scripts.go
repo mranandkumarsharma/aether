@@ -186,3 +186,25 @@ var readMail = with(fmtdate,
 	"end tell",
 	"return head & linefeed & c",
 	"end run")
+
+// sendMail: subject, body, addresses one per line, then copies one per line.
+// It prints ok once Mail has taken the message to send.
+var sendMail = []string{
+	"on run argv",
+	"tell application \"Mail\"",
+	"set m to make new outgoing message with properties {subject:(item 1 of argv), content:(item 2 of argv), visible:false}",
+	"tell m",
+	"repeat with a in paragraphs of (item 3 of argv)",
+	"make new to recipient at end of to recipients with properties {address:(a as text)}",
+	"end repeat",
+	"if (item 4 of argv) is not \"\" then",
+	"repeat with a in paragraphs of (item 4 of argv)",
+	"make new cc recipient at end of cc recipients with properties {address:(a as text)}",
+	"end repeat",
+	"end if",
+	"end tell",
+	"if send m then return \"ok\"",
+	"end tell",
+	"return \"not sent\"",
+	"end run",
+}

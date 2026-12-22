@@ -244,6 +244,51 @@ func TestAMessagesTextIsMarkedAsFromOutside(t *testing.T) {
 	}
 }
 
+func TestASentMailIsExactlyWhatWasApproved(t *testing.T) {
+	args := toolkit.Args{"to": "ana@x.org, bo@x.org", "cc": "cy@x.org", "subject": "Lunch", "body": "Friday?\n\"& quit\"\n— A"}
+	f := &fake{reply: "ok"}
+	tl := tool(t, f, "mail_send")
+	summary, pre, err := tl.Preview(agent.Agent{}, args)
+	if err != nil || pre == "" {
+		t.Fatal(pre, err)
+	}
+	want := "Send an email. Once sent it cannot be taken back.\nTo: ana@x.org, bo@x.org\nCc: cy@x.org\nSubject: Lunch\n\nFriday?\n\"& quit\"\n— A"
+	if summary != want {
+		t.Errorf("summary\n%s\nwant\n%s", summary, want)
+	}
+	if f.program != "" {
+		t.Fatal("showing what will be sent ran something")
+	}
+	out, err := call(t, f, "mail_send", args)
+	if err != nil || out != `Sent "Lunch" to ana@x.org, bo@x.org, cy@x.org.` {
+		t.Fatalf("%q %v", out, err)
+	}
+	if got := f.given(); !slices.Equal(got, []string{"Lunch", "Friday?\n\"& quit\"\n— A", "ana@x.org\nbo@x.org", "cy@x.org"}) {
+		t.Errorf("given %q", got)
+	}
+	for _, a := range f.args[:slices.Index(f.args, "--")] {
+		if strings.Contains(a, "quit") || strings.Contains(a, "ana@") {
+			t.Errorf("the message is in the script: %s", a)
+		}
+	}
+	// Mail did not take it.
+	if _, err := call(t, &fake{reply: "not sent"}, "mail_send", args); err == nil {
+		t.Error("no error when Mail did not send")
+	}
+	for _, bad := range []toolkit.Args{
+		{"to": "", "subject": "s", "body": "b"},
+		{"to": "ana", "subject": "s", "body": "b"},
+		{"to": "a@x.org", "cc": "Bo <bo@x.org>", "subject": "s", "body": "b"},
+		{"to": "a@x.org", "subject": "", "body": "b"},
+		{"to": "a@x.org", "subject": "s", "body": strings.Repeat("b", maxText+1)},
+		{"to": strings.Repeat("a@x.org,", 15), "cc": strings.Repeat("c@x.org,", 6), "subject": "s", "body": "b"},
+	} {
+		if _, _, err := tl.Preview(agent.Agent{}, bad); err == nil {
+			t.Errorf("%v: no error", bad)
+		}
+	}
+}
+
 // TestScriptsCompile checks every script with osacompile, which reads the
 // apps' dictionaries without running anything. Set AETHER_MAC_APPS=1.
 func TestScriptsCompile(t *testing.T) {
@@ -252,7 +297,7 @@ func TestScriptsCompile(t *testing.T) {
 	}
 	for name, lines := range map[string][]string{"addReminder": addReminder, "listReminders": listReminders,
 		"addEvent": addEvent, "listEvents": listEvents, "addNote": addNote, "draftMail": draftMail,
-		"listMail": listMail, "readMail": readMail} {
+		"listMail": listMail, "readMail": readMail, "sendMail": sendMail} {
 		args := []string{"-o", filepath.Join(t.TempDir(), name+".scpt")}
 		for _, l := range lines {
 			args = append(args, "-e", l)

@@ -30,7 +30,7 @@ import (
 // Names of the tools. Only admins' agents may have them: they act on this
 // Mac's own apps.
 var Names = []string{"reminders_add", "reminders_list", "calendar_add", "calendar_list", "notes_add", "mail_draft",
-	"mail_list", "mail_read", "clipboard_copy", "open_link", "speak"}
+	"mail_send", "mail_list", "mail_read", "clipboard_copy", "open_link", "speak"}
 
 // Run runs a program with arguments and returns what it printed. It is a
 // parameter so that tests run nothing.
@@ -222,17 +222,9 @@ func Tools(run Run) []toolkit.Tool {
 				return "Open an email draft to " + str(args, "to") + ": " + str(args, "subject") + "\n\n" + str(args, "body"), nil
 			},
 			func(ctx context.Context, args toolkit.Args) (string, error) {
-				var to []string
-				for _, a := range strings.Split(str(args, "to"), ",") {
-					if a = strings.TrimSpace(a); a != "" {
-						if !strings.Contains(a, "@") || strings.ContainsAny(a, " \n\t<>") {
-							return "", fmt.Errorf("%q is not an email address", a)
-						}
-						to = append(to, a)
-					}
-				}
-				if len(to) == 0 || len(to) > 20 {
-					return "", errors.New("give from 1 to 20 addresses")
+				to, err := addresses(str(args, "to"), true)
+				if err != nil {
+					return "", err
 				}
 				subject, err := text(args, "subject", maxTitle, true)
 				if err != nil {
@@ -246,6 +238,38 @@ func Tools(run Run) []toolkit.Tool {
 					return "", err
 				}
 				return "Opened a draft to " + strings.Join(to, ", ") + " in Mail. It is not sent.", nil
+			}),
+		change("mail_send", "Send an email from Mail. The person approves the exact message first; once sent it cannot be taken back.",
+			[]toolkit.Param{
+				{Name: "to", Kind: "string", Required: true, Description: "Addresses, separated by commas."},
+				{Name: "cc", Kind: "string", Description: "Addresses to copy, separated by commas."},
+				{Name: "subject", Kind: "string", Required: true, Description: "The subject."},
+				{Name: "body", Kind: "string", Required: true, Description: "The message."},
+			},
+			func(args toolkit.Args) (string, error) {
+				m, err := outgoing(args)
+				if err != nil {
+					return "", err
+				}
+				s := "Send an email. Once sent it cannot be taken back.\nTo: " + strings.Join(m.to, ", ")
+				if len(m.cc) > 0 {
+					s += "\nCc: " + strings.Join(m.cc, ", ")
+				}
+				return s + "\nSubject: " + m.subject + "\n\n" + m.body, nil
+			},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				m, err := outgoing(args)
+				if err != nil {
+					return "", err
+				}
+				out, err := osascript(ctx, run, sendMail, m.subject, m.body, strings.Join(m.to, "\n"), strings.Join(m.cc, "\n"))
+				if err != nil {
+					return "", err
+				}
+				if out != "ok" {
+					return "", errors.New("mail did not send the message: is an account set up in Mail?")
+				}
+				return "Sent " + strconv.Quote(m.subject) + " to " + strings.Join(append(m.to, m.cc...), ", ") + ".", nil
 			}),
 		read("mail_list", "List mail in Mail's inbox, newest first: sender, subject, when, and whether it is read. Give words to look for in the sender or subject to search. Use mail_read for a message's text.",
 			[]toolkit.Param{
@@ -397,6 +421,50 @@ func text(args toolkit.Args, name string, max int, required bool) (string, error
 		return "", fmt.Errorf("%s is longer than %d characters", name, max)
 	}
 	return s, nil
+}
+
+// addresses reads email addresses separated by commas: from 1 to 20, or none
+// if they are not required.
+func addresses(s string, required bool) ([]string, error) {
+	var out []string
+	for _, a := range strings.Split(s, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			if !strings.Contains(a, "@") || strings.ContainsAny(a, " \n\t<>\"") {
+				return nil, fmt.Errorf("%q is not an email address", a)
+			}
+			out = append(out, a)
+		}
+	}
+	if len(out) > 20 || (required && len(out) == 0) {
+		return nil, errors.New("give from 1 to 20 addresses")
+	}
+	return out, nil
+}
+
+type message struct {
+	to, cc        []string
+	subject, body string
+}
+
+// outgoing reads a message to send. What is approved and what is sent are
+// read the same way, so they are the same.
+func outgoing(args toolkit.Args) (message, error) {
+	var m message
+	var err error
+	if m.to, err = addresses(str(args, "to"), true); err != nil {
+		return m, err
+	}
+	if m.cc, err = addresses(str(args, "cc"), false); err != nil {
+		return m, err
+	}
+	if len(m.to)+len(m.cc) > 20 {
+		return m, errors.New("give at most 20 addresses in all")
+	}
+	if m.subject, err = text(args, "subject", maxTitle, true); err != nil {
+		return m, err
+	}
+	m.body, err = text(args, "body", maxText, true)
+	return m, err
 }
 
 // number reads a whole number from min to max; def if it is omitted.

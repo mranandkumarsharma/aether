@@ -461,8 +461,9 @@ step), and `{{vars.NAME}}`.
     for is not your request. Adding or changing anything asks first. macOS asks once
     for each app whether Aether may control it. `{{now}}` gives the date and
     time, for words such as "tomorrow at 1 pm". Templates on the Workflows page
-    use them: a brief of your day, a message turned into reminders, a plan put
-    in your calendar, and a reply drafted in Mail.
+    use them: a brief of your day, a morning brief with unread mail and free
+    time, a message turned into reminders, a plan put in your calendar, and a
+    reply drafted in Mail.
 -   A **parallel** step runs several saved workflows at once and waits for
     all of them; if one fails, the others are stopped.
 -   A **code** step (Run code, admins only) runs a short Python program on its

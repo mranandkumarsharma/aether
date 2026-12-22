@@ -39,7 +39,7 @@ AGENTS = {
     "noter": lambda work: {"model": "fake:call-remember", "tools": ["remember"]},
     # The Mac's apps; under test the daemon runs none of them.
     "helper": lambda work: {"model": "fake:echo", "tools": ["reminders_add", "reminders_list", "calendar_add", "calendar_list",
-                                                           "notes_add", "mail_draft", "clipboard_copy", "open_link", "speak", "notify"]},
+                                                           "calendar_free", "mail_list", "notes_add", "mail_draft", "clipboard_copy", "open_link", "speak", "notify"]},
 }
 
 SECTIONS = []
@@ -509,10 +509,10 @@ def section_12(t):
 def templates(t):
     t.agents("echoer", "helper")
     page, base = t.page, t.base
-    for i in range(10):
+    for i in range(11):
         page.goto(base + "#workflows")
         cards = page.locator(".tcard")
-        expect(cards).to_have_count(10)
+        expect(cards).to_have_count(11)
         cards.nth(i).click()
         expect(page.get_by_text("From the template")).to_be_visible()
         page.get_by_role("button", name="Save workflow").click()
@@ -520,8 +520,8 @@ def templates(t):
         saved = t.api("/v1/workflows")["workflows"]
         assert len(saved) == 1 and all(s.get("agent") in (None, "echoer", "helper") for s in saved[0]["steps"]), saved
         assert not any(tr.get("enabled") for tr in saved[0]["triggers"]), saved
-        if saved[0]["name"] == "day-brief":
-            assert saved[0]["triggers"][0]["missed"] == "skip", saved
+        if saved[0]["name"] in ("day-brief", "mail-brief"):
+            assert saved[0]["triggers"][0].get("missed") == "skip", saved
         page.get_by_role("button", name="Delete", exact=True).click()
         expect(page).to_have_url(base + "#workflows")
 

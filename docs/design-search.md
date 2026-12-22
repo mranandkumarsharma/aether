@@ -1,6 +1,6 @@
 # Design: searching your files (vector and keyword index)
 
-Status: proposed, 2026-12-22. Not built yet.
+Status: designed, decisions agreed 2026-12-22. Not built yet.
 
 ## 1. What it is for
 
@@ -545,11 +545,9 @@ estimate before you start.
     eval shows a real gain.
 -   Search across accounts' shared folders, if accounts ever share any.
 
-## 14. Decisions for the owner
+## 14. Decisions (the owner agreed, 2026-12-22)
 
-1.  **Default embedder:** local only (Ollama), with Gemini allowed per source
-    by an admin (recommended), or local only, always?
-2.  **Members:** may members create indexes inside their granted folders
-    (recommended), or admins only?
-3.  **Memory cap:** 512 MB per account for the in-memory index (recommended),
-    or another figure?
+1.  **Default embedder:** a local model (Ollama). An admin may choose Gemini
+    for a folder, with a warning that its text then leaves the Mac.
+2.  **Members** may index folders inside what an admin granted them.
+3.  **Memory cap:** 512 MB per account for the in-memory index.

@@ -298,6 +298,28 @@ Process separation is useful, but is not a complete sandbox. Container
 isolation can be evaluated later with explicit mount and network
 policies.
 
+### 6.10 Built since v0.1 (2026-12-22)
+
+This document is the original design. Larger parts built later have their own
+documents:
+
+-   **Workflows:** `docs/design-workflows.md`, the 6-WORKFLOW-ENGINE notes in
+    the interview docs, and `internal/workflow`.
+    -   **State:** an interpreter state per run (a stack of frames, variables,
+        one cursor per lane), moved in one optimistic transaction per step.
+    -   **Due times:** the runner reads only runs that are due (`due_at`, set in
+        the transaction of whatever moves a run on), with a one-minute sweep
+        as a safety net.
+-   **File search:** `docs/design-search.md` and `internal/search`. Keyword
+    search (FTS5) and embeddings, joined by Reciprocal Rank Fusion. Vectors are
+    int8 in memory, scanned exactly up to 20,000 passages and kept in an HNSW
+    graph above that.
+-   **Replay:** `internal/replay`. A finished execution becomes a test case
+    and replays with recorded answers and tool results, in a database it is
+    given.
+-   **Accounts:** a database and workers per account (`cmd/aetherd/tenants.go`).
+    Allow-listed routes reach across (`internal/api/across.go`).
+
 ## 7. Execution state model
 
 Suggested states:

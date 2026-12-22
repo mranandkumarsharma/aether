@@ -20,6 +20,21 @@ to download or operate a large model to use Aether.
 **Short proposition: The model thinks. Aether manages what happens
 next.**
 
+### What exists now (2026-12-22)
+
+-   **Agents:** chats with tools that ask before changing anything,
+    workflows (branches, loops, lanes, approvals, questions, timers, webhooks,
+    folder and web page watches), and search over your own files by words and
+    meaning.
+-   **Running it:** accounts with two-step sign-in and an audit log,
+    replayable test cases from real runs, and evaluations (`aether eval`,
+    `aether eval search`).
+-   **Interfaces:** a web page, a CLI and a Python SDK.
+-   **Not yet:** an installer, a run against real models for quality, and a
+    security review by a person.
+
+The README's "Current limitations" is the honest list.
+
 ## 2. The problem
 
 Building a demo agent is relatively easy. Operating an agent reliably is

@@ -23,7 +23,10 @@ Core product decisions:
     infrastructure.
 
 Read `docs/architecture.md` before making architectural changes. Read
-`docs/product.md` to understand product goals and scope.
+`docs/product.md` to understand product goals and scope. Design docs for the
+larger parts: `docs/design-workflows.md` (the workflow engine, lanes, due
+times), `docs/design-search.md` (file search: words, meaning, HNSW), and
+`contracts/api.md` for every route, including the cross-account ones.
 
 ## 2. Engineering principles
 
@@ -97,6 +100,21 @@ dependency direction. `docs/modules.md` maps the packages, and
 -   Process isolation and containers are not automatically complete
     security boundaries.
 
+Rules added with later features:
+
+-   **File search** never indexes files that may hold secrets, hidden files,
+    or Aether's own data (`internal/search/files.go`), and filters every search
+    by the folders the calling agent may read, at search time.
+-   **A folder's text goes to a cloud embedding model** only when an admin
+    chooses one; it is recorded in the audit log.
+-   **Across accounts,** only the allow-listed routes in `internal/api/across.go`
+    are served, and who may answer a step is decided in one place
+    (`api.MayAnswer`), inside the handlers.
+-   **A replay runs nothing:** its tools return recorded results and refuse any
+    call the recorded run did not make (`internal/replay`).
+-   **A web page watch** is approved once for its whole bound (address, how
+    often, how long); `web_fetch` itself still asks every time.
+
 If a task weakens a security boundary, stop and explain the risk before
 implementing it.
 
@@ -146,6 +164,21 @@ For every behavior change:
 -   Test cancellation and timeout behavior for blocking operations.
 -   Test restart recovery for changes to durable execution.
 -   Add regression tests for fixed bugs.
+
+Aether's own test tools:
+
+-   **Test models only.** `AETHER_TEST_MODELS=1` gives `fake:*` models,
+    including `fake:embed` for search; tests never call Groq, Gemini or Ollama.
+-   **The page test** (`tests/browser/page_test.py`) drives every screen against
+    a temporary daemon; add a section for any change to the page.
+-   **Saved replay cases** in `internal/replay/testdata/cases` guard the agent
+    loop; `go test ./internal/replay -make-cases` records them again.
+-   **`TestLoad`** in `internal/workflow` fails if the runner reads more than two
+    runs per step. **`TestARunSurvivesTheRunnerDyingAtEveryMove`** kills the
+    runner at every move.
+-   **Slow tests shrink under `-race`** (`internal/search/race_on_test.go`), so
+    CI stays quick; run them bigger with their flags, such as `-hnsw-size
+    100000`.
 
 Before marking work complete, run the relevant formatters, linters, and
 tests. If a command cannot be run, state that clearly rather than

@@ -32,6 +32,26 @@ partial clone's remote, and MCP errors could echo secrets.
 servers, which can run programs. It is off by default and was **not** part of
 the review above.
 
+Also added since, and **not reviewed by a person** (2026-12-22):
+
+-   **Across accounts:**
+    -   `/v1/accounts/{account}/...` lets admins reach another account's
+        workflows; it is an allow-list of routes.
+    -   `/v1/asked` lets a named person answer a step and see only the
+        question; it serves only decision and answer.
+    -   Both are checked by `api.MayAnswer`, and audited.
+-   **File search:**
+    -   An index of chosen folders lives in each account's database, and graph
+        files sit beside it.
+    -   Secrets and hidden files are never indexed, and searches are filtered
+        by the agent's folders at search time.
+    -   A cloud embedding model (Gemini) sends a folder's text to Google; only
+        admins may choose one, and it is audited.
+-   **Web page watches:** one approval covers a bounded watch, with the agent's
+    sites and public addresses only.
+-   **Replay:** runs a case in a throwaway database with recorded tool results.
+    `POST /v1/replay` with a model does call that model.
+
 ## Not fixed: limits to know
 
 -   Commands, Python tools, and MCP servers run in a macOS sandbox

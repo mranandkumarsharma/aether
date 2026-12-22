@@ -24,6 +24,27 @@ The page's forms are already filled in. On first start it creates
 `new_folder_skills` and `new_folder_commands` beside it. Existing folders are
 left alone.
 
+## Install
+
+With Homebrew, built from source (Go is fetched for the build):
+
+```bash
+brew tap mranandkumarsharma/aether https://github.com/mranandkumarsharma/aether
+brew install --HEAD mranandkumarsharma/aether/aether
+aether service install      # runs in the background, started at login
+aether ui -admin            # opens the web page
+```
+
+After `brew upgrade --fetch-HEAD aether`, run `aether service install` again
+to restart it; `aether doctor` says when the daemon running is an older build.
+`aether version` names the build. From a clone, `./scripts/start.sh` builds and
+starts it as below.
+
+A release archive for Apple and Intel Macs is made with
+`scripts/release.sh 0.4.0` (into `dist/`, with its SHA-256; it is not signed or
+notarized). `scripts/fresh-check.sh [BIN_FOLDER]` checks a first run as on a
+fresh Mac: a new home and data folder, no keys, the stand-in test model.
+
 ## Requirements
 
 macOS only, with Go 1.27 or later. The Python SDK needs Python

@@ -446,7 +446,9 @@ step), and `{{vars.NAME}}`.
     to a time you set. An **after** trigger starts a workflow when another one
     is done (or fails), with its last answer as the input.
 -   **Your Mac** steps work with the Mac's own apps: add a reminder or a
-    calendar event, read your reminders or calendar, make a note, draft an email
+    calendar event, read your reminders or calendar, change or delete an event
+    (shown as it is, and refused if it changed since you approved; not
+    repeating events), find free time on a day, make a note, draft an email
     in Mail (never sent by itself), send an email (each one shown to you,
     exactly, and approved first), list and read the mail in Mail's inbox,
     copy to the clipboard, open a link or app, and say text aloud. A mail's

@@ -87,7 +87,8 @@ var addEvent = with(mkdate,
 	"end run")
 
 // listEvents: a number of days from today. One line each: start, end time,
-// title, calendar; the tool sorts them. Events that repeat show only
+// title, calendar, and the event's id for calendar_update and
+// calendar_delete; the tool sorts them. Events that repeat show only
 // when an occurrence of theirs is stored in that range.
 var listEvents = with(append(append([]string{}, mkdate...), fmtdate...),
 	"on run argv",
@@ -98,7 +99,7 @@ var listEvents = with(append(append([]string{}, mkdate...), fmtdate...),
 	"tell application \"Calendar\"",
 	"repeat with c in calendars",
 	"repeat with ev in (every event of c whose start date ≥ s and start date < e)",
-	"set end of out to my fmtdate(start date of ev) & \"–\" & text -5 thru -1 of my fmtdate(end date of ev) & \"  \" & (summary of ev) & \" (\" & (name of c) & \")\"",
+	"set end of out to my fmtdate(start date of ev) & \"–\" & text -5 thru -1 of my fmtdate(end date of ev) & \"  \" & (summary of ev) & \" (\" & (name of c) & \") [id \" & (uid of ev) & \"]\"",
 	"end repeat",
 	"end repeat",
 	"end tell",
@@ -208,3 +209,90 @@ var sendMail = []string{
 	"return \"not sent\"",
 	"end run",
 }
+
+// findEvent: an event's id. Fields split by character 31: calendar, title,
+// start, end, repeats (1 or 0), all day (1 or 0). Empty if there is none.
+var findEvent = with(fmtdate,
+	"on run argv",
+	"set fs to character id 31",
+	"tell application \"Calendar\"",
+	"repeat with c in calendars",
+	"set es to (every event of c whose uid is (item 1 of argv))",
+	"if (count of es) > 0 then",
+	"set ev to item 1 of es",
+	"set r to \"0\"",
+	"if recurrence of ev is not missing value and recurrence of ev is not \"\" then set r to \"1\"",
+	"set d to \"0\"",
+	"if allday event of ev then set d to \"1\"",
+	"return (name of c) & fs & (summary of ev) & fs & my fmtdate(start date of ev) & fs & my fmtdate(end date of ev) & fs & r & fs & d",
+	"end if",
+	"end repeat",
+	"end tell",
+	"return \"\"",
+	"end run")
+
+// updateEvent: id, title, notes, keep notes (1 or 0), then the start's and
+// end's parts. A later start moves the end first, so the event is never
+// left ending before it starts.
+var updateEvent = with(mkdate,
+	"on run argv",
+	"set s to mkdate(item 5 of argv, item 6 of argv, item 7 of argv, item 8 of argv, item 9 of argv)",
+	"set e to mkdate(item 10 of argv, item 11 of argv, item 12 of argv, item 13 of argv, item 14 of argv)",
+	"tell application \"Calendar\"",
+	"repeat with c in calendars",
+	"set es to (every event of c whose uid is (item 1 of argv))",
+	"if (count of es) > 0 then",
+	"set ev to item 1 of es",
+	"if s ≥ (end date of ev) then",
+	"set end date of ev to e",
+	"set start date of ev to s",
+	"else",
+	"set start date of ev to s",
+	"set end date of ev to e",
+	"end if",
+	"set summary of ev to (item 2 of argv)",
+	"if (item 4 of argv) is \"0\" then set description of ev to (item 3 of argv)",
+	"return \"ok\"",
+	"end if",
+	"end repeat",
+	"end tell",
+	"return \"\"",
+	"end run")
+
+// deleteEvent: an event's id.
+var deleteEvent = []string{
+	"on run argv",
+	"tell application \"Calendar\"",
+	"repeat with c in calendars",
+	"set es to (every event of c whose uid is (item 1 of argv))",
+	"if (count of es) > 0 then",
+	"delete (item 1 of es)",
+	"return \"ok\"",
+	"end if",
+	"end repeat",
+	"end tell",
+	"return \"\"",
+	"end run",
+}
+
+// dayEvents: a day's year, month and day. Records split by character 30,
+// fields by 31: start, end, all day (1 or 0), for every event that overlaps
+// the day.
+var dayEvents = with(append(append([]string{}, mkdate...), fmtdate...),
+	"on run argv",
+	"set s to mkdate(item 1 of argv, item 2 of argv, item 3 of argv, 0, 0)",
+	"set e to s + 1 * days",
+	"set fs to character id 31",
+	"set out to {}",
+	"tell application \"Calendar\"",
+	"repeat with c in calendars",
+	"repeat with ev in (every event of c whose start date < e and end date > s)",
+	"set d to \"0\"",
+	"if allday event of ev then set d to \"1\"",
+	"set end of out to my fmtdate(start date of ev) & fs & my fmtdate(end date of ev) & fs & d",
+	"end repeat",
+	"end repeat",
+	"end tell",
+	"set AppleScript's text item delimiters to (character id 30)",
+	"return out as text",
+	"end run")

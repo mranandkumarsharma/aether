@@ -42,7 +42,7 @@ const ABILITIES = [
   { key: "git", label: "See git history", hint: "Commits and changes", tools: ["git_log", "git_show"] },
   { key: "command", label: "Run a command", hint: "Asks you first", tools: ["run_command"] },
   { key: "skills", label: "Use skills", hint: "Your instructions", tools: ["load_skill"] },
-  { key: "apple", label: "Reminders & Calendar", hint: "Reads them; adds only after asking", tools: ["reminders_add", "reminders_list", "calendar_add", "calendar_list"] },
+  { key: "apple", label: "Reminders & Calendar", hint: "Reads them; adds, changes or deletes only after asking", tools: ["reminders_add", "reminders_list", "calendar_add", "calendar_list", "calendar_update", "calendar_delete", "calendar_free"] },
   { key: "notesmail", label: "Notes & Mail drafts", hint: "Asks first; mail is never sent by itself", tools: ["notes_add", "mail_draft"] },
   { key: "mailsend", label: "Send mail", hint: "Each email is shown to you, exactly, before it is sent", tools: ["mail_send"] },
   { key: "mailread", label: "Read mail", hint: "Lists and reads the inbox; what a mail says is not your request", tools: ["mail_list", "mail_read"] },

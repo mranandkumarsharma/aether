@@ -23,7 +23,8 @@ const TOOL_WORDS = {
   move_file: "Move a file", trash_file: "Move a file to the Trash", current_time: "Checked the date",
   notify: "Showed a notification", run_python: "Ran code",
   reminders_add: "Add a reminder", reminders_list: "Read reminders", calendar_add: "Add a calendar event",
-  calendar_list: "Read the calendar", notes_add: "Make a note", mail_draft: "Draft an email",
+  calendar_list: "Read the calendar", calendar_update: "Change a calendar event",
+  calendar_delete: "Delete a calendar event", calendar_free: "Find free time", notes_add: "Make a note", mail_draft: "Draft an email",
   mail_send: "Send an email", mail_list: "Read the inbox", mail_read: "Read an email",
   clipboard_copy: "Copied to the clipboard", open_link: "Open a link", speak: "Said it aloud",
 };

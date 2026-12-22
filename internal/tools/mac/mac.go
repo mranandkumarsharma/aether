@@ -29,7 +29,8 @@ import (
 
 // Names of the tools. Only admins' agents may have them: they act on this
 // Mac's own apps.
-var Names = []string{"reminders_add", "reminders_list", "calendar_add", "calendar_list", "notes_add", "mail_draft",
+var Names = []string{"reminders_add", "reminders_list", "calendar_add", "calendar_list", "calendar_update",
+	"calendar_delete", "calendar_free", "notes_add", "mail_draft",
 	"mail_send", "mail_list", "mail_read", "clipboard_copy", "open_link", "speak"}
 
 // Run runs a program with arguments and returns what it printed. It is a
@@ -185,6 +186,99 @@ func Tools(run Run) []toolkit.Tool {
 					return "Nothing on the calendar.", nil
 				}
 				return out, nil
+			}),
+		eventTool(run, "calendar_update", "Change an event in the Calendar app: its title, times or notes. Give the id calendar_list shows; what is not given stays.",
+			[]toolkit.Param{
+				{Name: "id", Kind: "string", Required: true, Description: "The event's id, from calendar_list."},
+				{Name: "title", Kind: "string", Description: "A new title."},
+				{Name: "start", Kind: "string", Description: "A new start, such as 2026-12-22 14:00. The event keeps its length if no end is given."},
+				{Name: "end", Kind: "string", Description: "A new end."},
+				{Name: "notes", Kind: "string", Description: "New notes, in place of the old."},
+			},
+			func(ev event, args toolkit.Args) (string, error) {
+				ch, err := changed(ev, args, now())
+				if err != nil {
+					return "", err
+				}
+				s := "Change the event " + ev.describe() + ":"
+				if ch.title != ev.title {
+					s += "\ntitle: " + ch.title
+				}
+				if !ch.start.Equal(ev.start) || !ch.end.Equal(ev.end) {
+					s += "\ntime: " + span(ch.start, ch.end)
+				}
+				if ch.notesGiven {
+					s += "\nnotes: " + ch.notes
+				}
+				return s, nil
+			},
+			func(ctx context.Context, ev event, args toolkit.Args) (string, error) {
+				ch, err := changed(ev, args, now())
+				if err != nil {
+					return "", err
+				}
+				keep := flag(!ch.notesGiven)
+				argv := append([]string{ev.id, ch.title, ch.notes, keep}, parts(ch.start)...)
+				out, err := osascript(ctx, run, updateEvent, append(argv, parts(ch.end)...)...)
+				if err != nil {
+					return "", err
+				}
+				if out != "ok" {
+					return "", errors.New("the event is gone")
+				}
+				return "Changed the event to " + strconv.Quote(ch.title) + ", " + span(ch.start, ch.end) + ".", nil
+			}),
+		eventTool(run, "calendar_delete", "Delete an event from the Calendar app. Give the id calendar_list shows.",
+			[]toolkit.Param{{Name: "id", Kind: "string", Required: true, Description: "The event's id, from calendar_list."}},
+			func(ev event, _ toolkit.Args) (string, error) {
+				return "Delete the event " + ev.describe() + ".", nil
+			},
+			func(ctx context.Context, ev event, _ toolkit.Args) (string, error) {
+				out, err := osascript(ctx, run, deleteEvent, ev.id)
+				if err != nil {
+					return "", err
+				}
+				if out != "ok" {
+					return "", errors.New("the event is gone")
+				}
+				return "Deleted the event " + ev.describe() + ".", nil
+			}),
+		read("calendar_free", "Find free time on one day of the calendar, between two times, such as to suggest a meeting.",
+			[]toolkit.Param{
+				{Name: "day", Kind: "string", Description: "The day, such as 2026-12-22, today or tomorrow. Today if omitted."},
+				{Name: "from", Kind: "string", Description: "The earliest time, such as 9:00. 9:00 if omitted."},
+				{Name: "to", Kind: "string", Description: "The latest time, such as 18:00. 18:00 if omitted."},
+				{Name: "minutes", Kind: "integer", Description: "The shortest free time worth giving, from 5 to 480 minutes. 30 if omitted."},
+			},
+			func(ctx context.Context, args toolkit.Args) (string, error) {
+				day := str(args, "day")
+				if day == "" {
+					day = "today"
+				}
+				d, _, err := when(day, now())
+				if err != nil {
+					return "", err
+				}
+				from, err := clockOn(d, str(args, "from"), "9:00")
+				if err != nil {
+					return "", err
+				}
+				to, err := clockOn(d, str(args, "to"), "18:00")
+				if err != nil {
+					return "", err
+				}
+				if !to.After(from) {
+					return "", errors.New("to must be after from")
+				}
+				minutes, err := number(args, "minutes", 30, 5, 480)
+				if err != nil {
+					return "", err
+				}
+				out, err := osascript(ctx, run, dayEvents, strconv.Itoa(d.Year()), strconv.Itoa(int(d.Month())), strconv.Itoa(d.Day()))
+				if err != nil {
+					return "", err
+				}
+				return freeTime(out, from, to, time.Duration(minutes)*time.Minute)
 			}),
 		change("notes_add", "Make a note in the Notes app.",
 			[]toolkit.Param{

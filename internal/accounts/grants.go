@@ -158,5 +158,6 @@ func (s *Store) SetGrants(ctx context.Context, name string, g Grants) error {
 
 // macTools act on this Mac's own apps; the accounts package does not import
 // the tools, so their names are kept here too (a test checks they match).
-var macTools = []string{"reminders_add", "reminders_list", "calendar_add", "calendar_list", "notes_add", "mail_draft",
+var macTools = []string{"reminders_add", "reminders_list", "calendar_add", "calendar_list", "calendar_update",
+	"calendar_delete", "calendar_free", "notes_add", "mail_draft",
 	"mail_send", "mail_list", "mail_read", "clipboard_copy", "open_link", "speak"}

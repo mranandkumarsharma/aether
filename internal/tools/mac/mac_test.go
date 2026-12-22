@@ -52,7 +52,8 @@ func call(t *testing.T, f *fake, name string, args toolkit.Args) (string, error)
 
 func TestEveryToolIsNamedAndChangesAsk(t *testing.T) {
 	var names []string
-	for _, tl := range Tools((&fake{}).run) {
+	// An event to find, for the tools that look one up before asking.
+	for _, tl := range Tools((&fake{reply: anEvent}).run) {
 		names = append(names, tl.Name)
 		changes := !tl.ReadOnly
 		if changes != (tl.Preview != nil) {
@@ -60,7 +61,7 @@ func TestEveryToolIsNamedAndChangesAsk(t *testing.T) {
 		}
 		// An approval holds a precondition; the runtime refuses a call without.
 		if tl.Preview != nil {
-			if _, pre, _ := tl.Preview(agent.Agent{}, toolkit.Args{"title": "x", "url": "https://a.b"}); pre == "" {
+			if _, pre, _ := tl.Preview(agent.Agent{}, toolkit.Args{"title": "x", "url": "https://a.b", "id": "E1"}); pre == "" {
 				t.Errorf("%s: no precondition", tl.Name)
 			}
 		}
@@ -68,7 +69,7 @@ func TestEveryToolIsNamedAndChangesAsk(t *testing.T) {
 	if !slices.Equal(names, Names) {
 		t.Errorf("tools %v, Names %v", names, Names)
 	}
-	for _, read := range []string{"reminders_list", "calendar_list", "mail_list", "mail_read", "clipboard_copy", "speak"} {
+	for _, read := range []string{"reminders_list", "calendar_list", "calendar_free", "mail_list", "mail_read", "clipboard_copy", "speak"} {
 		if !tool(t, &fake{}, read).ReadOnly {
 			t.Errorf("%s asks", read)
 		}
@@ -289,6 +290,8 @@ func TestASentMailIsExactlyWhatWasApproved(t *testing.T) {
 	}
 }
 
+const anEvent = "Work\x1fStand-up\x1f2026-12-22 09:00\x1f2026-12-22 09:30\x1f0\x1f0"
+
 // TestScriptsCompile checks every script with osacompile, which reads the
 // apps' dictionaries without running anything. Set AETHER_MAC_APPS=1.
 func TestScriptsCompile(t *testing.T) {
@@ -297,7 +300,8 @@ func TestScriptsCompile(t *testing.T) {
 	}
 	for name, lines := range map[string][]string{"addReminder": addReminder, "listReminders": listReminders,
 		"addEvent": addEvent, "listEvents": listEvents, "addNote": addNote, "draftMail": draftMail,
-		"listMail": listMail, "readMail": readMail, "sendMail": sendMail} {
+		"listMail": listMail, "readMail": readMail, "sendMail": sendMail,
+		"findEvent": findEvent, "updateEvent": updateEvent, "deleteEvent": deleteEvent, "dayEvents": dayEvents} {
 		args := []string{"-o", filepath.Join(t.TempDir(), name+".scpt")}
 		for _, l := range lines {
 			args = append(args, "-e", l)

@@ -109,6 +109,22 @@ example `local:qwen3.5:9b`), with no key. Aether looks at Ollama's address,
 `AETHER_LOCAL_URL`, or `-local ""` for none. Nothing else needs it, and
 `aether doctor` says which local models it sees.
 
+-   **Thinking is off by default.** Models that think before answering (such as
+    qwen3.5) spend seconds on every reply. Aether asks them not to
+    (`reasoning_effort: none`); set `AETHER_LOCAL_REASONING` to `low`,
+    `medium` or `high` to allow it, or to `default` to leave it to the model.
+-   **Measured on an M4 Max** with Ollama and `qwen3.5:9b` (about 8 GB loaded):
+    -   a short reply took 0.3 s instead of 14 s with thinking on;
+    -   a task that reads a file with a tool took about 1 s;
+    -   `examples/eval/smoke.json` passed 6 of 6.
+-   **Give a small model plain instructions.** "Read work/note.txt and tell me
+    what it says" works, while a leading question can make it answer without
+    using its tools.
+-   **Search by meaning:** `ollama pull nomic-embed-text` and
+    `-embedder local:nomic-embed-text`. On `examples/eval/search.json` it found
+    the right file first for every question (MRR@10 1.0, against 0.73 by
+    words alone).
+
 ## Use Gemini
 
 Store the key the same way, under `aether-gemini`, or set `GEMINI_API_KEY` for

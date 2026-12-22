@@ -143,7 +143,9 @@ func run(log *slog.Logger) error {
 	// A model on this Mac, if a server for one is running. Nothing needs it.
 	var onThisMac func(context.Context) []api.Model
 	if *localURL != "" {
-		providers["local"] = groq.NewCompatible("local", *localURL, func(context.Context) (string, error) { return "", nil })
+		local := groq.NewCompatible("local", *localURL, func(context.Context) (string, error) { return "", nil })
+		local.ReasoningEffort = localReasoning()
+		providers["local"] = local
 		onThisMac = localLister(*localURL)
 	}
 	models := modelLister(keys, os.Getenv("AETHER_TEST_MODELS") == "1", onThisMac)
@@ -363,5 +365,20 @@ func embedderCheck(providers inference.Registry) func(model string) (bool, error
 			return true, nil
 		}
 		return false, fmt.Errorf("%s models cannot make vectors; use local:MODEL (Ollama) or gemini:gemini-embedding-001", name)
+	}
+}
+
+// localReasoning is how much a model on this Mac thinks before answering:
+// "none" unless AETHER_LOCAL_REASONING says otherwise ("low", "medium",
+// "high"), or "default", which sends nothing and leaves it to the model.
+// Thinking models such as qwen3.5 otherwise spend seconds on every reply.
+func localReasoning() string {
+	switch v := os.Getenv("AETHER_LOCAL_REASONING"); v {
+	case "":
+		return "none"
+	case "default":
+		return ""
+	default:
+		return v
 	}
 }

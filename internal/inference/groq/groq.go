@@ -26,6 +26,11 @@ type Provider struct {
 	// askUsage asks a streamed reply to end with what it used, as standard
 	// servers say only when asked; Groq says it in its own field.
 	askUsage bool
+	// ReasoningEffort, when set, is sent with every request: "none" stops a
+	// model on this Mac from thinking at length before each answer, which
+	// made a short reply take 14 s instead of 0.3 s (qwen3.5:9b on Ollama).
+	// May be set only before use.
+	ReasoningEffort string
 }
 
 // New returns a provider. key is called for every request, so that a key added
@@ -72,6 +77,7 @@ type request struct {
 	Messages            []message  `json:"messages"`
 	Tools               []toolCall `json:"tools,omitempty"`
 	MaxCompletionTokens int        `json:"max_completion_tokens"`
+	ReasoningEffort     string     `json:"reasoning_effort,omitempty"`
 	Stream              bool       `json:"stream,omitempty"`
 	StreamOptions       *struct {
 		IncludeUsage bool `json:"include_usage"`
@@ -118,6 +124,7 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 		return none, fmt.Errorf("groq: %w", err)
 	}
 	wire := toRequest(req)
+	wire.ReasoningEffort = p.ReasoningEffort
 	wire.Stream = req.OnText != nil
 	if wire.Stream && p.askUsage {
 		wire.StreamOptions = &struct {

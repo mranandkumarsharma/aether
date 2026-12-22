@@ -445,6 +445,7 @@ function triggerState(t) {
   if (!t.enabled) return "switched off";
   if (t.type === "webhook") return t.secret_at ? "on; it takes calls with its secret" : "on, but it needs a secret before it takes calls";
   if (t.type === "folder") return "watching " + t.folder + (t.pattern ? " for " + t.pattern : "") + "; a new file starts a run within seconds";
+  if (t.type === "mail") return "watching the inbox; it looks every " + (t.every || "5m") + ", and each new mail starts a run";
   return t.next_at ? "next at " + new Date(t.next_at).toLocaleString() : "on; it starts counting when Aether next looks";
 }
 
@@ -514,6 +515,20 @@ function triggerCard(ctx, t, remove) {
       el("div", { class: "two" }, field("After the workflow", which), field("When it", on)),
       removal);
   }
+  if (t.type === "mail") {
+    const from = bound(textBox("ana@example.com"), t, "from");
+    from.setAttribute("aria-label", "From");
+    const subject = bound(textBox("invoice"), t, "subject");
+    subject.setAttribute("aria-label", "Subject has");
+    const every = bound(textBox("5m"), t, "every");
+    every.setAttribute("aria-label", "Look every");
+    return el("div", { class: "tcard mail" }, head,
+      el("p", { class: "muted" }, "Each new mail in Mail's inbox starts a run. Its input is the mail's number, sender, subject and time; a Read an email step gives its text. " +
+        "Mail already there when it is switched on is left alone. A mail is from outside: in a run it starts, any step that would send or change something asks you first."),
+      el("div", { class: "two" }, field("From has (any sender if empty)", from), field("Subject has (any if empty)", subject)),
+      field("Look every, from 1m to 1h (5m if empty)", every),
+      removal);
+  }
   if (t.type === "folder") {
     const folder = bound(textBox("/Users/you/Downloads"), t, "folder");
     folder.setAttribute("aria-label", "Folder to watch");
@@ -552,11 +567,11 @@ function missedPicker(ctx, t) {
   return pick;
 }
 
-const KINDS = { timer: "Timer", webhook: "Webhook", folder: "Folder watch", after: "After another workflow" };
+const KINDS = { timer: "Timer", webhook: "Webhook", folder: "Folder watch", after: "After another workflow", mail: "New mail" };
 
 // newTrigger is a trigger as the builder edits it, switched off.
 export const newTrigger = (type, id) => ({ id, type, kind: "every", every: type === "timer" ? "1h" : "", cron: "", zone: "",
-  input: "", folder: "", pattern: "", workflow: "", on: "done", missed: "", enabled: false });
+  input: "", folder: "", pattern: "", workflow: "", on: "done", missed: "", from: "", subject: "", enabled: false });
 
 // triggerEditor is the part of the builder that says when a workflow starts by
 // itself. Starting it by hand always works, so only triggers are set up.
@@ -576,5 +591,6 @@ export function triggerEditor(ctx) {
       button("+ Add a timer", { onclick: add("timer", "timer") }),
       button("+ Add a webhook", { onclick: add("webhook", "hook") }),
       button("+ Add a folder watch", { onclick: add("folder", "folder") }),
+      !isMember() && button("+ Add a mail watch", { onclick: add("mail", "mail") }),
       button("+ After another workflow", { onclick: add("after", "after") })));
 }

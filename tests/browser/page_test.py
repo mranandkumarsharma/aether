@@ -1103,6 +1103,34 @@ def section_16(t):
     shutil.rmtree(inbox)
 
 
+@section("a mail watch is built, saved, and opens again")
+def mail_watch(t):
+    t.agents("echoer")
+    page, base, api = t.page, t.base, t.api
+    page.goto(base + "#workflows")
+    page.get_by_role("link", name="New workflow").click()
+    page.get_by_placeholder("my-workflow").fill("mailed")
+    page.get_by_label("Agent", exact=True).select_option("echoer")
+    page.get_by_role("button", name="Trigger: when it starts").click()
+    page.get_by_role("button", name="+ Add a mail watch").click()
+    mail = page.locator(".triggers .mail")
+    expect(mail).to_contain_text("asks you first")
+    mail.get_by_label("From").fill("ana@example.com")
+    mail.get_by_label("Subject has").fill("invoice")
+    mail.get_by_label("Look every").fill("10m")
+    mail.get_by_label("Switched on").check()
+    expect(page.locator(".node.trigger .summary")).to_have_text("By hand · New mail from ana@example.com about invoice")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 1")).to_be_visible()
+    mailed = next(w for w in api("/v1/workflows")["workflows"] if w["name"] == "mailed")
+    assert mailed["triggers"] == [{"id": "mail1", "type": "mail", "from": "ana@example.com", "subject": "invoice",
+                                   "every": "10m", "enabled": True}], mailed
+    # Under test Mail is a stand-in with no mail, so no run starts by itself.
+    page.reload()
+    page.get_by_role("button", name="Trigger: when it starts").click()
+    expect(page.locator(".triggers .mail").get_by_label("From")).to_have_value("ana@example.com")
+
+
 @section("a tool step reads a file with no model")
 def section_17(t):
     t.agents("echoer", "assistant")

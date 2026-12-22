@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -21,6 +23,10 @@ const (
 	// TriggerAfter starts a run when a run of another workflow ends, with its
 	// last answer as the input.
 	TriggerAfter = "after"
+	// TriggerMail starts a run for each new mail in Mail's inbox, from a
+	// sender or with a subject if given, looking every few minutes. The input
+	// is the mail's number, sender, subject and time; mail_read gives its text.
+	TriggerMail = "mail"
 )
 
 const (
@@ -34,6 +40,7 @@ const (
 	defaultHookInput = "webhook call"
 	maxFolderPath    = 1024
 	maxFolderPattern = 100
+	maxMailWords     = 200
 )
 
 // Trigger says when a workflow starts by itself. Starting one by hand, from the
@@ -62,6 +69,10 @@ type Trigger struct {
 	// (it completed, the default), failed, or ended (either).
 	Workflow string `json:"workflow,omitempty"`
 	On       string `json:"on,omitempty"`
+	// From and Subject narrow a mail trigger to mail whose sender, or
+	// subject, contains them. Every is how often it looks: 5m if empty.
+	From    string `json:"from,omitempty"`
+	Subject string `json:"subject,omitempty"`
 	// Input is the text each run of a timer is given, or a webhook's run when
 	// the request has no body.
 	Input string `json:"input,omitempty"`
@@ -95,6 +106,8 @@ func (t Trigger) Spec() string {
 		return "webhook"
 	case TriggerFolder:
 		return "folder " + t.Folder + " " + t.Pattern
+	case TriggerMail:
+		return "mail from " + strconv.Quote(t.From) + " subject " + strconv.Quote(t.Subject) + " every " + t.mailEvery().String()
 	}
 	if t.Cron == "" {
 		return "every " + t.Every
@@ -150,6 +163,8 @@ func checkTriggers(triggers []Trigger) error {
 			}
 		case TriggerFolder:
 			err = checkFolder(t)
+		case TriggerMail:
+			err = checkMail(t)
 		case TriggerAfter:
 			switch {
 			case !name.MatchString(t.Workflow):
@@ -160,13 +175,16 @@ func checkTriggers(triggers []Trigger) error {
 				err = fmt.Errorf("an after trigger takes a workflow and on; its input is that run's last answer")
 			}
 		default:
-			err = fmt.Errorf("type must be %s, %s, %s, or %s", TriggerTimer, TriggerWebhook, TriggerFolder, TriggerAfter)
+			err = fmt.Errorf("type must be %s, %s, %s, %s, or %s", TriggerTimer, TriggerWebhook, TriggerFolder, TriggerAfter, TriggerMail)
 		}
 		if t.Type != TriggerTimer && t.Missed != "" {
 			err = fmt.Errorf("missed goes with a timer")
 		}
 		if t.Type != TriggerAfter && (t.Workflow != "" || t.On != "") {
 			err = fmt.Errorf("workflow and on go with an after trigger")
+		}
+		if t.Type != TriggerMail && (t.From != "" || t.Subject != "") {
+			err = fmt.Errorf("from and subject go with a mail trigger")
 		}
 		if err != nil {
 			return fmt.Errorf("trigger %q: %w", t.ID, err)
@@ -179,6 +197,33 @@ func checkTriggers(triggers []Trigger) error {
 }
 
 // checkSchedule checks that a timer has one way of saying when: every, or cron.
+// checkMail checks a mail trigger.
+func checkMail(t Trigger) error {
+	switch {
+	case t.Cron != "" || t.Zone != "" || t.Folder != "" || t.Pattern != "" || t.Input != "":
+		return fmt.Errorf("a mail trigger takes from, subject and every; each run's input is the mail's sender and subject")
+	case len(t.From) > maxMailWords || len(t.Subject) > maxMailWords:
+		return fmt.Errorf("from and subject are at most %d characters", maxMailWords)
+	case strings.ContainsFunc(t.From+t.Subject, func(r rune) bool { return r < 32 }) || !utf8.ValidString(t.From+t.Subject):
+		return fmt.Errorf("from and subject are one line of text")
+	}
+	if t.Every != "" {
+		d, err := time.ParseDuration(t.Every)
+		if err != nil || d < time.Minute || d > time.Hour {
+			return fmt.Errorf("every is how often to look, from 1m to 1h")
+		}
+	}
+	return nil
+}
+
+// mailEvery is how often a mail trigger looks.
+func (t Trigger) mailEvery() time.Duration {
+	if d, err := time.ParseDuration(t.Every); err == nil && t.Every != "" {
+		return d
+	}
+	return 5 * time.Minute
+}
+
 // checkFolder checks a folder trigger. The folder need not exist yet: it may be
 // on a disk that is not plugged in.
 func checkFolder(t Trigger) error {

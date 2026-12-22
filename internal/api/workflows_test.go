@@ -336,10 +336,12 @@ func TestTriggersAreSavedAndChecked(t *testing.T) {
 		t.Error("triggers came back as null")
 	}
 	for body, want := range map[string]string{
-		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"timer","every":"5s"}]}`:   "every must be",
-		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"email","every":"1h"}]}`:   "type must be timer, webhook, folder, or after",
-		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"webhook","every":"1h"}]}`: "a webhook takes only an input",
-		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"folder","folder":"in"}]}`: "folder must be a full path",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"timer","every":"5s"}]}`:            "every must be",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"email","every":"1h"}]}`:            "type must be timer, webhook, folder, after, or mail",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"webhook","every":"1h"}]}`:          "a webhook takes only an input",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"folder","folder":"in"}]}`:          "folder must be a full path",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"mail","every":"10s"}]}`:            "from 1m to 1h",
+		`{"name":"v",` + steps + `,"triggers":[{"id":"t","type":"timer","every":"1h","from":"a"}]}`: "from and subject go with a mail trigger",
 	} {
 		rec := call(h, "PUT", "/v1/workflows", "secret", body)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {

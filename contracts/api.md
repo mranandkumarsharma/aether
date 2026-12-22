@@ -225,12 +225,12 @@ trigger started it, `trigger` (its ID) and `trigger_spec` (that trigger as
 the run's version defined it). A run started by hand has neither.
 
 `GET /v1/workflows/{id}/timers` returns every trigger, `{timers: [{id, type,
-every?, cron?, zone?, folder?, pattern?, url?, secret_at?, enabled, next_at?,
+every?, cron?, zone?, folder?, pattern?, from?, subject?, url?, secret_at?, enabled, next_at?,
 events: [{at, outcome, run_id?, detail?}]}]}`, the newest event first, at most 20
 of each. `outcome` is `STARTED`, `SKIPPED` (the last run was still going),
 `FAILED` (`detail` says why), `REFUSED` (a webhook call turned away: no or wrong
-secret, or switched off), or `WATCHING` (a folder trigger began watching, or could
-not look). `next_at` is present once an enabled timer has been seen running. A
+secret, or switched off), or `WATCHING` (a folder or mail trigger began watching,
+or could not look). `next_at` is present once an enabled timer has been seen running. A
 webhook has `url`, and `secret_at` once it has a secret; the secret itself is
 never shown again.
 
@@ -286,6 +286,18 @@ seconds. Files there when it is first switched on, or when its folder or pattern
 changes, are left alone; a file that is removed and comes back is new again; files
 that arrive while the daemon is off are picked up when it starts. A folder of more
 than 5000 entries is not watched.
+
+A mail trigger is `{id, type: "mail", from?, subject?, every?, enabled?}`, for
+admins only. Every `every` (from `1m` to `1h`, `5m` if empty) it reads the last
+two days of Mail's inbox, at most 50 mails, whose sender contains `from` and
+subject contains `subject`, and starts a run for each mail it has not seen, the
+oldest first, at most 5 at a look. The input is `New mail #<number> from
+<sender>: <subject> (<received>)`; `mail_read` with the number gives the text.
+Mail there when it is first switched on, or when `from`, `subject` or `every`
+changes, is left alone. A mail is claimed before its run is made, so a crash may
+lose a run but never repeat one. A run it starts holds text from outside: its
+agent steps' calls that are not quiet ask first. A member's mail trigger is
+refused with 403.
 
 A changed definition, triggers included, is stored as a new version with a new
 `id`. Run states: `RUNNING`, `WAITING_FOR_APPROVAL`, `COMPLETED`, `FAILED`,

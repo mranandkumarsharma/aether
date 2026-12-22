@@ -100,6 +100,9 @@ func TestAMemberReachesNothingOutsideAether(t *testing.T) {
 	if rec := fromPage(h, "PUT", "/v1/workflows", ana, `{"name":"w",`+steps+`,"triggers":[{"id":"f","type":"folder","folder":"/tmp"}]}`); rec.Code != http.StatusForbidden {
 		t.Errorf("a folder trigger: %d %s", rec.Code, rec.Body)
 	}
+	if rec := fromPage(h, "PUT", "/v1/workflows", ana, `{"name":"w",`+steps+`,"triggers":[{"id":"m","type":"mail"}]}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "for admins") {
+		t.Errorf("a mail trigger: %d %s", rec.Code, rec.Body)
+	}
 	// Routes for the whole Mac are not a member's.
 	for _, c := range [][3]string{{"GET", "/v1/users", ""}, {"PUT", "/v1/mcp/servers", `{"name":"x","argv":["/bin/echo"]}`},
 		{"GET", "/v1/mcp/servers", ""}, {"POST", "/v1/backups", `{"path":"/tmp/x.db"}`}} {

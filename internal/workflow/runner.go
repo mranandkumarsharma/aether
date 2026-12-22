@@ -156,6 +156,10 @@ type Runner struct {
 	// every look, such as against what an admin granted. May be set only
 	// before Run.
 	FolderCheck func(folder string) error
+	// Mail, when set, gives the inbox's recent mail, newest first, whose
+	// sender and subject contain from and subject. Only an admin's account
+	// has it: a mail trigger of any other does nothing.
+	Mail func(ctx context.Context, from, subject string) ([]Mail, error)
 }
 
 // timerCheck is how often timers are looked at, which is often enough for
@@ -940,6 +944,8 @@ func (r *Runner) fireTimers(ctx context.Context) error {
 				err = r.fire(ctx, d, t, now)
 			case t.Type == TriggerFolder:
 				err = r.watch(ctx, d, t, now)
+			case t.Type == TriggerMail:
+				err = r.watchMail(ctx, d, t, now)
 			}
 			if err != nil {
 				failures = append(failures, fmt.Errorf("trigger %s of %s: %w", t.ID, d.Name, err))
@@ -1395,8 +1401,8 @@ func (r *Runner) program(ctx context.Context, workflowID string) (Definition, *P
 
 // holdsOutside reports whether a run holds text from outside, which its agent
 // steps' prompts may carry: an earlier step's execution read some, a run it
-// started or the run that started it holds some, or a webhook or another
-// run's end started it. The last is cautious: the run that ended may have held
+// started or the run that started it holds some, or a webhook, a new mail or
+// another run's end started it. The last is cautious: the run that ended may have held
 // none. seen keeps a run from being looked at twice.
 func (r *Runner) holdsOutside(ctx context.Context, run Run, rows []RunStep, seen map[string]bool) (bool, error) {
 	seen[run.ID] = true
@@ -1406,7 +1412,7 @@ func (r *Runner) holdsOutside(ctx context.Context, run Run, rows []RunStep, seen
 			return false, err
 		}
 		for _, t := range d.Triggers {
-			if t.ID == run.TriggerID && (t.Type == TriggerWebhook || t.Type == TriggerAfter) {
+			if t.ID == run.TriggerID && (t.Type == TriggerWebhook || t.Type == TriggerAfter || t.Type == TriggerMail) {
 				return true, nil
 			}
 		}

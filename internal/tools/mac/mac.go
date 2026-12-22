@@ -577,31 +577,59 @@ func number(args toolkit.Args, name string, def, min, max int) (int, error) {
 	return int(f), nil
 }
 
-// mailLines writes what listMail printed as one line a message, newest first.
-func mailLines(out string, limit int) string {
-	type msg struct{ id, when, from, subject, read string }
-	var ms []msg
+// Header is a mail as listMail gives it.
+type Header struct {
+	ID, Received, From, Subject string
+	Read                        bool
+}
+
+// parseMail reads what listMail printed, newest first.
+func parseMail(out string) []Header {
+	var ms []Header
 	for _, rec := range strings.Split(out, "\x1e") {
 		f := strings.Split(strings.TrimSpace(rec), "\x1f")
 		if len(f) != 5 {
 			continue
 		}
-		ms = append(ms, msg{f[0], f[1], oneLine(f[2]), oneLine(f[3]), f[4]})
+		if _, err := strconv.ParseInt(f[0], 10, 64); err != nil {
+			continue
+		}
+		ms = append(ms, Header{f[0], f[1], oneLine(f[2]), oneLine(f[3]), f[4] == "1"})
 	}
+	sort.SliceStable(ms, func(i, j int) bool { return ms[i].Received > ms[j].Received })
+	return ms
+}
+
+// Recent gives the inbox's mail of the last two days, newest first, at most
+// 50, whose sender and subject contain from and subject. A mail trigger
+// looks with it.
+func Recent(ctx context.Context, run Run, from, subject string) ([]Header, error) {
+	if len(from) > maxTitle || len(subject) > maxTitle {
+		return nil, errors.New("from and subject are too long")
+	}
+	out, err := osascript(ctx, run, listMail, "2", from, subject, "0", "50")
+	if err != nil {
+		return nil, err
+	}
+	return parseMail(out), nil
+}
+
+// mailLines writes what listMail printed as one line a message, newest first.
+func mailLines(out string, limit int) string {
+	ms := parseMail(out)
 	if len(ms) == 0 {
 		return "No mail found."
 	}
-	sort.SliceStable(ms, func(i, j int) bool { return ms[i].when > ms[j].when })
 	if len(ms) > limit {
 		ms = ms[:limit]
 	}
 	var b strings.Builder
 	for _, m := range ms {
 		mark := ""
-		if m.read != "1" {
+		if !m.Read {
 			mark = " (unread)"
 		}
-		fmt.Fprintf(&b, "#%s  %s  %s: %s%s\n", m.id, m.when, m.from, m.subject, mark)
+		fmt.Fprintf(&b, "#%s  %s  %s: %s%s\n", m.ID, m.Received, m.From, m.Subject, mark)
 	}
 	return strings.TrimSpace(b.String())
 }

@@ -106,7 +106,7 @@ const startsText = (triggers) => ["By hand", ...triggers.map((t) => {
 })].join(" · ");
 
 // The start node's icon follows the first trigger that is switched on.
-const startIcon = (t) => (!t ? "start" : t.type === "webhook" ? "webhook" : t.type === "folder" ? "folder" : t.type === "after" ? "workflow" : "sleep_for");
+const startIcon = (t) => (!t ? "start" : t.type === "webhook" ? "webhook" : t.type === "folder" ? "folder" : t.type === "mail" ? "mail_list" : t.type === "after" ? "workflow" : "sleep_for");
 
 // refreshStart updates the start node while triggers are typed.
 export function refreshStart(root, draft) {

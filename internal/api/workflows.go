@@ -128,6 +128,8 @@ type WorkflowTimer struct {
 	SecretAt *time.Time `json:"secret_at,omitempty"`
 	Folder   string     `json:"folder,omitempty"`
 	Pattern  string     `json:"pattern,omitempty"`
+	From     string     `json:"from,omitempty"`
+	Subject  string     `json:"subject,omitempty"`
 	Every    string     `json:"every,omitempty"`
 	Cron     string     `json:"cron,omitempty"`
 	Zone     string     `json:"zone,omitempty"`
@@ -398,6 +400,7 @@ func (h *workflowAPI) timers(w http.ResponseWriter, r *http.Request) {
 	for _, t := range d.Triggers {
 		key := workflow.TimerKey(d.Name, t.ID)
 		item := WorkflowTimer{ID: t.ID, Type: t.Type, Every: t.Every, Cron: t.Cron, Zone: t.Zone, Folder: t.Folder, Pattern: t.Pattern,
+			From: t.From, Subject: t.Subject,
 			Enabled: t.Enabled, Events: []TimerEvent{}}
 		timer, found, err := h.store.Timer(r.Context(), key)
 		if err != nil {

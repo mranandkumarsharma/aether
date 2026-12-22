@@ -31,7 +31,8 @@ func memberMayHave(who ui.Session, req CreateAgentRequest) error {
 }
 
 // memberMayTrigger refuses, for a member, a folder trigger outside the folders
-// an admin granted: it would list the names of files on this Mac.
+// an admin granted: it would list the names of files on this Mac; and a mail
+// trigger, which would read this Mac's mail.
 func (h *workflowAPI) memberMayTrigger(ctx context.Context, who ui.Session, triggers []workflow.Trigger) error {
 	if !isMember(who) {
 		return nil
@@ -45,6 +46,9 @@ func (h *workflowAPI) memberMayTrigger(ctx context.Context, who ui.Session, trig
 		grants = g
 	}
 	for _, t := range triggers {
+		if t.Type == workflow.TriggerMail {
+			return errors.New("mail triggers are for admins: they read this Mac's mail")
+		}
 		if t.Type == workflow.TriggerFolder {
 			if err := grants.AllowFolder(t.Folder); err != nil {
 				return err

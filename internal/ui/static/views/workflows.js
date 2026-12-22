@@ -350,13 +350,17 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
       } else if (t.type === "folder") {
         out.folder = t.folder.trim();
         if (t.pattern.trim()) out.pattern = t.pattern.trim();
+      } else if (t.type === "mail") {
+        if (t.from.trim()) out.from = t.from.trim();
+        if (t.subject.trim()) out.subject = t.subject.trim();
+        if (t.every.trim()) out.every = t.every.trim();
       } else if (t.type === "timer" && t.kind === "cron") {
         out.cron = t.cron.trim();
         if (t.zone.trim()) out.zone = t.zone.trim();
       } else if (t.type === "timer") {
         out.every = t.every.trim();
       }
-      if (t.input && t.type !== "folder" && t.type !== "after") out.input = t.input;
+      if (t.input && t.type !== "folder" && t.type !== "after" && t.type !== "mail") out.input = t.input;
       if (t.type === "timer" && t.missed === "skip") out.missed = "skip";
       if (t.enabled) out.enabled = true;
       return out;
@@ -584,7 +588,7 @@ async function showWorkflowRun(id, sub) {
 const categoryOf = (type) => (kinds || []).find((k) => k.type === type)?.category || "control";
 
 // A trigger's icon and name, for marks in the list and on cards.
-const TRIGGER_LOOKS = { timer: ["clock", "Timer"], webhook: ["webhook", "Webhook"], folder: ["folder", "Folder watch"], after: ["workflow", "After another workflow"] };
+const TRIGGER_LOOKS = { timer: ["clock", "Timer"], webhook: ["webhook", "Webhook"], folder: ["folder", "Folder watch"], after: ["workflow", "After another workflow"], mail: ["mail_list", "New mail"] };
 const triggerLook = (t) => TRIGGER_LOOKS[t.type] || TRIGGER_LOOKS.timer;
 const triggerMarks = (triggers) => [...new Set(triggers.filter((t) => t.enabled).map((t) => t.type))]
   .map((type) => { const [name, title] = triggerLook({ type }); return el("span", { class: "mark", title, "aria-label": title }, icon(name, 13)); });
@@ -620,6 +624,7 @@ function receivedAs(run) {
   if (run.parent_run_id) return "What the step gave it";
   const type = run.trigger_spec && run.trigger_spec.type;
   if (type === "folder") return "The new file";
+  if (type === "mail") return "The new mail";
   if (type === "webhook") return "What the call sent";
   if (type === "timer") return "The input it gives each run";
   return "What was typed";
@@ -634,6 +639,7 @@ function triggerTab(run) {
     run.trigger && ["Trigger ID", el("code", {}, run.trigger)],
     t && t.type === "timer" && ["Schedule", t.cron ? t.cron + (t.zone ? " (" + t.zone + ")" : " (this Mac's time)") : "every " + t.every],
     t && t.type === "folder" && ["Folder", el("code", {}, t.folder + (t.pattern ? "/" + t.pattern : ""))],
+    t && t.type === "mail" && ["Mail", [t.from ? "from " + t.from : "from anyone", t.subject ? ", subject has " + t.subject : ""].join("")],
     run.parent_run_id && ["Started by run", el("a", { href: "#workflows/" + run.parent_run_id }, run.parent_run_id)],
     ["When", new Date(run.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })],
     ["Workflow", el("a", { href: "#workflows/" + run.workflow_id }, run.name + (run.version ? " · version " + run.version : ""))],

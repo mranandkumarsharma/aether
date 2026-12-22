@@ -429,6 +429,11 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
+-   A **mail** trigger (admins only) starts a run for each new mail in Mail's
+    inbox, from a sender or with words in the subject if you like, looking
+    every 5 minutes or as often as you set. The input is the mail's number,
+    sender and subject; a Read an email step gives its text. Its runs hold text
+    from outside, so their steps that send or change something ask first.
 -   **Undo steps**: an agent, tool or workflow step may say how to undo it;
     if the run fails later, those run, the latest first, before it ends.
 -   **Leave the loop** and **Next pass** steps stop a loop early or skip an

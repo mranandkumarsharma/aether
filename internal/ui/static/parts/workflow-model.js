@@ -335,6 +335,7 @@ export function renameReferences(root, from, to) {
 export function describeTrigger(t) {
   if (t.type === "webhook") return "a webhook call";
   if (t.type === "after") return "after " + (t.workflow || "…") + ({ failed: " fails", ended: " ends" }[t.on] || " is done");
+  if (t.type === "mail") return "new mail" + (t.from ? " from " + t.from : "") + (t.subject ? " about " + t.subject : "");
   if (t.type === "folder") return "new files in " + ((t.folder || "").split("/").filter(Boolean).pop() || "…") + (t.pattern ? " (" + t.pattern + ")" : "");
   const cron = t.kind ? t.kind === "cron" : !!t.cron;
   return cron ? "at " + (t.cron || "…") : "every " + (t.every || "…");

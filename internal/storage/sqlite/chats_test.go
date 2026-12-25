@@ -106,3 +106,19 @@ func TestOldChatsKeepTheModelTheyBeganWith(t *testing.T) {
 		t.Errorf("model = %q, want %q (%v)", got.Model, a.Model, err)
 	}
 }
+
+// Only a workflow's name has a part after "~" that is not its owner's.
+func TestAChatsTitleIsShownWhole(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "aether.db"))
+	a, _ := seed(t, s)
+	chat, _ := chatWithMemory(t, s, a.ID, "one")
+	title := "what is in ~/Documents?"
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ? WHERE id = ?`, title, chat); err != nil {
+		t.Fatal(err)
+	}
+	found, err := s.ExecutionSources(ctx, []string{"exec_one"})
+	if err != nil || found["exec_one"].Name != title {
+		t.Fatalf("source = %+v, %v", found, err)
+	}
+}

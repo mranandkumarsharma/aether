@@ -884,16 +884,16 @@ func (s *Workflows) WorkflowNames(ctx context.Context, ids []string) (map[string
 const dueNow = 1
 
 // pokeAfterEnd makes due what waits on a run that has ended: the run whose
-// workflow step started it, and the runs of the same workflow waiting their
-// turn behind it.
+// workflow step started it, and the runs of the same workflow, of any version,
+// waiting their turn behind it.
 func pokeAfterEnd(ctx context.Context, tx *sql.Tx, runID string) error {
 	_, err := tx.ExecContext(ctx,
 		`UPDATE workflow_runs SET due_at = ?1, poked = poked + 1
 		 WHERE state IN (?2, ?3) AND (
 		   id = (SELECT parent_run_id FROM workflow_runs WHERE id = ?4)
 		   OR (parent_run_id = '' AND NOT EXISTS (SELECT 1 FROM workflow_steps WHERE run_id = workflow_runs.id)
-		       AND workflow_id IN (SELECT w.id FROM workflows w JOIN workflows mine ON mine.name = w.name
-		                           JOIN workflow_runs ended ON ended.workflow_id = mine.id WHERE ended.id = ?4)))`,
+		       AND workflow_id IN (SELECT id FROM workflows WHERE `+baseName+` = (
+		         SELECT `+baseName+` FROM workflows WHERE id = (SELECT workflow_id FROM workflow_runs WHERE id = ?4)))))`,
 		dueNow, workflow.RunRunning, workflow.RunWaiting, runID)
 	if err != nil {
 		return fmt.Errorf("wake what waits on the run: %w", err)

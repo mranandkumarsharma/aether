@@ -24,15 +24,15 @@ func (s *Executions) ListRecentExecutions(ctx context.Context, limit int) ([]exe
 	return s.executions(ctx, recentExecutions, limit)
 }
 
-// agentBase is an agent's name as its owner knows it: a replaced or removed
-// version is kept as name~something.
-const agentBase = `CASE WHEN instr(name, '~') > 0 THEN substr(name, 1, instr(name, '~') - 1) ELSE name END`
+// baseName is the name of an agent or a workflow as its owner knows it: a
+// replaced or removed version is kept as name~something.
+const baseName = `CASE WHEN instr(name, '~') > 0 THEN substr(name, 1, instr(name, '~') - 1) ELSE name END`
 
 // ExecutionsOfAgent returns the executions of every version of an agent,
 // newest first, given the ID of any of them.
 func (s *Executions) ExecutionsOfAgent(ctx context.Context, agentID string, limit int) ([]execution.Execution, error) {
 	return s.executions(ctx, `SELECT `+executionColumns+` FROM executions
-		WHERE agent_id IN (SELECT id FROM agents WHERE `+agentBase+` = (SELECT `+agentBase+` FROM agents WHERE id = ?))
+		WHERE agent_id IN (SELECT id FROM agents WHERE `+baseName+` = (SELECT `+baseName+` FROM agents WHERE id = ?))
 		ORDER BY created_at DESC, id LIMIT ?`, agentID, limit)
 }
 

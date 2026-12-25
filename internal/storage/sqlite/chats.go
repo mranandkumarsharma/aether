@@ -209,11 +209,14 @@ func (s *Executions) ExecutionSources(ctx context.Context, ids []string) (map[st
 				rows.Close()
 				return nil, fmt.Errorf("find what runs belong to: %w", err)
 			}
-			src.Name, _, _ = strings.Cut(src.Name, "~")
+			if q.kind == execution.SourceWorkflow {
+				// Replaced and removed versions are kept as name~id.
+				src.Name, _, _ = strings.Cut(src.Name, "~")
+			}
 			out[id] = src
 		}
-		if err := rows.Close(); err != nil {
-			return nil, err
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, fmt.Errorf("find what runs belong to: %w", err)
 		}
 	}
 	return out, nil

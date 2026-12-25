@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"aether/internal/workflow"
@@ -69,5 +70,45 @@ func TestAWebhookCallWaitsItsTurn(t *testing.T) {
 	}
 	if queued, err := workflow.Queued(ctx, e.store, second); err != nil || !queued {
 		t.Errorf("second queued = %v, %v", queued, err)
+	}
+}
+
+// A run waiting behind one of an older version is due as soon as that ends,
+// not at the runner's next look at everything, up to a minute later.
+func TestARunBehindAnOlderVersionTakesItsTurnAtOnce(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	put := func(message string) workflow.Definition {
+		d, err := workflow.New("tidy", []workflow.Step{{ID: "ok", Type: workflow.StepApproval, Message: message}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, err = d.WithLimits(workflow.Limits{OneAtATime: true}); err != nil {
+			t.Fatal(err)
+		}
+		if d, err = e.store.PutWorkflow(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	first := e.begin(t, put("go?"), "one")
+	second := e.begin(t, put("go on?"), "two")
+	third := e.begin(t, put("and now?"), "three")
+	e.drive(t, first)
+	due := func(id string) bool {
+		runs, err := e.store.DueRuns(ctx, e.now, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(runs, func(r workflow.Run) bool { return r.ID == id })
+	}
+	if due(second) || due(third) {
+		t.Fatal("a run waiting its turn is looked at all the time")
+	}
+	if _, err := e.store.CancelRun(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if !due(second) || !due(third) {
+		t.Errorf("after the first ended: second due %v, third due %v", due(second), due(third))
 	}
 }

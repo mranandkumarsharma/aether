@@ -21,9 +21,9 @@ const (
 	// folderSettle is how long a new file must go unchanged before it counts,
 	// so that one still being written or downloaded is not taken half done.
 	folderSettle = 2 * time.Second
-	// folderOff marks a folder trigger that is switched off, so that switching
-	// it on again starts from the files there then.
-	folderOff = "off"
+	// triggerOff marks a trigger that is switched off, so that switching it on
+	// again starts from then: the files, mail or time there are.
+	triggerOff = "off"
 )
 
 // A file in a watched folder.
@@ -43,8 +43,8 @@ func (r *Runner) watch(ctx context.Context, d Definition, t Trigger, now time.Ti
 		return err
 	}
 	if !t.Enabled {
-		if found && timer.Spec != folderOff {
-			return r.store.RescheduleTimer(ctx, key, folderOff, timer.Next)
+		if found && timer.Spec != triggerOff {
+			return r.store.RescheduleTimer(ctx, key, triggerOff, timer.Next)
 		}
 		return nil
 	}
@@ -90,6 +90,8 @@ func (r *Runner) watch(ctx context.Context, d Definition, t Trigger, now time.Ti
 	}
 	// Files that are gone are forgotten, so one that comes back is new again.
 	var keep []string
+	// claimed is what has been seen, and grows as runs start.
+	claimed := slices.Clone(seen)
 	started := 0
 	for _, f := range files {
 		if known[f.name] {
@@ -100,7 +102,12 @@ func (r *Runner) watch(ctx context.Context, d Definition, t Trigger, now time.Ti
 			continue
 		}
 		started++
-		keep = append(keep, f.name)
+		// The start is recorded before the run is made: a crash may lose a
+		// run, never start one twice.
+		keep, claimed = append(keep, f.name), append(claimed, f.name)
+		if err := r.store.SetFolderSeen(ctx, key, claimed); err != nil {
+			return err
+		}
 		path := filepath.Join(t.Folder, f.name)
 		run, err := StartRun(ctx, r.store, d, path)
 		if err == nil {
@@ -117,7 +124,7 @@ func (r *Runner) watch(ctx context.Context, d Definition, t Trigger, now time.Ti
 			return err
 		}
 	}
-	if slices.Equal(keep, seen) {
+	if slices.Equal(keep, claimed) {
 		return nil
 	}
 	return r.store.SetFolderSeen(ctx, key, keep)

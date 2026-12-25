@@ -100,7 +100,7 @@ func TestStoppedRunCancelsWhatItStarted(t *testing.T) {
 	if run.State != workflow.RunFailed || len(kids) != 1 || kids[0].State != workflow.RunCancelled {
 		t.Fatalf("run = %s, children = %+v", run.State, kids)
 	}
-	if err := e.store.FailRun(ctx, id, "again"); err == nil {
+	if _, err := e.store.FailRun(ctx, id, "again"); err == nil {
 		t.Fatal("failed a run that had finished")
 	}
 }

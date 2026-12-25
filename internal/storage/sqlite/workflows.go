@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,6 +87,15 @@ func (s *Workflows) PutWorkflow(ctx context.Context, d workflow.Definition) (wor
 				string(oldLimits) == string(limits) {
 				d = current
 				return nil
+			}
+			// A trigger taken out leaves nothing to one of its name put in later.
+			for _, t := range current.Triggers {
+				same := func(n workflow.Trigger) bool { return n.ID == t.ID && n.Type == t.Type }
+				if !slices.ContainsFunc(d.Triggers, same) {
+					if err := forgetTrigger(ctx, tx, workflow.TimerKey(d.Name, t.ID)); err != nil {
+						return err
+					}
+				}
 			}
 			d.Version = current.Version + 1
 			_, err = tx.ExecContext(ctx, `UPDATE workflows SET name = name || '~' || id WHERE id = ?`, current.ID)
@@ -240,8 +250,9 @@ func (s *Workflows) CancelRun(ctx context.Context, runID string) ([]string, erro
 
 // FailRun fails a run that has not finished, with a reason, and cancels what it
 // started, in one transaction. It is how a run that has gone over a limit stops.
-func (s *Workflows) FailRun(ctx context.Context, runID, reason string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+func (s *Workflows) FailRun(ctx context.Context, runID, reason string, followers ...workflow.Run) ([]string, error) {
+	var stopped []string
+	err := s.tx(ctx, func(tx *sql.Tx) error {
 		run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM workflow_runs WHERE id = ?`, runID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return workflow.ErrNotFound
@@ -252,9 +263,20 @@ func (s *Workflows) FailRun(ctx context.Context, runID, reason string) error {
 		if run.State.Terminal() {
 			return fmt.Errorf("%w: run is %s", workflow.ErrConflict, run.State)
 		}
-		_, err = stopRunTree(ctx, tx, runID, workflow.RunFailed, reason)
-		return err
+		if stopped, err = stopRunTree(ctx, tx, runID, workflow.RunFailed, reason); err != nil {
+			return err
+		}
+		for _, next := range followers {
+			if err := insertRun(ctx, tx, next); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return stopped, nil
 }
 
 // RunTokens adds up the tokens the model reported for the executions of a run's
@@ -348,15 +370,37 @@ func stopRunTree(ctx context.Context, tx *sql.Tx, runID string, to workflow.RunS
 	return ids, nil
 }
 
-// RemoveWorkflow retires a workflow. Its runs are kept.
+// RemoveWorkflow retires a workflow. Its runs are kept; the state of its
+// triggers is not, so that another workflow of its name starts with neither
+// its webhooks' secrets nor its timers' missed times.
 func (s *Workflows) RemoveWorkflow(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE workflows SET name = name || '~' || id WHERE id = ? AND name NOT LIKE '%~%'`, id)
-	if err != nil {
-		return fmt.Errorf("remove workflow: %w", err)
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return workflow.ErrNotFound
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		d, err := scanWorkflow(tx.QueryRowContext(ctx, `SELECT `+workflowColumns+` FROM workflows WHERE id = ? AND name NOT LIKE '%~%'`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return workflow.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read workflow: %w", err)
+		}
+		for _, t := range d.Triggers {
+			if err := forgetTrigger(ctx, tx, workflow.TimerKey(d.Name, t.ID)); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE workflows SET name = name || '~' || id WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("remove workflow: %w", err)
+		}
+		return nil
+	})
+}
+
+// forgetTrigger drops a trigger's next time, webhook secret and what it has
+// seen. Its log is history, and is kept.
+func forgetTrigger(ctx context.Context, tx *sql.Tx, key string) error {
+	for _, table := range []string{"workflow_timers", "workflow_hook_secrets", "workflow_folder_seen"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE key = ?`, key); err != nil {
+			return fmt.Errorf("forget trigger: %w", err)
+		}
 	}
 	return nil
 }

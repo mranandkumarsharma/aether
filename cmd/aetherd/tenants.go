@@ -134,6 +134,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	flows := workflow.NewRunner(store, engine, sched.Wake, log)
 	sched.Finished = flows.Wake
 	flows.Look = pageLooker(store, runtime)
+	flows.Stop = stopWork(sched)
 	// Mail is the Mac's own, read through the account's tools: an admin's.
 	flows.Mail = func(ctx context.Context, from, subject string) (workflow.Inbox, error) {
 		if g, err := t.grants(name); err != nil {

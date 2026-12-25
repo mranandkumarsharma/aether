@@ -103,9 +103,11 @@ type Store interface {
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 	// RunTokens is the tokens used by the executions of a run's own steps.
 	RunTokens(ctx context.Context, runID string) (int, error)
-	// FailRun atomically fails a run that has not finished, with a reason, and
-	// cancels the runs its workflow steps started and their executions.
-	FailRun(ctx context.Context, runID, reason string) error
+	// FailRun atomically fails a run that has not finished, with a reason,
+	// cancels the runs its workflow steps started and their executions, and
+	// creates the runs that follow its failure. It returns the IDs of the
+	// executions cancelled, whose work the caller stops.
+	FailRun(ctx context.Context, runID, reason string, followers ...Run) ([]string, error)
 }
 
 // Starter creates the records for a new execution without storing them.
@@ -156,6 +158,13 @@ type Runner struct {
 	// every look, such as against what an admin granted. May be set only
 	// before Run.
 	FolderCheck func(folder string) error
+	// Stop, when set, interrupts the work of an execution already cancelled in
+	// the store. May be set only before Run.
+	Stop func(ctx context.Context, executionID string)
+	// mail holds each mail trigger's look at the inbox that is under way, and
+	// mailAgain when one that failed may look again.
+	mail      map[string]*mailLook
+	mailAgain map[string]time.Time
 	// Mail, when set, gives the inbox's recent mail, newest first, whose
 	// sender and subject contain from and subject. Only an admin's account
 	// has it: a mail trigger of any other does nothing.
@@ -244,7 +253,7 @@ func (r *Runner) advance(ctx context.Context, runID string) error {
 		if err != nil {
 			return err
 		}
-		return r.store.FailRun(ctx, run.ID, reason)
+		return r.stopRun(ctx, run, reason)
 	}
 	if run.State == RunWaiting {
 		return r.waitedTooLong(ctx, run, rows, d)
@@ -423,8 +432,13 @@ func (r *Runner) begin(ctx context.Context, run Run, p *Program, st *State, acti
 		if err != nil {
 			return nil, false, err
 		}
-		// Its prompt may carry what an earlier step read from outside.
-		if x.Held, err = r.holdsOutside(ctx, run, *rows, map[string]bool{}); err != nil {
+		// Its prompt may carry what an earlier step read from outside. A run
+		// that this same move starts, for another lane, has read nothing yet.
+		seen := map[string]bool{}
+		for _, child := range move.Children {
+			seen[child.ID] = true
+		}
+		if x.Held, err = r.holdsOutside(ctx, run, *rows, seen); err != nil {
 			return nil, false, err
 		}
 		row.ExecutionID = x.ID
@@ -628,12 +642,42 @@ func (r *Runner) finish(ctx context.Context, move Advance, st State, a Action) e
 	}
 	// Workflows that follow this one start in the same transaction, so that
 	// none is lost if Aether stops in between.
-	followers, err := r.followers(ctx, move)
+	if err := r.follow(ctx, &move); err != nil {
+		return err
+	}
+	return r.store.Advance(ctx, move)
+}
+
+// follow adds to a move that ends the run being visited the runs that follow it.
+func (r *Runner) follow(ctx context.Context, move *Advance) error {
+	followers, err := r.followers(ctx, *move)
 	if err != nil {
 		return err
 	}
 	move.Children = append(move.Children, followers...)
-	return r.store.Advance(ctx, move)
+	return nil
+}
+
+// stopRun fails the run being visited, such as one over a limit, with
+// everything it has going, and starts what follows its failure.
+func (r *Runner) stopRun(ctx context.Context, run Run, reason string) error {
+	followers, err := r.followers(ctx, Advance{RunID: run.ID, To: RunFailed})
+	if err != nil {
+		return err
+	}
+	return r.failRun(ctx, run.ID, reason, followers...)
+}
+
+// failRun fails a run and interrupts the work it had going.
+func (r *Runner) failRun(ctx context.Context, runID, reason string, followers ...Run) error {
+	stopped, err := r.store.FailRun(ctx, runID, reason, followers...)
+	if err != nil || r.Stop == nil {
+		return err
+	}
+	for _, id := range stopped {
+		r.Stop(ctx, id)
+	}
+	return nil
 }
 
 // followers are the runs that after triggers start when this run ends: of
@@ -657,6 +701,11 @@ func (r *Runner) followers(ctx context.Context, move Advance) ([]Run, error) {
 	for _, row := range move.Write {
 		rows = replace(rows, row)
 	}
+	// A run may end with no answer, as one that failed at its first step does.
+	input := result(rows)
+	if strings.TrimSpace(input) == "" {
+		input = "the workflow " + d.Name + " ended with no answer"
+	}
 	var out []Run
 	for _, other := range all {
 		for _, t := range other.Triggers {
@@ -667,7 +716,7 @@ func (r *Runner) followers(ctx context.Context, move Advance) ([]Run, error) {
 				r.log.Info("an after trigger did not start a run: the chain is too long", "workflow", other.Name, "after", d.Name)
 				continue
 			}
-			next, err := StartRun(ctx, r.store, other, result(rows))
+			next, err := StartRun(ctx, r.store, other, input)
 			if err != nil {
 				r.log.Error("an after trigger could not start a run", "workflow", other.Name, "error", err)
 				continue
@@ -701,7 +750,10 @@ func (r *Runner) overLimit(ctx context.Context, d Definition, run Run) (string, 
 func (r *Runner) tryAgain(ctx context.Context, move *Advance, row RunStep) error {
 	var session execution.Session
 	var x execution.Execution
-	var err error
+	last, err := r.store.GetExecution(ctx, row.ExecutionID)
+	if err != nil {
+		return err
+	}
 	if row.Type == StepTool {
 		tool, args, _ := strings.Cut(row.Prompt, " ")
 		session, x, err = r.starter.PrepareTool(ctx, row.AgentID, tool, args)
@@ -711,6 +763,8 @@ func (r *Runner) tryAgain(ctx context.Context, move *Advance, row RunStep) error
 	if err != nil {
 		return err
 	}
+	// The same prompt holds the same text from outside.
+	x.Held = last.Held
 	row.State, row.WakeAt, row.Error, row.ExecutionID = StepRunning, time.Time{}, "", x.ID
 	move.Write = append(move.Write, row)
 	move.Starts = append(move.Starts, Start{Session: session, Execution: x})
@@ -940,7 +994,9 @@ func (r *Runner) fireTimers(ctx context.Context) error {
 		for _, t := range d.Triggers {
 			var err error
 			switch {
-			case t.Type == TriggerTimer && t.Enabled:
+			case t.Type == TriggerTimer && !t.Enabled:
+				err = r.switchedOff(ctx, d, t)
+			case t.Type == TriggerTimer:
 				err = r.fire(ctx, d, t, now)
 			case t.Type == TriggerFolder:
 				err = r.watch(ctx, d, t, now)
@@ -953,6 +1009,17 @@ func (r *Runner) fireTimers(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// switchedOff marks a timer that is off, so that switching it on again counts
+// from then, and does not run it at once for a time that passed meanwhile.
+func (r *Runner) switchedOff(ctx context.Context, d Definition, t Trigger) error {
+	key := TimerKey(d.Name, t.ID)
+	timer, found, err := r.store.Timer(ctx, key)
+	if err != nil || !found || timer.Spec == triggerOff {
+		return err
+	}
+	return r.store.RescheduleTimer(ctx, key, triggerOff, timer.Next)
 }
 
 func (r *Runner) fire(ctx context.Context, d Definition, t Trigger, now time.Time) error {
@@ -1037,7 +1104,7 @@ func (r *Runner) settleParallel(ctx context.Context, row *RunStep) (bool, string
 				if other == id {
 					continue
 				}
-				if err := r.store.FailRun(ctx, other, "another branch of the parallel step ended"); err != nil && !errors.Is(err, ErrConflict) {
+				if err := r.failRun(ctx, other, "another branch of the parallel step ended"); err != nil && !errors.Is(err, ErrConflict) {
 					return false, "", false, err
 				}
 			}
@@ -1112,16 +1179,14 @@ func (r *Runner) waitedTooLong(ctx context.Context, run Run, rows []RunStep, d D
 			err = decide(ctx, r.store, row.ID, false, "no decision in time", run, rows)
 		case s.Value != "":
 			err = Answer(ctx, r.store, run.ID, row.ID, s.Value)
-		default:
-			p := Compile(d)
-			st := p.Resume(run, rows)
-			row.State, row.Error = StepFailed, "no answer in time"
-			move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning, Write: []RunStep{row}, Poke: true}
-			if a, stop := p.Fail(&st, row.ID, row.Error); stop {
-				move.To, move.Error = RunFailed, a.Text
+			// One that cannot be taken, such as for want of room, ends the
+			// wait too: it would not fit the next time either.
+			if errors.Is(err, ErrInvalid) {
+				err = r.unanswered(ctx, run, rows, row, d, "no answer in time, and the default could not be taken: "+
+					strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
 			}
-			move.Engine = st
-			err = r.store.Advance(ctx, move)
+		default:
+			err = r.unanswered(ctx, run, rows, row, d, "no answer in time")
 		}
 		if errors.Is(err, ErrConflict) {
 			return nil // someone answered meanwhile
@@ -1129,6 +1194,20 @@ func (r *Runner) waitedTooLong(ctx context.Context, run Run, rows []RunStep, d D
 		return err
 	}
 	return nil
+}
+
+// unanswered fails the ask step a run waits on.
+func (r *Runner) unanswered(ctx context.Context, run Run, rows []RunStep, row RunStep, d Definition, why string) error {
+	p := Compile(d)
+	st := p.Resume(run, rows)
+	row.State, row.Error = StepFailed, why
+	move := Advance{RunID: run.ID, Version: run.Version, From: RunWaiting, To: RunRunning, Write: []RunStep{row}, Poke: true}
+	a, stop := p.Fail(&st, row.ID, row.Error)
+	if stop {
+		return r.finish(ctx, move, st, a)
+	}
+	move.Engine = st
+	return r.store.Advance(ctx, move)
 }
 
 // RunAgain continues a failed run from the step it failed at: that step runs
@@ -1151,8 +1230,15 @@ func RunAgain(ctx context.Context, store Store, runID string) error {
 	p := Compile(d)
 	st := run.Engine
 	failed := st.Failed
-	if failed == "" || st.Stack == nil {
-		return fmt.Errorf("%w: this run did not fail at one of its steps; start a new run", ErrConflict)
+	if failed == "" || len(st.Stack) == 0 {
+		return fmt.Errorf("%w: this run did not fail at one of its steps, or its steps were undone; start a new run", ErrConflict)
+	}
+	if d.Limits.OneAtATime && run.ParentRunID == "" {
+		if n, err := store.Unfinished(ctx, d.Name); err != nil {
+			return err
+		} else if n > 0 {
+			return fmt.Errorf("%w: this workflow runs one at a time, and another run of it has not finished", ErrConflict)
+		}
 	}
 	// The step failed just after it was taken from its block: step back.
 	top := &st.Stack[len(st.Stack)-1]
@@ -1400,7 +1486,8 @@ func (r *Runner) program(ctx context.Context, workflowID string) (Definition, *P
 }
 
 // holdsOutside reports whether a run holds text from outside, which its agent
-// steps' prompts may carry: an earlier step's execution read some, a run it
+// steps' prompts may carry: an earlier step's execution read some or a page
+// was watched, a run it
 // started or the run that started it holds some, or a webhook, a new mail or
 // another run's end started it. The last is cautious: the run that ended may have held
 // none. seen keeps a run from being looked at twice.
@@ -1419,6 +1506,10 @@ func (r *Runner) holdsOutside(ctx context.Context, run Run, rows []RunStep, seen
 	}
 	others := []string{run.ParentRunID}
 	for _, row := range rows {
+		// The output of a watch is the page's text.
+		if row.Type == StepWaitURL && row.State == StepDone {
+			return true, nil
+		}
 		if row.ExecutionID != "" {
 			if held, err := r.starter.Holds(ctx, row.ExecutionID); held || err != nil {
 				return held, err
@@ -1433,6 +1524,9 @@ func (r *Runner) holdsOutside(ctx context.Context, run Run, rows []RunStep, seen
 			continue
 		}
 		other, otherRows, err := r.store.GetRun(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return true, nil // It was deleted: no one can say what it held.
+		}
 		if err != nil {
 			return false, err
 		}

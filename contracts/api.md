@@ -275,7 +275,8 @@ is skipped, rather than run once late (the default).
 
 An after trigger is `{id, type: "after", workflow, on?, enabled?}`: when a run of
 `workflow` ends (`on`: `done`, the default, `failed`, or `ended`), a run of this
-workflow starts with that run's last answer as its input, in the same
+workflow starts with that run's last answer as its input (or, with no answer,
+a line saying so), in the same
 transaction. A chain of such runs stops at depth 3. `{{now}}` in any template is
 the date and time the step starts, such as `2026-12-22 09:30 Tuesday`.
 

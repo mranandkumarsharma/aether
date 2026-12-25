@@ -191,6 +191,7 @@ func run(log *slog.Logger) error {
 	flows := workflow.NewRunner(store, engine, sched.Wake, log)
 	sched.Finished = flows.Wake
 	flows.Look = pageLooker(store, toolRuntime)
+	flows.Stop = stopWork(sched)
 	flows.Mail = mailReader(toolRuntime)
 
 	listener, err := net.Listen("tcp", cfg.Addr)
@@ -351,6 +352,14 @@ func pageLooker(store interface {
 			return "", err
 		}
 		return runtime.LookAt(ctx, a, url)
+	}
+}
+
+// stopWork interrupts the work of an execution a workflow run was stopped with.
+func stopWork(sched *scheduler.Scheduler) func(context.Context, string) {
+	return func(ctx context.Context, executionID string) {
+		// It is cancelled in the store already; this ends what is running.
+		_, _ = sched.Cancel(ctx, executionID)
 	}
 }
 

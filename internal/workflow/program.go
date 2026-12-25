@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,8 @@ type State struct {
 	FailedAt string   `json:"failed_at,omitempty"`
 	// Lanes are the cursors of the together step that is open, one a lane.
 	Lanes []Lane `json:"lanes,omitempty"`
+	// lane says this is a lane's state, not the run's: see InLane.
+	lane bool
 }
 
 // Lane is where one lane of a together step is: its own stack, the record it
@@ -593,7 +596,8 @@ func (p *Program) RetryPolicy(stepID string) (Retry, bool) {
 // and Fail returns false. Otherwise the run fails, with the returned action.
 //
 // A handler catches failures of its own step and of anything inside it that has
-// no handler nearer. One that is already running catches nothing more.
+// no handler nearer. One that is already running catches nothing more, and none
+// catches the failure of its step's undo steps.
 func (p *Program) Fail(st *State, stepID, message string) (Action, bool) {
 	st.Open, st.Retries = nil, 0
 	running := map[string]bool{}
@@ -604,6 +608,8 @@ func (p *Program) Fail(st *State, stepID, message string) (Action, bool) {
 		case !found:
 		case branch == "on_error":
 			running[owner] = true
+		case branch == "undo":
+			i = 0 // What is below is left to undo, not around the step.
 		default:
 			candidates = append(candidates, owner)
 		}
@@ -628,7 +634,9 @@ func (p *Program) Fail(st *State, stepID, message string) (Action, bool) {
 		// An undo step failed too: stop, and say both.
 		return Action{Kind: ActionFail, StepID: st.FailedAt, Text: st.Failure + "; then undoing, " + failure}, true
 	}
-	if len(st.Done) > 0 {
+	// A lane only fails: the step that holds it may handle that, and if not,
+	// the run undoes what every lane finished.
+	if len(st.Done) > 0 && !st.lane {
 		// Undo what finished, the latest first, then end failed.
 		st.Undoing, st.Failure, st.FailedAt = true, failure, stepID
 		st.Stack = nil
@@ -729,7 +737,8 @@ func typed(text, valueType string) (json.RawMessage, error) {
 	switch valueType {
 	case "number":
 		n, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
-		if err != nil {
+		// "NaN" and "Infinity" are read as numbers, but JSON has neither.
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			return nil, fmt.Errorf("%q is not a number", truncate(text, 40))
 		}
 		return mustJSON(n), nil
@@ -1011,6 +1020,7 @@ func (p *Program) StartLanes(st *State, stepID string) {
 func (st *State) InLane(l Lane) State {
 	in := *st
 	in.Stack, in.Open, in.Retries, in.Lanes, in.Done, in.Undoing = l.Stack, l.Open, l.Retries, nil, nil, false
+	in.lane = true
 	return in
 }
 

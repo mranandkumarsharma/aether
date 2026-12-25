@@ -47,3 +47,21 @@ func TestUndoStepsHaveTheirAgents(t *testing.T) {
 		t.Errorf("walked %v", seen)
 	}
 }
+
+// The handler of a step is for that step, not for undoing it: a failing undo
+// is said, and what is left to undo is not passed over in silence.
+func TestAHandlerDoesNotCatchItsStepsUndo(t *testing.T) {
+	flow := []Step{
+		{ID: "book", Type: StepAgent, Agent: "a", Input: "book a room", Undo: []Step{agentStep("unbook", "cancel the room")},
+			OnError: []Step{agentStep("handle", "handle it")}},
+		agentStep("send", "send it"),
+	}
+	check(t, flow, "x", "book: book a room\nsend: send it\nunbook: cancel the room\nFAIL step send: no; then undoing, step unbook: busy",
+		failsAlways(map[string]string{"send": "no", "unbook": "busy"}))
+
+	// Undo steps are outside the loop their step was in, so they cannot leave it.
+	if _, err := New("f", []Step{{ID: "loop", Type: StepForEach, Items: "[1]", Body: []Step{
+		{ID: "a", Type: StepAgent, Agent: "a", Input: "x", Undo: []Step{{ID: "b", Type: StepBreak}}}}}}); err == nil {
+		t.Error("a break among undo steps was accepted")
+	}
+}

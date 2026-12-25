@@ -439,6 +439,9 @@ func (sc *scope) step(s *Step, depth int) error {
 		if s.Value != "" && (s.Duration == "" || (len(s.Options) > 0 && !slices.Contains(s.Options, s.Value))) {
 			return fail("a default answer needs a duration, and must be one of the options if there are any")
 		}
+		if s.Value != "" && (strings.TrimSpace(s.Value) == "" || len(s.Value) > maxAnswer) {
+			return fail("a default answer is 1 to %d characters", maxAnswer)
+		}
 		if strings.TrimSpace(s.Message) == "" || !variable.MatchString(s.Name) {
 			return fail("an ask step needs a message and the name of the variable for its answer")
 		}
@@ -530,25 +533,24 @@ func (sc *scope) step(s *Step, depth int) error {
 	type inner struct {
 		steps  []Step
 		locals []string
-		loop   bool
+		// loops is how many loops the steps are inside.
+		loops int
 	}
-	blocks := []inner{{s.Then, nil, false}}
+	blocks := []inner{{s.Then, nil, sc.loops}}
 	for _, c := range s.Cases {
-		blocks = append(blocks, inner{c.Steps, nil, false})
+		blocks = append(blocks, inner{c.Steps, nil, sc.loops})
 	}
-	blocks = append(blocks, inner{s.Else, nil, false}, inner{s.Body, s.loopNames(), true}, inner{s.Undo, nil, false})
+	// Undo steps run once the run has failed, outside every loop.
+	blocks = append(blocks, inner{s.Else, nil, sc.loops}, inner{s.Body, s.loopNames(), sc.loops + 1}, inner{s.Undo, nil, 0})
 	for _, b := range blocks {
 		if len(b.steps) == 0 {
 			continue
 		}
 		restore := local(b.locals...)
-		if b.loop {
-			sc.loops++
-		}
+		loops := sc.loops
+		sc.loops = b.loops
 		err := sc.block(b.steps, depth+1)
-		if b.loop {
-			sc.loops--
-		}
+		sc.loops = loops
 		restore()
 		if err != nil {
 			return err
@@ -725,11 +727,12 @@ func variablesSet(d Definition) map[string]bool {
 		set[p] = true
 	}
 	walk(d.Steps, func(s *Step) {
-		if s.Type == StepSetVariable {
+		// Only steps that keep a variable have a name: see fields.
+		if s.Name != "" {
 			set[s.Name] = true
 		}
-		for _, r := range s.Returns {
-			set[r] = true
+		for _, f := range slices.Concat(s.Fields, s.Returns) {
+			set[f] = true
 		}
 	})
 	return set

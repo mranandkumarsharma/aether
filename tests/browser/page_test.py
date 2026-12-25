@@ -1851,7 +1851,7 @@ def search_index(t):
                                  "tools": ["search_index"], "allowed_paths": [work]})
     t.run("finder", '{"query": "kitchen quote"}')
     expect(page.locator(".pagehead .pill")).to_have_text("Done", timeout=10000)
-    expect(page.locator(".activity")).to_contain_text("Searched the index")
+    expect(page.locator(".activity")).to_contain_text("Search the index")
     expect(page.locator(".answer, .card").filter(has_text="House > Kitchen").first).to_be_visible()
     # Searched by meaning too: the test embedding model gives every passage a
     # vector, and a passage found both ways says so.

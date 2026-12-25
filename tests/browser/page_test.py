@@ -957,7 +957,7 @@ def mac_steps(t):
     assert steps[1]["arguments"] == {"title": "buy {{input}}", "due": "tomorrow 18:00", "list": ""}, steps
     run_it("milk")
     expect(page.get_by_text("Allow this? Add a reminder", exact=False)).to_be_visible(timeout=10000)
-    expect(page.locator(".card.attention pre")).to_contain_text("Add a reminder: buy milk, due tomorrow 18:00")
+    expect(page.locator(".card.attention pre")).to_contain_text(re.compile(r"Add a reminder: buy milk, due \w+ \d+ \w+ \d+ 18:00"))
     # The calendar was read without asking; under test nothing really ran.
     expect(page.locator(".flow .step").first).to_contain_text("test: would run osascript")
     page.wait_for_timeout(1000)

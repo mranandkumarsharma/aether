@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
@@ -79,8 +80,9 @@ const (
 )
 
 // Tools returns the tools, which run programs with run.
-func Tools(run Run) []toolkit.Tool {
-	now := time.Now
+func Tools(run Run) []toolkit.Tool { return tools(run, time.Now) }
+
+func tools(run Run, now func() time.Time) []toolkit.Tool {
 	return []toolkit.Tool{
 		change("reminders_add", "Add a reminder to the Reminders app, with an optional due date and list.",
 			[]toolkit.Param{
@@ -91,11 +93,18 @@ func Tools(run Run) []toolkit.Tool {
 			},
 			func(args toolkit.Args) (string, error) {
 				s := "Add a reminder: " + str(args, "title")
-				if d := str(args, "due"); d != "" {
-					s += ", due " + d
+				due, has, err := when(str(args, "due"), now())
+				if err != nil {
+					return "", err
+				}
+				if has {
+					s += ", due " + due.Format(shown)
 				}
 				if l := str(args, "list"); l != "" {
 					s += ", in the list " + l
+				}
+				if n := str(args, "notes"); n != "" {
+					s += "\nnotes: " + n
 				}
 				return s, nil
 			},
@@ -138,9 +147,16 @@ func Tools(run Run) []toolkit.Tool {
 				{Name: "calendar", Kind: "string", Description: "Which calendar. The first one that can be changed if omitted."},
 			},
 			func(args toolkit.Args) (string, error) {
-				s := "Add a calendar event: " + str(args, "title") + ", from " + str(args, "start")
-				if e := str(args, "end"); e != "" {
-					s += " to " + e
+				start, end, err := times(args, now())
+				if err != nil {
+					return "", err
+				}
+				s := "Add a calendar event: " + str(args, "title") + ", from " + start.Format(shown) + " to " + end.Format(shown)
+				if c := str(args, "calendar"); c != "" {
+					s += ", in the calendar " + c
+				}
+				if n := str(args, "notes"); n != "" {
+					s += "\nnotes: " + n
 				}
 				return s, nil
 			},
@@ -153,18 +169,9 @@ func Tools(run Run) []toolkit.Tool {
 				if err != nil {
 					return "", err
 				}
-				start, has, err := when(str(args, "start"), now())
-				if err != nil || !has {
-					return "", errors.New("start must be a date and time, such as 2026-12-22 14:00")
-				}
-				end := start.Add(time.Hour)
-				if e, hasEnd, err := when(str(args, "end"), now()); err != nil {
+				start, end, err := times(args, now())
+				if err != nil {
 					return "", err
-				} else if hasEnd {
-					end = e
-				}
-				if !end.After(start) {
-					return "", errors.New("the end must be after the start")
 				}
 				args2 := append([]string{title, notes, str(args, "calendar")}, parts(start)...)
 				if _, err := osascript(ctx, run, addEvent, append(args2, parts(end)...)...); err != nil {
@@ -172,7 +179,8 @@ func Tools(run Run) []toolkit.Tool {
 				}
 				return "Added " + strconv.Quote(title) + " on " + start.Format("Mon 2 Jan 15:04") + ".", nil
 			}),
-		read("calendar_list", "List the calendar's events from today on, for a number of days, such as for a morning brief.",
+		// An event may be an invitation someone else sent.
+		fromOutside(read("calendar_list", "List the calendar's events from today on, for a number of days, such as for a morning brief.",
 			[]toolkit.Param{{Name: "days", Kind: "integer", Description: "How many days, from 1 (today) to 31. 1 if omitted."}},
 			func(ctx context.Context, args toolkit.Args) (string, error) {
 				days, err := toolkit.Whole(args, "days", 1, 1, 31)
@@ -191,7 +199,7 @@ func Tools(run Run) []toolkit.Tool {
 					return "Nothing on the calendar.", nil
 				}
 				return out, nil
-			}),
+			})),
 		eventTool(run, "calendar_update", "Change an event in the Calendar app: its title, times or notes. Give the id calendar_list shows; what is not given stays.",
 			[]toolkit.Param{
 				{Name: "id", Kind: "string", Required: true, Description: "The event's id, from calendar_list."},
@@ -292,7 +300,11 @@ func Tools(run Run) []toolkit.Tool {
 				{Name: "folder", Kind: "string", Description: "The folder, such as Notes. The default folder if omitted."},
 			},
 			func(args toolkit.Args) (string, error) {
-				return "Make a note: " + str(args, "title") + "\n\n" + str(args, "body"), nil
+				s := "Make a note: " + str(args, "title")
+				if f := str(args, "folder"); f != "" {
+					s += ", in the folder " + f
+				}
+				return s + "\n\n" + str(args, "body"), nil
 			},
 			func(ctx context.Context, args toolkit.Args) (string, error) {
 				title, err := toolkit.Words(args, "title", maxTitle, true)
@@ -436,7 +448,13 @@ func change(name, about string, params []toolkit.Param, summary func(toolkit.Arg
 			s, err := summary(args)
 			return s, toolkit.Hash([]byte(s)), err
 		},
-		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
+		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, c execution.Call) (string, error) {
+			// "tomorrow" approved before midnight is another day after it.
+			if s, err := summary(args); err != nil {
+				return "", err
+			} else if c.Precondition != "" && toolkit.Hash([]byte(s)) != c.Precondition {
+				return "", errors.New("the day has changed since this was approved; ask again")
+			}
 			return do(ctx, args)
 		},
 	}
@@ -454,6 +472,35 @@ func read(name, about string, params []toolkit.Param, do func(context.Context, t
 	}
 }
 
+// fromOutside marks a tool whose answer others may have written.
+func fromOutside(t toolkit.Tool) toolkit.Tool {
+	t.Outside = true
+	return t
+}
+
+// shown is how a time is written for a person to approve: the day itself,
+// whatever word the agent used for it.
+const shown = "Mon 2 Jan 2006 15:04"
+
+// times are a new event's: an hour long unless an end is given.
+func times(args toolkit.Args, now time.Time) (start, end time.Time, err error) {
+	start, has, err := when(str(args, "start"), now)
+	if err != nil || !has {
+		return start, end, errors.New("start must be a date and time, such as 2026-12-22 14:00")
+	}
+	end, has, err = when(str(args, "end"), now)
+	if err != nil {
+		return start, end, err
+	}
+	if !has {
+		end = start.Add(time.Hour)
+	}
+	if !end.After(start) {
+		return start, end, errors.New("the end must be after the start")
+	}
+	return start, end, nil
+}
+
 func str(args toolkit.Args, name string) string {
 	s, _ := args[name].(string)
 	return s
@@ -465,7 +512,10 @@ func addresses(s string, required bool) ([]string, error) {
 	var out []string
 	for _, a := range strings.Split(s, ",") {
 		if a = strings.TrimSpace(a); a != "" {
-			if !strings.Contains(a, "@") || strings.ContainsAny(a, " \n\t<>\"") {
+			// Any line end inside one would make two addresses of it later.
+			if !strings.Contains(a, "@") || strings.ContainsAny(a, "<>\"") || strings.ContainsFunc(a, func(r rune) bool {
+				return unicode.IsSpace(r) || !unicode.IsPrint(r)
+			}) {
 				return nil, fmt.Errorf("%q is not an email address", a)
 			}
 			out = append(out, a)

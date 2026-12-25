@@ -35,6 +35,8 @@ type Sent struct {
 // was sent, so a restart neither sends an item twice nor reads a tap twice.
 type Store interface {
 	TelegramChat(ctx context.Context) (chat, offset int64, err error)
+	// SetTelegramChat pairs a chat, or none for 0. What was sent to another
+	// chat before is forgotten, so what still waits is sent to this one.
 	SetTelegramChat(ctx context.Context, chat int64) error
 	SetTelegramOffset(ctx context.Context, offset int64) error
 	// ClaimTelegram records that an item is to be sent; fresh is false if it
@@ -91,21 +93,9 @@ func (b *Bridge) Pair() (string, time.Time, error) {
 	return b.code, b.codeUntil, nil
 }
 
-// Unpair forgets the chat, and closes what was sent to it.
+// Unpair forgets the chat, and what was sent to it.
 func (b *Bridge) Unpair(ctx context.Context) error {
-	if err := b.Store.SetTelegramChat(ctx, 0); err != nil {
-		return err
-	}
-	open, err := b.Store.OpenTelegram(ctx)
-	if err != nil {
-		return err
-	}
-	for _, s := range open {
-		if err := b.Store.CloseTelegram(ctx, s.Row); err != nil {
-			return err
-		}
-	}
-	return nil
+	return b.Store.SetTelegramChat(ctx, 0)
 }
 
 // Paired reports whether a chat is paired.
@@ -190,6 +180,12 @@ func (b *Bridge) handle(ctx context.Context, u Update) error {
 	}
 	if u.Callback == "" {
 		if u.ChatID != 0 && b.takeCode(u.Text) {
+			// A group's number is below zero. Everyone in one could press the
+			// buttons, and has now seen the code, which is used up.
+			if u.ChatID < 0 {
+				_, err := b.Client.Send(ctx, u.ChatID, "Not paired: in a group, anyone could answer for you. Make a new code and send it to me in a chat of our own.")
+				return err
+			}
 			if err := b.Store.SetTelegramChat(ctx, u.ChatID); err != nil {
 				return err
 			}
@@ -306,7 +302,7 @@ func (b *Bridge) Relay(ctx context.Context) error {
 		text := "Aether asks: " + it.Line
 		var buttons []Button
 		if it.PageOnly {
-			text += "\n\nAnswer this on the Aether page: it sends or deletes something."
+			text += "\n\nAnswer this one on the Aether page."
 		} else {
 			buttons = []Button{{"Approve", data(row, true)}, {"Deny", data(row, false)}}
 		}

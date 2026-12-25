@@ -775,7 +775,9 @@ runs and memories, but no API keys or token. To restore one, stop Aether, delete
 `~/.aether/aether.db`.
 
 Deleting removes finished runs and finished workflow runs, with their history,
-for good. Unfinished runs, agents, workflows, and memories stay.
+for good. Unfinished runs, agents, workflows, and memories stay. A chat you
+still use keeps its old turns, and a run that another one started stays as long
+as that one does.
 
 ## Configuration
 
@@ -850,8 +852,8 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
 -   Approval rules last 30 days and are by tool, agent and site, not by
     folder or by the content of a call. `notify` needs no approval, by
     design, so that unattended workflows can use it.
--   **Text from outside** (a mail, a web page, an MCP server's or another
-    program's reply, past runs) may hold instructions aimed at the agent. Once
+-   **Text from outside** (a mail, a web page, a calendar event, an MCP
+    server's or another program's reply, past runs) may hold instructions aimed at the agent. Once
     a run has read some, every call it makes asks you first, but for quiet
     tools that change nothing and send nothing off the Mac (reading files and
     mail, search, the time, notifications). A chat's later turns, and a

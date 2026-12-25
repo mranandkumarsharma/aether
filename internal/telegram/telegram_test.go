@@ -328,6 +328,10 @@ func TestALineNamesTheToolAndItsTargetOnly(t *testing.T) {
 		{"edit_file", `{"path":"a.go","old_text":"x","new_text":"y"}`, "Change the file a.go"},
 		{"http_request", `{"method":"post","url":"https://api.example.com/x?token=abc","body":"b"}`, "Send a POST request to api.example.com"},
 		{"notes_add", `{"title":"Plan","body":"private"}`, "Make a note: Plan"},
+		// The end of a path is where the file is, and nothing hides in it.
+		{"write_file", `{"path":"` + strings.Repeat("d/", 100) + `run.sh"}`, "Write the file " + strings.Repeat("d/", 100) + "run.sh"},
+		{"write_file", `{"path":"` + strings.Repeat("d", 400) + `/run.sh"}`, "Write the file " + strings.Repeat("d", 150) + "…" + strings.Repeat("d", 143) + "/run.sh"},
+		{"write_file", `{"path":"a\u202egnp.sh"}`, `Write the file a\u{202E}gnp.sh`},
 		{"remember", `{"fact":"my PIN is 1234"}`, "Remember something for later"},
 		{"box__note", `{"text":"x"}`, "Use the tool box__note"},
 		{"calendar_add", `not json`, "Add a calendar event: ,"},
@@ -338,5 +342,56 @@ func TestALineNamesTheToolAndItsTargetOnly(t *testing.T) {
 	}
 	if !telegram.PageOnly("mail_send", true) || !telegram.PageOnly("box__note", false) || telegram.PageOnly("write_file", true) {
 		t.Error("page-only tools")
+	}
+}
+
+// What waits is sent to the chat paired now, whatever an earlier one was sent,
+// and no message of the earlier chat is edited in the new one.
+func TestANewChatIsSentWhatStillWaits(t *testing.T) {
+	for _, unpair := range []bool{true, false} {
+		f := newFixture(t)
+		f.pair(t, 42)
+		f.pending = []telegram.Item{{Key: "a1", Line: "Make a note: Plan"}}
+		f.relay(t)
+		if calls := f.bot.took(); len(calls) != 1 {
+			t.Fatalf("first chat: %v", calls)
+		}
+		if unpair {
+			if err := f.bridge.Unpair(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		code, _, _ := f.bridge.Pair()
+		f.bot.message(9, 77, "/start "+code)
+		f.poll(t)
+		f.bot.took()
+		f.relay(t)
+		if calls := f.bot.took(); len(calls) != 1 || calls[0].method != "sendMessage" || calls[0].body["chat_id"].(float64) != 77 {
+			t.Fatalf("unpair %v, new chat: %v", unpair, calls)
+		}
+		f.pending = nil
+		f.relay(t)
+		if calls := f.bot.took(); len(calls) != 1 {
+			t.Errorf("unpair %v, once answered: %v", unpair, calls)
+		}
+	}
+}
+
+// In a group anyone could press the buttons, so one is never paired, and the
+// code it has seen no longer works.
+func TestAGroupIsNeverPaired(t *testing.T) {
+	f := newFixture(t)
+	code, _, err := f.bridge.Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.bot.message(1, -100123, "/start "+code)
+	f.bot.message(2, 66, "/start "+code)
+	f.poll(t)
+	if chat, _, _ := f.store.TelegramChat(context.Background()); chat != 0 {
+		t.Fatalf("paired %d", chat)
+	}
+	if calls := f.bot.took(); len(calls) != 1 || !strings.HasPrefix(calls[0].body["text"].(string), "Not paired") {
+		t.Errorf("calls %v", calls)
 	}
 }

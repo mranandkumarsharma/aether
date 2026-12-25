@@ -15,7 +15,7 @@ func TestEveryToolSaysWhetherItIsQuietAndWhereItsTextComesFrom(t *testing.T) {
 	quiet := []string{"list_files", "find_files", "read_file", "search_files", "recall", "recall_runs", "git_log",
 		"git_show", "load_skill", "current_time", "notify", "run_python", "search_index", "reminders_list",
 		"calendar_list", "calendar_free", "mail_list", "mail_read", "speak"}
-	outside := []string{"recall_runs", "web_fetch", "http_request", "mail_list", "mail_read"}
+	outside := []string{"recall_runs", "web_fetch", "http_request", "mail_list", "mail_read", "calendar_list"}
 	r, _, _ := setup(t)
 	var gotQuiet, gotOutside []string
 	for _, tl := range r.tools {

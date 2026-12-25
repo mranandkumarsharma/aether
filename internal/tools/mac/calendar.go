@@ -79,19 +79,29 @@ func eventTool(run Run, name, about string, params []toolkit.Param, summary func
 				return "", "", err
 			}
 			s, err := summary(ev, args)
-			return s, toolkit.Hash([]byte(ev.raw)), err
+			return s, asShown(ev, s), err
 		},
 		Run: func(ctx context.Context, _ agent.Agent, args toolkit.Args, c execution.Call) (string, error) {
 			ev, err := findOne(ctx, run, str(args, "id"))
 			if err != nil {
 				return "", err
 			}
-			if toolkit.Hash([]byte(ev.raw)) != c.Precondition {
-				return "", errors.New("the event has changed since it was approved; ask again")
+			// What was approved is the event as it was, and what is made of it:
+			// "tomorrow" is another day after midnight.
+			s, err := summary(ev, args)
+			if err != nil {
+				return "", err
+			}
+			if asShown(ev, s) != c.Precondition {
+				return "", errors.New("the event, or the day, has changed since it was approved; ask again")
 			}
 			return do(ctx, ev, args)
 		},
 	}
+}
+
+func asShown(ev event, summary string) string {
+	return toolkit.Hash([]byte(ev.raw + "\x00" + summary))
 }
 
 // edit is what calendar_update makes of an event.

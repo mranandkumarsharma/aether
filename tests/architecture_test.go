@@ -43,7 +43,7 @@ var modules = map[string]string{
 	"internal/workflow":  "agent execution id text",
 	// Brings what waits to the owner's phone, through a store and functions
 	// it is given.
-	"internal/telegram": "",
+	"internal/telegram": "text",
 	// Rules that let routine calls run without asking.
 	"internal/rules": "",
 	// Reads mail from the owner's mail server, and only reads.

@@ -175,7 +175,7 @@ func TestEventsNotesMailAndTheRest(t *testing.T) {
 	if _, err := call(t, f, "clipboard_copy", toolkit.Args{"text": "copied"}); err != nil || f.given()[0] != "copied" {
 		t.Errorf("clipboard %q %v", f.args, err)
 	}
-	if s, _, err := tool(t, f, "reminders_add").Preview(agent.Agent{}, toolkit.Args{"title": "Milk", "due": "tomorrow 9:00"}); err != nil || s != "Add a reminder: Milk, due tomorrow 9:00" {
+	if s, _, err := tool(t, f, "reminders_add").Preview(agent.Agent{}, toolkit.Args{"title": "Milk", "due": "tomorrow 9:00"}); err != nil || s != "Add a reminder: Milk, due "+time.Now().AddDate(0, 0, 1).Format("Mon 2 Jan 2006")+" 09:00" {
 		t.Errorf("preview = %q %v", s, err)
 	}
 }
@@ -217,6 +217,8 @@ func TestASentMailIsExactlyWhatWasApproved(t *testing.T) {
 		{"to": "a@x.org", "cc": "Bo <bo@x.org>", "subject": "s", "body": "b"},
 		{"to": "a@x.org", "subject": "", "body": "b"},
 		{"to": "a@x.org", "subject": "s", "body": strings.Repeat("b", maxText+1)},
+		{"to": "a@x.org\rb@evil.example", "subject": "s", "body": "b"},
+		{"to": "a@x.org\u2029b@evil.example", "subject": "s", "body": "b"},
 		{"to": strings.Repeat("a@x.org,", 15), "cc": strings.Repeat("c@x.org,", 6), "subject": "s", "body": "b"},
 	} {
 		if _, _, err := tl.Preview(agent.Agent{}, bad); err == nil {
@@ -256,5 +258,61 @@ func TestAnAppThatDoesNotAnswerIsCalledBusy(t *testing.T) {
 		"echo '554:580: execution error: Mail got an error: AppleEvent timed out. (-1712)' >&2; exit 1")
 	if err == nil || !strings.Contains(err.Error(), "did not answer in time") || !strings.Contains(err.Error(), "downloading") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// What is approved says everything the call will do, and the day itself: a
+// "tomorrow" approved before midnight does not become the day after.
+func TestAnApprovalNamesTheDayAndHoldsForIt(t *testing.T) {
+	at := time.Date(2026, 12, 26, 23, 50, 0, 0, time.Local)
+	f := &fake{reply: "ok"}
+	find := func(name string) toolkit.Tool {
+		for _, tl := range tools(f.run, func() time.Time { return at }) {
+			if tl.Name == name {
+				return tl
+			}
+		}
+		t.Fatal(name)
+		return toolkit.Tool{}
+	}
+	for name, c := range map[string]struct {
+		args toolkit.Args
+		want string
+	}{
+		"reminders_add": {toolkit.Args{"title": "Milk", "due": "tomorrow 9:00", "notes": "oat"},
+			"Add a reminder: Milk, due Sun 27 Dec 2026 09:00\nnotes: oat"},
+		"calendar_add": {toolkit.Args{"title": "Lunch", "start": "tomorrow 13:00", "calendar": "Home", "notes": "bring the plan"},
+			"Add a calendar event: Lunch, from Sun 27 Dec 2026 13:00 to Sun 27 Dec 2026 14:00, in the calendar Home\nnotes: bring the plan"},
+		"notes_add": {toolkit.Args{"title": "Plan", "body": "b", "folder": "Work"}, "Make a note: Plan, in the folder Work\n\nb"},
+	} {
+		tl := find(name)
+		summary, pre, err := tl.Preview(agent.Agent{}, c.args)
+		if err != nil || summary != c.want {
+			t.Errorf("%s: %q %v", name, summary, err)
+		}
+		if _, err := tl.Run(context.Background(), agent.Agent{}, c.args, execution.Call{Precondition: pre}); err != nil {
+			t.Errorf("%s the same day: %v", name, err)
+		}
+	}
+	args := toolkit.Args{"title": "Milk", "due": "tomorrow 9:00"}
+	event := toolkit.Args{"id": "E1", "start": "tomorrow 9:00"}
+	_, pre, err := find("reminders_add").Preview(agent.Agent{}, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reply = anEvent
+	_, eventPre, err := find("calendar_update").Preview(agent.Agent{}, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(20 * time.Minute)
+	if _, err := find("reminders_add").Run(context.Background(), agent.Agent{}, args, execution.Call{Precondition: pre}); err == nil {
+		t.Error("a reminder approved for one day was made for another")
+	}
+	if _, err := find("calendar_update").Run(context.Background(), agent.Agent{}, event, execution.Call{Precondition: eventPre}); err == nil {
+		t.Error("an event approved for one day was moved to another")
+	}
+	if !find("calendar_list").Outside {
+		t.Error("the calendar may hold invitations others sent")
 	}
 }

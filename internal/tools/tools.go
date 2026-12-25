@@ -347,7 +347,12 @@ func (r *Runtime) check(a agent.Agent, name, raw string) (toolkit.Tool, toolkit.
 }
 
 // Preview describes the change a call would make.
-func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) (string, string, error) {
+func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) (summary, precondition string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			summary, precondition, err = "", "", fmt.Errorf("the change could not be worked out: %v", p)
+		}
+	}()
 	t, args, err := r.check(a, name, raw)
 	if err != nil {
 		return "", "", err
@@ -361,7 +366,7 @@ func (r *Runtime) Preview(ctx context.Context, a agent.Agent, name, raw string) 
 		summary := name + " " + raw
 		return text.Reveal(summary), toolkit.Hash([]byte(summary)), nil
 	}
-	summary, precondition, err := t.Preview(a, args)
+	summary, precondition, err = t.Preview(a, args)
 	// The one place summaries are made safe to read, for every tool.
 	return text.Reveal(summary), precondition, err
 }
@@ -396,6 +401,17 @@ func (r *Runtime) Invoke(ctx context.Context, a agent.Agent, c execution.Call) (
 	// A blocked filesystem call cannot be interrupted, so it is abandoned.
 	done := make(chan result, 1)
 	go func() {
+		// A mistake in a tool ends its call, not Aether and every other run.
+		defer func() {
+			if p := recover(); p != nil {
+				err := fmt.Errorf("the tool stopped on a mistake of its own: %v", p)
+				if !t.ReadOnly {
+					// What it had done by then is not known.
+					err = fmt.Errorf("%w: %w", execution.ErrOutcomeUnknown, err)
+				}
+				done <- result{"", err}
+			}
+		}()
 		output, err := t.Run(ctx, a, args, c)
 		done <- result{output, err}
 	}()

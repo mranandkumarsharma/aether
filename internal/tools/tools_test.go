@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,5 +227,32 @@ func TestToolTimeout(t *testing.T) {
 		}}}
 	if _, err := invoke(r, a, "list_files", `{}`); err == nil || !strings.Contains(err.Error(), "deadline") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A mistake in one tool must not stop Aether and every other run.
+func TestAToolThatPanicsFailsItsCallOnly(t *testing.T) {
+	r, a, _ := setup(t)
+	broken := func(name string, readOnly bool) toolkit.Tool {
+		return toolkit.Tool{
+			Name: name, Version: "1", Description: "x", ReadOnly: readOnly, Timeout: time.Second, MaxOutput: 100,
+			Run: func(context.Context, agent.Agent, toolkit.Args, execution.Call) (string, error) {
+				var none []string
+				return none[1], nil
+			},
+			Preview: func(agent.Agent, toolkit.Args) (string, string, error) { panic("no summary") },
+		}
+	}
+	r.tools = append(r.tools, broken("reads", true), broken("changes", false))
+	a.Tools = append(a.Tools, "reads", "changes")
+	if _, err := invoke(r, a, "reads", "{}"); err == nil || errors.Is(err, execution.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "index out of range") {
+		t.Errorf("a tool that reads: %v", err)
+	}
+	// It may have changed something before it stopped: a person is asked.
+	if _, err := r.Invoke(context.Background(), a, execution.Call{Name: "changes", Arguments: "{}", Precondition: "seen"}); !errors.Is(err, execution.ErrOutcomeUnknown) {
+		t.Errorf("a tool that changes: %v", err)
+	}
+	if _, _, err := r.Preview(context.Background(), a, "changes", "{}"); err == nil {
+		t.Error("a summary that failed was given")
 	}
 }

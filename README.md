@@ -2,12 +2,69 @@
 
 ![CI](https://github.com/mranandkumarsharma/aether/actions/workflows/ci.yml/badge.svg)
 
-A model-agnostic runtime for AI agents. See [docs/product.md](docs/product.md)
-and [docs/architecture.md](docs/architecture.md).
+**Give AI agents real work on your Mac, and stay in charge of what they change.**
 
-**Status:** the MVP steps are built. Agents can use Groq or Gemini models,
-read files, write files with your approval, use MCP tools, run workflows, and call your own Python
-functions. It is not yet production ready; see the limitations below.
+The model thinks. Aether manages what happens next: it checks every tool call,
+asks you before anything is changed or sent, runs it, and records it. It works
+with Groq, Gemini, or a model running on your own Mac.
+
+![An agent wants to change a file. Aether shows the lines that would go and the lines that would come, with Approve, Always allow and Deny.](docs/images/approval.png)
+
+## What it does
+
+-   **Asks first.** You see the exact change, and approve that change only. If
+    the file is different by then, nothing is written.
+-   **Survives a crash.** Every workflow step is one database transaction. A test
+    kills the engine at every move of a run, and the run still ends the same.
+-   **Runs workflows.** Branches, loops, steps side by side, questions,
+    approvals, timers, webhooks, and watches on a folder, an inbox or a web page.
+-   **Searches your files** by meaning and by words, PDFs and Word documents
+    included, inside only the folders you choose.
+-   **Works with your Mac and phone:** mail, calendar, reminders and notes, MCP
+    servers, your own Python functions, and approvals from Telegram.
+-   **Distrusts what it reads.** Once an agent has read a mail or a web page,
+    anything it does that could change or send something asks you, even if you
+    had allowed it before.
+-   **Keeps a record.** Every run can be opened step by step, an audit log shows
+    who did what, and a finished run can be saved and replayed as a test.
+
+| A run, step by step | The workflow builder |
+|---|---|
+| ![A finished workflow run: the problems an agent found in customer feedback, the plan it wrote, and the file it saved after approval.](docs/images/workflow-run.png) | ![The workflow builder: a message is classified, then goes down the branch for its kind; one branch asks for approval.](docs/images/workflow-builder.png) |
+
+The answers in these pictures are from `qwen3.5:9b`, running on the same Mac.
+The company and its customers are made up.
+
+## How it works
+
+```mermaid
+flowchart LR
+    you["You: web page, command line, Python, phone"] --> aether
+    subgraph aether["aetherd, one Go program on your Mac"]
+        engine["Engine: runs, workflows, recovery"] --> check["Every tool call: allowed? approved?"]
+        engine --> db[("SQLite: every step, before the next")]
+    end
+    engine <--> model["A model: Groq, Gemini or local"]
+    check --> tools["Files, web, mail, MCP, your Python"]
+```
+
+The model only proposes. It never runs a tool itself, and nothing it writes
+counts as permission. More in [docs/architecture.md](docs/architecture.md) and
+[docs/design-workflows.md](docs/design-workflows.md).
+
+**Status:** in active development, for one Mac, and not yet production ready: see
+the [current limitations](#current-limitations).
+
+**Find your way:** [Start](#start) ·
+[Models](#use-groq) ·
+[A model on this Mac](#use-a-model-on-this-mac) ·
+[Approvals and rules](#approvals-and-rules) ·
+[Workflows](#workflows) ·
+[Search your files](#search-your-files) ·
+[MCP servers](#mcp-servers) ·
+[Python](#your-own-tools-in-python) ·
+[Security review](docs/security-review.md) ·
+[Tests](#test)
 
 ## Start
 

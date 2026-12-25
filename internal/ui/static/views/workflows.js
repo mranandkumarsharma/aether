@@ -7,7 +7,7 @@ import { button, el, empty, field, textBox, area } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { api as ownApi, canBuild, enc, isAdmin, setViewing, there, userName, viewing } from "../core/api.js";
 import { act, decision, detail, draw, folding, forget, refresh, route } from "../core/page.js";
-import { ago, finished, pill } from "../parts/words.js";
+import { ago, finished, pill, runState } from "../parts/words.js";
 import { agents as ownAgents } from "../parts/agents.js";
 import { TEMPLATES } from "../parts/templates.js";
 import { answerBox, approvalCard } from "../parts/approvals.js";
@@ -513,7 +513,7 @@ async function showWorkflowRun(id, sub) {
   draw(detail, [run, pending, tab], () => el("div", { class: "page broad" },
     el("a", { class: "backlink", href: "#workflows/" + run.workflow_id + "/runs" }, icon("back", 14), "Runs of " + run.name),
     el("div", { class: "pagehead" }, el("h1", {}, run.name),
-      pill(run.queued ? "QUEUED" : run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : run.state), el("span", { class: "grow" }),
+      pill(run.queued ? "QUEUED" : run.steps.some((s) => s.type === "ask" && s.state === "WAITING_FOR_APPROVAL") ? "NEEDS_ANSWER" : runState(run)), el("span", { class: "grow" }),
       el("a", { class: "button", href: "#workflows/" + run.workflow_id }, "Open the workflow"),
       !finished(run.state) && act(button("Cancel", { class: "danger" }), () => api("POST", path + "/cancel")),
       // A failed run may go on from its failed step, once what it needed is fixed.
@@ -570,7 +570,7 @@ async function showWorkflowRun(id, sub) {
     variables.length ? folding(run.id + "-variables", { class: "more" }, "Variables",
       el("table", { class: "events" }, variables.map(([name, value]) => el("tr", {}, el("td", {}, name), el("td", {}, value))))) : null),
     sideCard("Details", [
-      ["Status", pill(run.state)],
+      ["Status", pill(runState(run))],
       ["Workflow", el("a", { href: "#workflows/" + run.workflow_id }, run.name)],
       ["Version", run.version ? String(run.version) : "–"],
       ["Started by", byWords],
@@ -665,7 +665,7 @@ function runsTable(runs, withWorkflow) {
       return el("tr", { class: "link", onclick: (e) => { if (!e.target.closest("a, button")) location.hash = "workflows/" + r.id; } },
         withWorkflow && el("td", {}, el("a", { href: "#workflows/" + r.workflow_id }, r.name)),
         el("td", {}, r.version ? "v" + r.version : "–"),
-        el("td", {}, pill(r.state)),
+        el("td", {}, pill(runState(r))),
         el("td", {}, el("span", { class: "with-ico" }, icon(byIcon, 13), byWords)),
         el("td", { class: "clip", title: r.input }, r.input),
         el("td", { title: new Date(r.created_at).toLocaleString() }, ago(r.created_at)),
@@ -696,7 +696,7 @@ async function workflowIndex(workflows) {
     viewing() ? { workflows: [] } : api("GET", "/v1/stats"), agents(), isAdmin() ? ownApi("GET", "/v1/users").catch(() => ({ users: [] })) : { users: [] }]);
   if (route().view !== "workflows" || route().id) return;
   draw(detail, ["wf-index", agentList.map((a) => a.name), workflows.map((w) => [w.id, w.version, w.triggers.filter((t) => t.enabled).length]),
-    runs.map((r) => [r.id, r.state, ago(r.created_at)]), stats.workflows, viewing(), people.users.map((u) => u.name)], () => {
+    runs.map((r) => [r.id, runState(r), ago(r.created_at)]), stats.workflows, viewing(), people.users.map((u) => u.name)], () => {
     const head = pageTitle("workflow", "workflow", viewing() ? viewing() + "'s workflows" : "Workflows", [fact(workflows.length, workflows.length === 1 ? "workflow" : "workflows"),
       fact(workflows.reduce((n, w) => n + w.triggers.filter((t) => t.enabled).length, 0), "triggers on"),
       fact(stats.workflows.reduce((n, s) => n + s.runs, 0), "runs in 30 days")],
@@ -723,7 +723,7 @@ async function workflowIndex(workflows) {
             el("div", { class: "sub" }, chain(w.steps), el("span", { class: "muted" }, steps + (steps === 1 ? " step" : " steps"))),
             el("div", { class: "starts" }, el("span", { class: "chip" }, icon("start", 12), "By hand"),
               on.map((t) => el("span", { class: "chip" }, icon(triggerLook(t)[0], 12), capital(describeTrigger(t)))))),
-          el("div", { class: "lastrun" }, last ? [pill(last.state), el("span", { class: "muted" }, ago(last.created_at))] : el("span", { class: "muted" }, "Not run yet"),
+          el("div", { class: "lastrun" }, last ? [pill(runState(last)), el("span", { class: "muted" }, ago(last.created_at))] : el("span", { class: "muted" }, "Not run yet"),
             s && el("div", { class: "usage" }, strip(s.recent), el("span", { class: "muted" }, s.runs + (s.runs === 1 ? " run" : " runs") + ", 30 days"))));
       })), templateCards(agentList));
   });
@@ -796,7 +796,7 @@ async function showWorkflow(id, sub, workflows) {
     api("GET", "/v1/workflows/" + enc(id) + "/versions")]);
   if (route().view !== "workflows" || route().id !== id || (route().sub || "") !== (sub || "")) return;
   const last = runs[0];
-  draw(detail, ["wf-view", tab, definition, runs.map((r) => [r.id, r.state, r.updated_at]), versions.map((v) => v.id)], () => el("div", { class: "page broad" },
+  draw(detail, ["wf-view", tab, definition, runs.map((r) => [r.id, runState(r), r.updated_at]), versions.map((v) => v.id)], () => el("div", { class: "page broad" },
     el("a", { class: "backlink", href: "#workflows" }, icon("back", 14), "All workflows"),
     pageTitle("workflow", "workflow", definition.name,
       [fact("v" + definition.version, "current version"), fact(definition.steps.length, definition.steps.length === 1 ? "step" : "steps"),
@@ -813,7 +813,7 @@ async function showWorkflow(id, sub, workflows) {
             ["Saved", ago(definition.created_at)],
             ["Steps", String(definition.steps.length)],
             ["Triggers on", String(definition.triggers.filter((t) => t.enabled).length)],
-            ["Last run", last ? el("a", { href: "#workflows/" + last.id }, pill(last.state)) : "–"],
+            ["Last run", last ? el("a", { href: "#workflows/" + last.id }, pill(runState(last))) : "–"],
             ["Time limit", definition.limits.max_minutes ? definition.limits.max_minutes + " min" : "–"],
             ["Token limit", definition.limits.max_tokens ? String(definition.limits.max_tokens) : "–"],
             ["Params", definition.params.length ? definition.params.join(", ") : "–"],

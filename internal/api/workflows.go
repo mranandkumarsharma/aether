@@ -74,15 +74,18 @@ type WorkflowStep struct {
 type WorkflowRun struct {
 	// Queued says the run waits for an earlier run of its one-at-a-time
 	// workflow to finish; it is given only when one run is asked for.
-	Queued     bool      `json:"queued,omitempty"`
-	ID         string    `json:"id"`
-	WorkflowID string    `json:"workflow_id"`
-	Name       string    `json:"name"`
-	State      string    `json:"state"`
-	Input      string    `json:"input"`
-	Error      string    `json:"error,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Queued     bool   `json:"queued,omitempty"`
+	ID         string `json:"id"`
+	WorkflowID string `json:"workflow_id"`
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	// Needs says what holds a run that is going until a person acts:
+	// WAITING_FOR_APPROVAL or RECOVERY_REQUIRED, in one of its steps' runs.
+	Needs     string    `json:"needs,omitempty"`
+	Input     string    `json:"input"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 	// Trigger names the trigger that started the run; absent when started by hand.
 	Trigger string `json:"trigger,omitempty"`
 	// Version is the version of the workflow the run follows.
@@ -185,6 +188,7 @@ type workflowStore interface {
 	ListRuns(ctx context.Context, limit int) ([]workflow.Run, error)
 	ListRunsOf(ctx context.Context, workflowName string, limit int) ([]workflow.Run, error)
 	SearchRuns(ctx context.Context, q string, limit int) ([]workflow.Run, error)
+	HeldRuns(ctx context.Context) (map[string]string, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 	WorkflowNames(ctx context.Context, ids []string) (map[string]string, error)
 	HookSecret(ctx context.Context, key string) (string, time.Time, bool, error)
@@ -493,6 +497,11 @@ func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
+	held, err := h.store.HeldRuns(r.Context())
+	if err != nil {
+		h.error(w, err)
+		return
+	}
 	out := WorkflowRunList{Runs: make([]WorkflowRun, 0, len(runs))}
 	versions := map[string]*workflow.Definition{}
 	for _, run := range runs {
@@ -507,6 +516,7 @@ func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
 			versions[run.WorkflowID] = d
 		}
 		item := toRun(run, d)
+		item.Needs = held[run.ID]
 		if wantsSummary(r) {
 			item.Input, item.Error = brief(item.Input), brief(item.Error)
 		}
@@ -526,7 +536,13 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 		h.error(w, err)
 		return
 	}
+	held, err := h.store.HeldRuns(r.Context())
+	if err != nil {
+		h.error(w, err)
+		return
+	}
 	out := toRun(run, &d)
+	out.Needs = held[run.ID]
 	if out.Queued, err = workflow.Queued(r.Context(), h.store, run); err != nil {
 		h.error(w, err)
 		return

@@ -184,6 +184,14 @@ def section_4(t):
     assert page.locator("#detail img").count() == 0
     page.get_by_text("Technical details").click()
     expect(page.locator("table.events tr").first).to_be_visible()
+    # Items keep counting when text, blank lines or bullets stand between them.
+    run("echoer", "list\n\n1. one\n   its quote\n\n2. two\n   - inner\n\n3. three\n\nafter\n\n4. four\n- dash")
+    expect(page.locator(".md ol")).to_have_count(2)
+    assert page.locator(".md ol > li:not(.sub)").evaluate_all("list => list.map((li) => [li.value, li.innerText])") == \
+        [[1, "one\nits quote"], [2, "two"], [3, "three"], [4, "four"]]
+    expect(page.locator(".md ol li.sub")).to_have_text("inner")
+    expect(page.locator(".md ul li")).to_have_text("dash")
+    expect(page.locator(".md p", has_text="after")).to_have_count(1)
 
 
 @section("a chat remembers earlier turns and has settings of its own")
@@ -402,6 +410,14 @@ def needs_you(t):
     asked.get_by_role("button", name="yes", exact=True).click()
     # Its next step, a change, now waits for approval in the same place.
     expect(asked.get_by_text("Allow this? Write a file")).to_be_visible()
+    # The run itself is going, but every list says that it is held for you.
+    held = t.api("/v1/workflow-runs")["runs"][0]
+    assert (held["state"], held["needs"]) == ("RUNNING", "WAITING_FOR_APPROVAL"), held
+    page.goto(base + "#workflows")
+    expect(page.locator(".lastrun .pill")).to_have_text("Needs approval")
+    page.goto(base + "#workflows/" + held["id"])
+    expect(page.locator(".pagehead .pill")).to_have_text("Needs approval")
+    page.goto(base + "#inbox")
     page.wait_for_timeout(1000)
     asked.get_by_role("button", name="Approve").click()
     expect(item).to_have_count(1)

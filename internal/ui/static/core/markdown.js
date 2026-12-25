@@ -37,10 +37,27 @@ export function markdown(text) {
       }
       root.append(table);
     } else if (marker.test(line)) {
-      const items = el(/^\s*\d/.test(line) ? "ol" : "ul", {});
-      for (; i < rows.length && marker.test(rows[i]); i++) {
-        const nested = /^\s{2,}/.test(rows[i]) && items.childNodes.length > 0;
-        items.append(el("li", { class: nested ? "sub" : null }, inline(rows[i].replace(marker, ""))));
+      // Items keep their numbers when text stands between them, and blank lines
+      // or a line further in belong to the item above.
+      const ordered = /^\s*\d/.test(line);
+      const items = el(ordered ? "ol" : "ul", {});
+      const more = (row) => row !== undefined && (/^\s{2,}\S/.test(row) ? !row.trim().startsWith("```") : marker.test(row) && /^\s*\d/.test(row) === ordered);
+      let number = ordered ? parseInt(line, 10) : 0;
+      while (i < rows.length) {
+        if (!rows[i].trim()) {
+          let next = i;
+          while (next < rows.length && !rows[next].trim()) next++;
+          if (!more(rows[next])) break;
+          i = next;
+        } else if (marker.test(rows[i])) {
+          const nested = /^\s{2,}/.test(rows[i]) && items.childNodes.length > 0;
+          if (!nested && /^\s*\d/.test(rows[i]) !== ordered) break;
+          items.append(el("li", { class: nested ? "sub" : null, value: ordered && !nested ? number++ : null }, inline(rows[i].replace(marker, ""))));
+          i++;
+        } else if (more(rows[i])) {
+          items.lastChild.append(el("br"), ...inline(rows[i].trim()));
+          i++;
+        } else break;
       }
       root.append(items);
     } else if (line.startsWith(">")) {

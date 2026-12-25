@@ -4,7 +4,7 @@
 import { el } from "../core/dom.js";
 import { api, enc, userName } from "../core/api.js";
 import { detail, draw } from "../core/page.js";
-import { ago, modelName, pill } from "../parts/words.js";
+import { ago, modelName, pill, runState } from "../parts/words.js";
 import { agentNames, agents, realRuns } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
 import { compact, share } from "../parts/activity.js";
@@ -112,7 +112,7 @@ export async function showHome() {
   const recent = [
     ...chats.map((c) => ({ href: "#chat/" + c.id, kind: "agent", ico: "ask", title: c.title, who: "Chat with " + (agentNames.get(c.agent_id) || "a removed agent"), at: c.updated_at })),
     ...mine.map((x) => ({ href: "#runs/" + x.id, kind: "agent", ico: "agent", title: x.input, who: agentNames.get(x.agent_id) || "removed", state: x.state, at: x.created_at })),
-    ...runs.map((r) => ({ href: "#workflows/" + r.id, kind: "workflow", ico: "workflow", title: r.name, who: r.input ? "Input: " + r.input : "Workflow run", state: r.state, at: r.created_at })),
+    ...runs.map((r) => ({ href: "#workflows/" + r.id, kind: "workflow", ico: "workflow", title: r.name, who: r.input ? "Input: " + r.input : "Workflow run", state: runState(r), at: r.created_at })),
   ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 7);
   const name = userName();
 

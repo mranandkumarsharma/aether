@@ -5,7 +5,7 @@ import { button, el } from "../core/dom.js";
 import { markdown } from "../core/markdown.js";
 import { allEvents, api, enc } from "../core/api.js";
 import { act, decision, detail, draw, folding, refresh, route } from "../core/page.js";
-import { ago, finished, modelName, pill, stateOf, subject, toolWords } from "../parts/words.js";
+import { ago, finished, modelName, pill, runState, stateOf, subject, toolWords } from "../parts/words.js";
 import { agentNames, agents, realRuns } from "../parts/agents.js";
 import { approvalCard } from "../parts/approvals.js";
 import { applyFilter, filterTabs, nothingMatches } from "../parts/filter.js";
@@ -121,7 +121,7 @@ export async function showRuns(id) {
       sub: "Chat with " + (agentNames.get(c.agent_id) || "a removed agent") + " · " + (c.turns || 0) + ((c.turns || 0) === 1 ? " message" : " messages"),
       match: c.match, at: c.updated_at })) : []),
     ...(kind === "all" || kind === "workflows" ? flowRuns.map((r) => ({ kind: "workflow", href: "#workflows/" + r.id, title: r.name,
-      sub: r.input ? "Input: " + r.input : "No input", state: r.state, at: r.created_at, extra: r.version ? "v" + r.version : "" })) : []),
+      sub: r.input ? "Input: " + r.input : "No input", state: runState(r), at: r.created_at, extra: r.version ? "v" + r.version : "" })) : []),
     ...(kind === "all" || kind === "direct" ? direct.map((x) => ({ kind: "direct", href: "#runs/" + x.id, title: x.input,
       sub: (agentNames.get(x.agent_id) || "removed agent") + (finished(x.state) ? " · took " + took(x) : " · still going"), state: x.state, at: x.created_at })) : []),
   ].sort((a, b) => (a.at < b.at ? 1 : -1))
@@ -130,7 +130,7 @@ export async function showRuns(id) {
   const none = search ? "Nothing in your history has that."
     : kind === "chats" && archived ? "No archived chats."
       : kind === "chats" ? "No chats yet." : kind === "workflows" ? "No workflow runs yet." : kind === "direct" ? "No runs on their own yet." : "Nothing has happened yet.";
-  const waitingNow = [...flowRuns, ...direct].filter((x) => ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"].includes(x.state)).length;
+  const waitingNow = [...flowRuns, ...direct].filter((x) => ["WAITING_FOR_APPROVAL", "RECOVERY_REQUIRED"].includes(runState(x))).length;
   draw(detail, ["history", kind, search, archived, wanted, more, items.map((i) => [i.href, i.state, i.match, ago(i.at)])], () => el("div", { class: "page" },
     pageTitle("run", "clock", "History", [fact(counts.all, counts.all === 1 ? "thing" : "things"), waitingNow ? fact(waitingNow, "need you") : null].filter(Boolean)),
     el("div", { class: "historybar" }, searchBox(), el("div", { class: "chiprow" }, kindChips(kind, counts),

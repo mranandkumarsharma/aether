@@ -501,6 +501,38 @@ func (s *Workflows) WaitingRuns(ctx context.Context) ([]workflow.Run, error) {
 	return s.listRuns(ctx, `WHERE state = ? ORDER BY created_at, id`, workflow.RunWaiting)
 }
 
+// HeldRuns gives the runs that are going but held until a person acts, with the
+// state that holds each: a step's run that waits for an approval or a check, or
+// a run started by a step that is itself held.
+func (s *Workflows) HeldRuns(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		WITH RECURSIVE held(run_id, state) AS (
+			SELECT st.run_id, x.state FROM executions x JOIN workflow_steps st ON st.execution_id = x.id
+			WHERE x.state IN (?, ?)
+			UNION
+			SELECT id, state FROM workflow_runs WHERE state = ?
+			UNION
+			SELECT r.parent_run_id, h.state FROM held h JOIN workflow_runs r ON r.id = h.run_id
+			WHERE r.parent_run_id <> ''
+		)
+		SELECT h.run_id, min(h.state) FROM held h JOIN workflow_runs r ON r.id = h.run_id
+		WHERE r.state = ? GROUP BY h.run_id`,
+		execution.StateRecoveryRequired, execution.StateWaitingForApproval, workflow.RunWaiting, workflow.RunRunning)
+	if err != nil {
+		return nil, fmt.Errorf("list held runs: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, state string
+		if err := rows.Scan(&id, &state); err != nil {
+			return nil, fmt.Errorf("read held run: %w", err)
+		}
+		out[id] = state
+	}
+	return out, rows.Err()
+}
+
 func (s *Workflows) ListRuns(ctx context.Context, limit int) ([]workflow.Run, error) {
 	return s.listRuns(ctx, `ORDER BY created_at DESC, id LIMIT ?`, limit)
 }

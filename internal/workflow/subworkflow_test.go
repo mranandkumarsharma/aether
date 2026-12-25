@@ -234,3 +234,55 @@ func TestWorkflowStepIsChecked(t *testing.T) {
 		t.Error("a workflow that runs itself from inside a branch was accepted")
 	}
 }
+
+// A run whose step waits for a person is still going, and so is the run that
+// started it: both are listed as held, until the person answers.
+func TestHeldRunsNameWhatHoldsThem(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	child := e.save(t, "child", toolStep("save", "write_file", map[string]any{"path": "docs/held.txt", "content": "x"}))
+	parent := e.save(t, "parent", inside("sub", "child", "x"))
+	free := e.begin(t, e.save(t, "free", agentStep("say", "echo", "x")), "x")
+	id := e.begin(t, parent, "x")
+	e.drive(t, free)
+	e.drive(t, id)
+	kids := childrenOf(t, e, id)
+	if len(kids) != 1 || kids[0].WorkflowID != child.ID {
+		t.Fatalf("children = %+v", kids)
+	}
+	held, err := e.store.HeldRuns(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := string(execution.StateWaitingForApproval)
+	if len(held) != 2 || held[id] != wait || held[kids[0].ID] != wait {
+		t.Fatalf("held = %v", held)
+	}
+	_, steps, err := e.store.GetRun(ctx, kids[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvals, err := e.store.ListApprovals(ctx, steps[0].ExecutionID)
+	if err != nil || len(approvals) != 1 {
+		t.Fatalf("approvals = %+v, %v", approvals, err)
+	}
+	if _, err := e.engine.Decide(ctx, approvals[0].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if held, err = e.store.HeldRuns(ctx); err != nil || len(held) != 0 {
+		t.Fatalf("held after the answer = %v, %v", held, err)
+	}
+}
+
+// A child that stops at an approval step of its own holds its parent too; the
+// child itself says so in its state.
+func TestAChildsApprovalStepHoldsItsParent(t *testing.T) {
+	e := newEnv(t)
+	e.save(t, "child", workflow.Step{ID: "ok", Type: workflow.StepApproval, Message: "go on?"})
+	id := e.begin(t, e.save(t, "parent", inside("sub", "child", "x")), "x")
+	e.drive(t, id)
+	held, err := e.store.HeldRuns(context.Background())
+	if err != nil || len(held) != 1 || held[id] != string(workflow.RunWaiting) {
+		t.Fatalf("held = %v, %v", held, err)
+	}
+}

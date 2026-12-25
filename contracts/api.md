@@ -173,6 +173,7 @@ Creating such an agent starts the server.
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `GET /v1/workflow-runs/{id}` steps add `started_at`, `finished_at` | | when each step's record was made and first written done or failed (absent for steps from before) |
+| `GET /v1/workflow-runs`, and `/{id}`, add `needs` | | `WAITING_FOR_APPROVAL` or `RECOVERY_REQUIRED` while the run's `state` is `RUNNING` but one of its steps, or of a run it started, waits for a person |
 | `GET /v1/workflow-runs/{id}` adds `queued: true` | | while the run waits its turn behind an earlier run of a one-at-a-time workflow |
 | `POST /v1/workflow-runs/{id}/retry` | | `200` Run: a failed run goes on from the step it failed at (the steps before are not run again; the failed try stays in its history); `409` for a run that is not failed, or did not fail at one of its steps |
 | `POST /v1/workflow-runs/{id}/decision` | `{step, decision}` (an approval step) | `200` Run |

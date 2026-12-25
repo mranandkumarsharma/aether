@@ -45,7 +45,7 @@ const ABILITIES = [
   { key: "apple", label: "Reminders & Calendar", hint: "Reads them; adds, changes or deletes only after asking", tools: ["reminders_add", "reminders_list", "calendar_add", "calendar_list", "calendar_update", "calendar_delete", "calendar_free"] },
   { key: "notesmail", label: "Notes & Mail drafts", hint: "Asks first; mail is never sent by itself", tools: ["notes_add", "mail_draft"] },
   { key: "mailsend", label: "Send mail", hint: "Each email is shown to you, exactly, before it is sent", tools: ["mail_send"] },
-  { key: "mailread", label: "Read mail", hint: "Lists and reads the inbox; what a mail says is not your request", tools: ["mail_list", "mail_read"] },
+  { key: "mailread", label: "Read mail", hint: "Your Gmail inbox, found and read, never changed; needs an app password (aether mail check)", tools: ["mail_list", "mail_read"] },
   { key: "machelp", label: "Mac helpers", hint: "Clipboard, open links, speak", tools: ["clipboard_copy", "open_link", "speak"] },
   { key: "code", label: "Run code", hint: "Python in a sandbox: no network, changes nothing", tools: ["run_python"] },
   { key: "notify", label: "Show notifications", hint: "Pops up on your Mac, without asking", tools: ["notify"] },

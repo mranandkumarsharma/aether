@@ -50,3 +50,55 @@ func ProviderKey(envVar, service string) func(context.Context) (string, error) {
 		return key, nil
 	}
 }
+
+// MailItem is the Keychain item that holds the owner's mail address, as its
+// account, and the app password to read it with.
+const MailItem = "aether-gmail"
+
+// noMail says how to set up reading mail.
+const noMail = `reading mail is not set up. Make an app password at https://myaccount.google.com/apppasswords ` +
+	`(2-Step Verification must be on), then run: security add-generic-password -s ` + MailItem + ` -a YOU@gmail.com -w`
+
+// MailLogin is the address and app password to read the owner's mail with: from
+// AETHER_MAIL_ADDRESS and AETHER_MAIL_PASSWORD if both are set, else from the
+// Keychain. Errors never include the password.
+func MailLogin(ctx context.Context) (address, password string, err error) {
+	address, password = os.Getenv("AETHER_MAIL_ADDRESS"), os.Getenv("AETHER_MAIL_PASSWORD")
+	if address == "" || password == "" {
+		if runtime.GOOS != "darwin" {
+			return "", "", errors.New("set AETHER_MAIL_ADDRESS and AETHER_MAIL_PASSWORD")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		about, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", MailItem).Output()
+		if err != nil {
+			return "", "", errors.New(noMail)
+		}
+		address = keychainAccount(string(about))
+		if !strings.Contains(address, "@") {
+			return "", "", fmt.Errorf("the Keychain item %s is not named after a mail address; add it again with yours: "+
+				"security delete-generic-password -s %s; security add-generic-password -s %s -a YOU@gmail.com -w", MailItem, MailItem, MailItem)
+		}
+		secret, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password", "-s", MailItem, "-a", address, "-w").Output()
+		if err != nil {
+			return "", "", errors.New("the Keychain did not give the app password of " + MailItem)
+		}
+		password = string(secret)
+	}
+	// Google shows an app password in four groups; the spaces are not in it.
+	password = strings.Join(strings.Fields(password), "")
+	if password == "" {
+		return "", "", errors.New("the app password is empty: " + noMail)
+	}
+	return strings.TrimSpace(address), password, nil
+}
+
+// keychainAccount finds the account in what security says of an item.
+func keychainAccount(about string) string {
+	for _, line := range strings.Split(about, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), `"acct"<blob>="`); ok {
+			return strings.TrimSuffix(rest, `"`)
+		}
+	}
+	return ""
+}

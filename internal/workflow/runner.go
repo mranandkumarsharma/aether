@@ -159,7 +159,7 @@ type Runner struct {
 	// Mail, when set, gives the inbox's recent mail, newest first, whose
 	// sender and subject contain from and subject. Only an admin's account
 	// has it: a mail trigger of any other does nothing.
-	Mail func(ctx context.Context, from, subject string) ([]Mail, error)
+	Mail func(ctx context.Context, from, subject string) (Inbox, error)
 }
 
 // timerCheck is how often timers are looked at, which is often enough for

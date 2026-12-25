@@ -529,7 +529,7 @@ function triggerCard(ctx, t, remove) {
     const every = bound(textBox("5m"), t, "every");
     every.setAttribute("aria-label", "Look every");
     return el("div", { class: "tcard mail" }, head,
-      el("p", { class: "muted" }, "Each new mail in Mail's inbox starts a run. Its input is the mail's number, sender, subject and time; a Read an email step gives its text. " +
+      el("p", { class: "muted" }, "Each new mail in your Gmail inbox starts a run. Its input is the mail's number, sender, subject and time; a Read an email step gives its text. " +
         "Mail already there when it is switched on is left alone. A mail is from outside: in a run it starts, any step that would send or change something asks you first."),
       el("div", { class: "two" }, field("From has (any sender if empty)", from), field("Subject has (any if empty)", subject)),
       field("Look every, from 1m to 1h (5m if empty)", every),

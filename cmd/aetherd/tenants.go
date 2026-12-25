@@ -111,6 +111,7 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {
 		runtime.Mac = testMac
 	}
+	runtime.Inbox = inbox()
 	runtime.Report = reportTo(t.trail, name, t.log.With("account", name))
 	// What the account's agents may reach is read afresh at each check, so an
 	// admin's change applies at once, to agents made before too.
@@ -134,11 +135,11 @@ func (t *tenants) get(ctx context.Context, name string) (*api.Server, error) {
 	sched.Finished = flows.Wake
 	flows.Look = pageLooker(store, runtime)
 	// Mail is the Mac's own, read through the account's tools: an admin's.
-	flows.Mail = func(ctx context.Context, from, subject string) ([]workflow.Mail, error) {
+	flows.Mail = func(ctx context.Context, from, subject string) (workflow.Inbox, error) {
 		if g, err := t.grants(name); err != nil {
-			return nil, err
+			return workflow.Inbox{}, err
 		} else if g != nil {
-			return nil, errors.New("mail triggers are for admins")
+			return workflow.Inbox{}, errors.New("mail triggers are for admins")
 		}
 		return mailReader(runtime)(ctx, from, subject)
 	}
@@ -285,12 +286,13 @@ func reportTo(trail *audit.Log, account string, log *slog.Logger) func(agent.Age
 
 // mailReader reads the inbox through an account's tools, for mail triggers.
 // Only an admin's account may be given it.
-func mailReader(runtime *tools.Runtime) func(ctx context.Context, from, subject string) ([]workflow.Mail, error) {
-	return func(ctx context.Context, from, subject string) ([]workflow.Mail, error) {
+func mailReader(runtime *tools.Runtime) func(ctx context.Context, from, subject string) (workflow.Inbox, error) {
+	return func(ctx context.Context, from, subject string) (workflow.Inbox, error) {
 		found, err := runtime.RecentMail(ctx, from, subject)
-		out := make([]workflow.Mail, len(found))
-		for i, m := range found {
-			out[i] = workflow.Mail{ID: m.ID, Received: m.Received, From: m.From, Subject: m.Subject}
+		out := workflow.Inbox{Box: found.Box, Mails: make([]workflow.Mail, len(found.Mails))}
+		for i, m := range found.Mails {
+			out.Mails[i] = workflow.Mail{ID: strconv.FormatUint(uint64(m.UID), 10), Received: m.Received.Local().Format("2006-01-02 15:04"),
+				From: m.From, Subject: m.Subject}
 		}
 		return out, err
 	}

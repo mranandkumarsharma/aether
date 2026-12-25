@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
+	"aether/internal/imap"
 	"aether/internal/inference"
 	"aether/internal/mcp"
 	"aether/internal/text"
@@ -28,6 +30,7 @@ import (
 	"aether/internal/tools/fsguard"
 	"aether/internal/tools/git"
 	"aether/internal/tools/mac"
+	"aether/internal/tools/mail"
 	"aether/internal/tools/mcptool"
 	"aether/internal/tools/notify"
 	"aether/internal/tools/organize"
@@ -69,6 +72,9 @@ type Runtime struct {
 	// Arguments are not passed on: they may hold anything. May be set only
 	// before use.
 	Report func(a agent.Agent, tool string, refused bool, err error)
+	// Inbox, when set, is the mail mail_list and mail_read read. Members'
+	// agents are never granted those tools. May be set only before use.
+	Inbox mail.Inbox
 	// Phone, when set, sends a notification to the owner's phone, for notify
 	// calls that ask for it. Only the owner's runtime has it. May be set only
 	// before use.
@@ -100,7 +106,7 @@ func New(protected string, memory recall.Memory) (*Runtime, error) {
 		}),
 		mac.Tools(func(ctx context.Context, program string, args ...string) (string, error) {
 			return r.Mac(ctx, program, args...)
-		}))
+		}), mail.Tools(func() mail.Inbox { return r.Inbox }))
 	r.Mac = mac.System
 	return r, nil
 }
@@ -419,10 +425,15 @@ func (r *Runtime) Observe(a agent.Agent, name, raw string) string {
 	return edit.Observe(r.guard, a, name, args)
 }
 
-// RecentMail gives the inbox's mail of the last two days, newest first, for
-// a mail trigger. Only an admin's account may ask: its caller checks.
-func (r *Runtime) RecentMail(ctx context.Context, from, subject string) ([]mac.Header, error) {
-	return mac.Recent(ctx, r.Mac, from, subject)
+// RecentMail gives the inbox's mail of the last two days, at most 30, newest
+// first, for a mail trigger. Only an admin's account may ask: its caller checks.
+func (r *Runtime) RecentMail(ctx context.Context, from, subject string) (imap.List, error) {
+	if r.Inbox == nil {
+		return imap.List{}, errors.New("this account has no mail to read")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	return r.Inbox.List(ctx, imap.Query{From: from, Subject: subject, Days: 2, Limit: 30})
 }
 
 // Close stops the MCP servers being kept for runs.

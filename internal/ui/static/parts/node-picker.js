@@ -53,7 +53,7 @@ export const PRESETS = [
     description: "Sends from Mail once you approve the exact message. Cannot be taken back.",
     arguments: { to: "", cc: "", subject: "{{input}}", body: "" } },
   { key: "mail_list", group: "mac", type: "tool", tool: "mail_list", category: "action", name: "Get my mail",
-    description: "The inbox, newest first: sender, subject and when. Search by sender or subject.",
+    description: "Your Gmail inbox, newest first: sender, subject and when. Search by sender or subject.",
     arguments: { from: "", subject: "", days: 1, unread: true, limit: 20 } },
   { key: "mail_read", group: "mac", type: "tool", tool: "mail_read", category: "action", name: "Read an email",
     description: "One message's text, by its number from Get my mail. Marked as from outside.",

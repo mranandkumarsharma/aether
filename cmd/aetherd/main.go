@@ -179,6 +179,7 @@ func run(log *slog.Logger) error {
 	if os.Getenv("AETHER_TEST_MODELS") == "1" {
 		toolRuntime.Mac = testMac
 	}
+	toolRuntime.Inbox = inbox()
 	toolRuntime.Report = reportTo(trail, accounts.Owner, log)
 	engine := execution.NewEngine(store, providers, toolRuntime, limits)
 	engine.UseRules(&rules.Matcher{Store: store, Builtin: toolRuntime.Builtin})

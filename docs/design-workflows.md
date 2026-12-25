@@ -355,13 +355,15 @@ seconds.
     until it can be read again. macOS may ask before letting the daemon see
     folders such as Downloads or Documents.
 
-A **mail** watch (admins' accounts only) looks at Mail's inbox every `every`
+A **mail** watch (admins' accounts only) looks at the inbox every `every`
 (1 minute to 1 hour, 5 minutes if empty) and starts a run for each new mail
 whose sender contains `from` and subject contains `subject`. The input is the
 mail's number, sender, subject and time; a `mail_read` step gives its text.
 
--   It reads the last two days, at most 50 mails, through the account's Mac
-    tools (`tools/mac.Recent`), given to the runner as `Runner.Mail`.
+-   It reads the last two days, at most 30 mails, from the mail server
+    (`tools.Runtime.RecentMail`), given to the runner as `Runner.Mail`.
+-   The numbers belong to one inbox (an address and its UIDVALIDITY), kept
+    with the mail seen: in another inbox it starts afresh.
 -   Seen mail is kept like a folder's names; each mail is claimed before its
     run is made, so a crash may lose a run but never start one twice.
 -   Switched on, or with changed filters, it first records what is there

@@ -19,14 +19,15 @@ type inbox struct {
 	from, subject string
 	looks         int
 	fail          error
+	box           string
 }
 
-func (b *inbox) recent(_ context.Context, from, subject string) ([]workflow.Mail, error) {
+func (b *inbox) recent(_ context.Context, from, subject string) (workflow.Inbox, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.looks++
 	b.from, b.subject = from, subject
-	return slices.Clone(b.mails), b.fail
+	return workflow.Inbox{Box: b.box, Mails: slices.Clone(b.mails)}, b.fail
 }
 
 // arrive adds mail, numbered on from n, newest first.
@@ -147,5 +148,27 @@ func TestARunStartedByMailHoldsTextFromOutside(t *testing.T) {
 	x, err := e.store.GetExecution(context.Background(), steps[0].ExecutionID)
 	if err != nil || !x.Held {
 		t.Fatalf("held %v, %v", x.Held, err)
+	}
+}
+
+// After signing in to another address, or a server numbering its mail anew, the
+// numbers mean other mail: it starts afresh, not a run for each.
+func TestAMailTriggerStartsAfreshInAnotherInbox(t *testing.T) {
+	e := newEnv(t)
+	box := &inbox{box: "a@x.org 1"}
+	box.arrive(1, 2)
+	e.runner.Mail = box.recent
+	e.put(t, mailTrigger(true), agentStep("a", "echo", "{{input}}"))
+	e.look(t)
+	box.mails, box.box = nil, "b@x.org 1"
+	box.arrive(500, 4)
+	e.lookAgain(t)
+	if got := e.inputs(t); len(got) != 0 {
+		t.Fatalf("runs for another inbox's old mail: %v", got)
+	}
+	box.arrive(600, 1)
+	e.lookAgain(t)
+	if got := e.inputs(t); len(got) != 1 {
+		t.Fatalf("runs %v", got)
 	}
 }

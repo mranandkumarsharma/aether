@@ -289,8 +289,8 @@ than 5000 entries is not watched.
 
 A mail trigger is `{id, type: "mail", from?, subject?, every?, enabled?}`, for
 admins only. Every `every` (from `1m` to `1h`, `5m` if empty) it reads the last
-two days of Mail's inbox, at most 50 mails, whose sender contains `from` and
-subject contains `subject`, and starts a run for each mail it has not seen, the
+two days of the inbox, at most 30 mails, whose sender has the words of `from`
+and subject those of `subject`, and starts a run for each mail it has not seen, the
 oldest first, at most 5 at a look. The input is `New mail #<number> from
 <sender>: <subject> (<received>)`; `mail_read` with the number gives the text.
 Mail there when it is first switched on, or when `from`, `subject` or `every`

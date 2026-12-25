@@ -18,9 +18,9 @@ import (
 // decision: see docs/modules.md before adding one.
 var modules = map[string]string{
 	// Programs. Only the daemon chooses concrete implementations.
-	"cmd/aetherd": "accounts agent api attention audit config docs execution inference inference/fake inference/gemini inference/groq " +
-		"replay rules scheduler search security storage/sqlite telegram tools tools/notify ui workflow",
-	"cmd/aether": "agent api config mcp replay search security golang.org/x/sys/unix",
+	"cmd/aetherd": "accounts agent api attention audit config docs execution imap inference inference/fake inference/gemini inference/groq " +
+		"replay rules scheduler search security storage/sqlite telegram tools tools/mail tools/notify ui workflow",
+	"cmd/aether": "agent api config imap mcp replay search security golang.org/x/sys/unix",
 
 	// Types with no dependencies of their own.
 	"internal/id":       "",
@@ -46,6 +46,9 @@ var modules = map[string]string{
 	"internal/telegram": "",
 	// Rules that let routine calls run without asking.
 	"internal/rules": "",
+	// Reads mail from the owner's mail server, and only reads.
+	"internal/imap":          "text golang.org/x/text/encoding/htmlindex",
+	"internal/imap/imaptest": "",
 	// Reads documents' text for search, in the sandbox.
 	"internal/docs": "sandbox",
 	// Indexes chosen folders and searches them, through a store it is given.
@@ -66,13 +69,14 @@ var modules = map[string]string{
 
 	// The tool runtime, then one package per kind of tool. Kinds do not import
 	// one another.
-	"internal/tools": "agent execution inference mcp search text tools/clock tools/code tools/command tools/mac tools/edit tools/files " +
+	"internal/tools": "agent execution imap inference mcp search text tools/clock tools/code tools/command tools/mac tools/mail tools/edit tools/files " +
 		"tools/fsguard tools/git tools/indexsearch tools/mcptool tools/notify tools/organize tools/python tools/recall tools/skills tools/toolkit tools/web",
 	"internal/tools/toolkit":     "agent execution",
 	"internal/tools/fsguard":     "",
 	"internal/tools/clock":       "agent execution tools/toolkit",
 	"internal/tools/code":        "agent execution sandbox tools/toolkit",
 	"internal/tools/mac":         "agent execution tools/toolkit",
+	"internal/tools/mail":        "agent execution imap tools/toolkit",
 	"internal/tools/command":     "agent execution sandbox tools/fsguard tools/toolkit",
 	"internal/tools/edit":        "agent execution tools/fsguard tools/toolkit",
 	"internal/tools/files":       "agent execution tools/fsguard tools/toolkit",

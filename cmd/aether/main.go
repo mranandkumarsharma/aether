@@ -39,6 +39,7 @@ const usage = `usage:
   aether service install [-public-url URL] [-print] | uninstall | status
   aether mcp add NAME [-read-only TOOL] [-secret VAR=KEYCHAIN_ITEM] -- PROGRAM ARGS...
   aether mcp list
+  aether mail check
   aether telegram pair | status | unpair
   aether rule list | add TOOL [-agent NAME] [-site HOST] | remove RULE_ID
   aether mcp tools NAME
@@ -132,6 +133,8 @@ func run(ctx context.Context, args []string) error {
 		return runUser(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "rule":
 		return runRule(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "mail":
+		return runMail(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "telegram":
 		return runTelegram(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "service":

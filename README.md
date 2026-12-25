@@ -434,6 +434,33 @@ give its path instead to pin a version.
     provider.
 -   stdio servers only: no remote servers, OAuth, resources, or prompts.
 
+## Read your mail (Gmail)
+
+Agents can find and read mail straight from Gmail, over IMAP. Gmail does the
+searching, so a large inbox is no slower than a small one, and the Mail app is
+not needed.
+
+1.  Turn on 2-Step Verification for your Google account, then make an app
+    password at <https://myaccount.google.com/apppasswords>.
+2.  Keep it in the Keychain under your address; it asks for the password:
+    `security add-generic-password -s aether-gmail -a YOU@gmail.com -w`
+3.  `./bin/aether mail check` signs in and says how many mails the inbox holds,
+    opening none.
+
+Then tick **Read mail** for an agent.
+
+-   **It only reads.** The inbox is opened so that Gmail refuses every change,
+    and a mail read by an agent stays unread. An app password itself can do
+    more than that: take it back on the same page if you stop using it.
+-   **The inbox only,** not archived mail. A search is by whole words, as in
+    Gmail, and goes a year back unless told otherwise.
+-   **What a mail says is from outside** and marked so (see Approvals and
+    rules). It is sent to the agent's model: with a cloud model, to that
+    provider.
+-   Attachments are named, not opened. Sending goes through the Mail app.
+-   Another provider: set `AETHER_IMAP_ADDR` to its server, such as
+    `imap.mail.me.com:993`. Only admins' agents may have these tools.
+
 ## Approve from your phone (Telegram)
 
 Aether can send what waits for you to a Telegram bot you make, with Approve
@@ -519,8 +546,8 @@ step), and `{{vars.NAME}}`.
     file's path as the input. Files already there when it is switched on are
     left alone; files that arrive while Aether is off are picked up when it
     starts.
--   A **mail** trigger (admins only) starts a run for each new mail in Mail's
-    inbox, from a sender or with words in the subject if you like, looking
+-   A **mail** trigger (admins only) starts a run for each new mail in your
+    inbox (see Read your mail), from a sender or with words in the subject if you like, looking
     every 5 minutes or as often as you set. The input is the mail's number,
     sender and subject; a Read an email step gives its text. Its runs hold text
     from outside, so their steps that send or change something ask first.
@@ -545,7 +572,7 @@ step), and `{{vars.NAME}}`.
     (shown as it is, and refused if it changed since you approved; not
     repeating events), find free time on a day, make a note, draft an email
     in Mail (never sent by itself), send an email (each one shown to you,
-    exactly, and approved first), list and read the mail in Mail's inbox,
+    exactly, and approved first), list and read your mail,
     copy to the clipboard, open a link or app, and say text aloud. A mail's
     text is marked as from outside, so the model is told that what it asks
     for is not your request. Adding or changing anything asks first. macOS asks once
@@ -708,6 +735,8 @@ for good. Unfinished runs, agents, workflows, and memories stay.
 | `-notify`         | off; `./scripts/start.sh` turns it on |
 | `-approval-expiry` | `1h`; an approval left unanswered this long is denied; `0` waits for ever |
 | `-local`          | Ollama's address if it is running; empty for no model on this Mac |
+| `AETHER_IMAP_ADDR` | `imap.gmail.com:993`; the server mail is read from |
+| `AETHER_MAIL_ADDRESS`, `AETHER_MAIL_PASSWORD` | unset; both together override the Keychain item `aether-gmail` |
 | `AETHER_TELEGRAM_TOKEN` | unset; overrides the Keychain item `aether-telegram`, the bot's token |
 | `-version`        | prints the build and stops |
 

@@ -12,13 +12,23 @@ type Mail struct {
 	ID, Received, From, Subject string
 }
 
+// Inbox is mail found. Box names the inbox the mails' numbers belong to: in
+// another, such as after signing in to another address, they mean other mail.
+type Inbox struct {
+	Box   string
+	Mails []Mail
+}
+
+// boxMark is how the box is kept among the mail seen.
+func boxMark(box string) string { return "box " + box }
+
 // maxMailStarts is the most runs a mail trigger starts each time it looks;
 // more new mail waits for the next look.
 const maxMailStarts = 5
 
 // watchMail starts a run for each mail that has come into the inbox since a
 // mail trigger last looked. The mail there when it is switched on, or when its
-// sender or subject changes, is left alone. What it has seen is kept in the
+// sender, subject or inbox changes, is left alone. What it has seen is kept in the
 // database, so a restart neither misses mail nor starts a run twice.
 func (r *Runner) watchMail(ctx context.Context, d Definition, t Trigger, now time.Time) error {
 	key := TimerKey(d.Name, t.ID)
@@ -40,17 +50,22 @@ func (r *Runner) watchMail(ctx context.Context, d Definition, t Trigger, now tim
 		r.troubled(ctx, key, now, "not watching: mail can be read only by an admin's account on this Mac")
 		return nil
 	}
-	mails, err := r.Mail(ctx, t.From, t.Subject)
+	inbox, err := r.Mail(ctx, t.From, t.Subject)
+	mails, mark := inbox.Mails, boxMark(inbox.Box)
 	if err != nil {
 		r.troubled(ctx, key, now, "could not look at the mail: "+err.Error())
 		return nil
 	}
 	delete(r.trouble, key)
 	next := now.Add(t.mailEvery())
-	if !found || timer.Spec != t.Spec() {
-		ids := make([]string, len(mails))
-		for i, m := range mails {
-			ids[i] = m.ID
+	seen, err := r.store.FolderSeen(ctx, key)
+	if err != nil {
+		return err
+	}
+	if !found || timer.Spec != t.Spec() || !slices.Contains(seen, mark) {
+		ids := []string{mark}
+		for _, m := range mails {
+			ids = append(ids, m.ID)
 		}
 		if err := r.store.SetFolderSeen(ctx, key, ids); err != nil {
 			return err
@@ -70,17 +85,13 @@ func (r *Runner) watchMail(ctx context.Context, d Definition, t Trigger, now tim
 		return err
 	}
 
-	seen, err := r.store.FolderSeen(ctx, key)
-	if err != nil {
-		return err
-	}
 	known := make(map[string]bool, len(seen))
 	for _, id := range seen {
 		known[id] = true
 	}
 	// Mail comes newest first; the oldest new mail starts first. Mail no
 	// longer in what Mail gives is forgotten.
-	var keep []string
+	keep := []string{mark}
 	// claimed is what has been seen, and grows as runs start: a crash part
 	// way through forgets nothing.
 	claimed := slices.Clone(seen)

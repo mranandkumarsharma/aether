@@ -331,8 +331,9 @@ documents:
     chose to allow, for 30 days, never for sending or deleting and never in a
     run holding outside text. An approval left unanswered is denied after an
     hour by a sweep in the daemon (`aetherd -approval-expiry`).
--   **Connectors:** mail and calendar through the Mac's own apps
-    (`internal/tools/mac`), a mail trigger for workflows, documents in search
+-   **Connectors:** calendar, reminders, notes and sending mail through the
+    Mac's own apps (`internal/tools/mac`), reading mail from Gmail over IMAP
+    (`internal/imap`; the Mail app was too slow to search a large inbox), a mail trigger for workflows, documents in search
     read in the sandbox (`internal/docs`), and the owner's phone through a
     Telegram bot (`internal/telegram`) that sends short lines and takes
     Approve or Deny. The plan and its decisions are in the private handoff.

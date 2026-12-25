@@ -1,6 +1,7 @@
 package security
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,5 +48,21 @@ func TestToken(t *testing.T) {
 	}
 	if _, err := LoadOrCreateToken(bad); err == nil {
 		t.Error("accepted an empty token")
+	}
+}
+
+func TestTheMailLoginComesFromTheKeychainItem(t *testing.T) {
+	about := "keychain: \"/Users/me/Library/Keychains/login.keychain-db\"\nclass: \"genp\"\nattributes:\n    0x00000007 <blob>=\"aether-gmail\"\n    \"acct\"<blob>=\"me@example.com\"\n    \"svce\"<blob>=\"aether-gmail\"\n"
+	if got := keychainAccount(about); got != "me@example.com" {
+		t.Errorf("account %q", got)
+	}
+	if got := keychainAccount("nothing here"); got != "" {
+		t.Errorf("account %q", got)
+	}
+	// Google shows an app password in groups; the spaces are left out.
+	t.Setenv("AETHER_MAIL_ADDRESS", "me@example.com")
+	t.Setenv("AETHER_MAIL_PASSWORD", "abcd efgh ijkl mnop\n")
+	if a, p, err := MailLogin(context.Background()); err != nil || a != "me@example.com" || p != "abcdefghijklmnop" {
+		t.Errorf("%q %q %v", a, p, err)
 	}
 }

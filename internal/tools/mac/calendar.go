@@ -103,7 +103,7 @@ type edit struct {
 
 func changed(ev event, args toolkit.Args, now time.Time) (edit, error) {
 	ch := edit{title: ev.title, start: ev.start, end: ev.end}
-	title, err := text(args, "title", maxTitle, false)
+	title, err := toolkit.Words(args, "title", maxTitle, false)
 	if err != nil {
 		return ch, err
 	}
@@ -111,7 +111,7 @@ func changed(ev event, args toolkit.Args, now time.Time) (edit, error) {
 		ch.title = title
 	}
 	if _, ok := args["notes"]; ok {
-		if ch.notes, err = text(args, "notes", maxText, false); err != nil {
+		if ch.notes, err = toolkit.Words(args, "notes", maxText, false); err != nil {
 			return ch, err
 		}
 		ch.notesGiven = true

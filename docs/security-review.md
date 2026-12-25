@@ -51,10 +51,14 @@ Also added since, and **not reviewed by a person** (2026-12-22):
     sites and public addresses only.
 -   **Replay:** runs a case in a throwaway database with recorded tool results.
     `POST /v1/replay` with a model does call that model.
--   **Mail and calendar** through the Mac's own apps (admins' agents only):
-    reading mail, sending it after an approval of the exact message, and
-    changing or deleting events after an approval that holds the event's
-    state. A mail trigger reads the inbox's headers.
+-   **Mail and calendar** (admins' agents only): sending mail through the Mail
+    app after an approval of the exact message, and changing or deleting events
+    after an approval that holds the event's state.
+-   **Reading mail over IMAP** (`internal/imap`): a hand-written client for
+    Gmail, over TLS, with the owner's app password from the Keychain. It has no
+    command that changes mail and opens the inbox read-only, but the app
+    password itself could do more. The parsers of a server's replies and of a
+    mail's MIME parts take hostile input; they are bounded and were fuzzed.
 -   **The outside-text guard:** a run that has read mail, a page, an MCP
     reply or a past run asks before any call that is not quiet. It does not
     mark which words came from outside, and treats the owner's files as

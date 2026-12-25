@@ -55,7 +55,9 @@ sweep.
 | `tools/organize` | Creating folders, moving files, and the Trash |
 | `tools/web`, `command`, `skills`, `recall`, `clock`, `notify` | The other built-in tools (`web` has `web_fetch` and `http_request`) |
 | `tools/python`, `mcptool` | The user's Python functions and MCP servers |
-| `tools/mac` | Reminders, Calendar (add, list, change, delete, free time), Notes, Mail (list, read, draft, send), the clipboard, opening links, speech; admins' agents only. `Recent` gives the inbox to mail triggers |
+| `tools/mac` | Reminders, Calendar (add, list, change, delete, free time), Notes, Mail (draft, send), the clipboard, opening links, speech; admins' agents only |
+| `tools/mail` | `mail_list` and `mail_read`: the owner's inbox, through `imap`; admins' agents only |
+| `imap` | Reads mail from the owner's mail server (Gmail): a small IMAP client with no command that changes anything, and the text of a mail in any form; `imap/imaptest` is a stand-in server for tests |
 | `tools/code` | `run_python`: a short program, for a workflow's code step; admins' agents only |
 | `sandbox` | The macOS sandbox commands, Python tools, MCP servers, and `run_python` run in |
 | `mcp` | MCP client protocol |

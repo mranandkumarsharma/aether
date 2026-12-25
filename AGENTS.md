@@ -122,6 +122,10 @@ Rules added with later features:
     `phone: true`; such a call is not quiet (`toolkit.Tool.Loud`). Tests use a stand-in Bot API
     (`AETHER_TELEGRAM_URL`); under `AETHER_TEST_MODELS=1` the daemon never
     calls the real one.
+-   **Mail is read over IMAP** (`internal/imap`), and only read: `EXAMINE` and
+    `BODY.PEEK`, never `SELECT`, `STORE` or anything that changes mail. Tests
+    use `imap/imaptest`; under `AETHER_TEST_MODELS=1` the daemon never opens the
+    Keychain or reaches a real mail server.
 -   **Approval rules** (`internal/rules`, `Engine.ruleFor`): never for
     sending or deleting, nor for tools Aether does not vouch for, and never
     used for an agent's call in a run holding outside text. Keep `rules.never`

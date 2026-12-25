@@ -5,7 +5,6 @@ import (
 	"container/heap"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -388,6 +387,8 @@ func checksum(vec []byte) uint64 {
 	return h
 }
 
+var errNoSense = errors.New("a saved graph that makes no sense")
+
 // graphMagic starts a saved graph; a file of another version is not read.
 const graphMagic = "AETHER-HNSW-1\n"
 
@@ -436,8 +437,9 @@ func (g *graph) save(w io.Writer) error {
 	return bw.Flush()
 }
 
-// loadGraph reads a saved graph and its nodes' checksums.
-func loadGraph(r io.Reader) (*graph, error) {
+// loadGraph reads a saved graph of size bytes and its nodes' checksums. What
+// it gives is safe to search: every link leads to a node.
+func loadGraph(r io.Reader, size int64) (*graph, error) {
 	br := bufio.NewReader(r)
 	get := func(v any) error { return binary.Read(br, binary.LittleEndian, v) }
 	magic := make([]byte, len(graphMagic))
@@ -450,8 +452,9 @@ func loadGraph(r io.Reader) (*graph, error) {
 			return nil, err
 		}
 	}
-	if dims <= 0 || dims > MaxDims || n < 0 || n > 50_000_000 || layers < 0 || layers > 16 {
-		return nil, errors.New("a saved graph that makes no sense")
+	if dims <= 0 || dims > MaxDims || n < 0 || n > size/(dims+4*hnswM0) || layers < 0 || layers > 16 ||
+		entry < -1 || entry >= n || (entry < 0) != (n == 0) || top < 0 || top > layers {
+		return nil, errNoSense
 	}
 	g := newGraph(int(dims))
 	g.entry, g.top = int(entry), int(top)
@@ -464,11 +467,19 @@ func loadGraph(r io.Reader) (*graph, error) {
 			return nil, err
 		}
 	}
+	lead := func(ns []uint32) bool {
+		return !slices.ContainsFunc(ns, func(to uint32) bool { return int64(to) >= n })
+	}
+	for i, b := range g.baseN {
+		if b > hnswM0 || !lead(g.neighbours(uint32(i), 0)) {
+			return nil, errNoSense
+		}
+	}
 	g.paths = make([]string, n)
 	for i := range g.paths {
 		var l int32
 		if err := get(&l); err != nil || l < 0 || l > 4096 {
-			return nil, errors.New("a saved graph that makes no sense")
+			return nil, errNoSense
 		}
 		b := make([]byte, l)
 		if _, err := io.ReadFull(br, b); err != nil {
@@ -479,7 +490,7 @@ func loadGraph(r io.Reader) (*graph, error) {
 	for range layers {
 		var count int64
 		if err := get(&count); err != nil || count < 0 || count > n {
-			return nil, errors.New("a saved graph that makes no sense")
+			return nil, errNoSense
 		}
 		layer := map[uint32][]uint32{}
 		for range count {
@@ -495,6 +506,9 @@ func loadGraph(r io.Reader) (*graph, error) {
 			if err := get(ns); err != nil {
 				return nil, err
 			}
+			if int64(node) >= n || l > hnswM || !lead(ns) {
+				return nil, errNoSense
+			}
 			layer[node] = ns
 		}
 		g.upper = append(g.upper, layer)
@@ -506,11 +520,6 @@ func loadGraph(r io.Reader) (*graph, error) {
 		}
 		g.at[g.ids[i]] = uint32(i)
 		g.byPath[g.paths[i]] = append(g.byPath[g.paths[i]], uint32(i))
-	}
-	for i, b := range g.baseN {
-		if int(b) > hnswM0 || g.entry >= int(n) {
-			return nil, fmt.Errorf("a saved graph that makes no sense at node %d", i)
-		}
 	}
 	return g, nil
 }

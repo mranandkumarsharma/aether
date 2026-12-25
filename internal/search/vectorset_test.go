@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -159,5 +160,46 @@ func TestASavedGraphOfAnotherKindIsNotRead(t *testing.T) {
 	vs := &Vectors{Dir: dir}
 	if g := vs.readGraph("m", 64); g != nil {
 		t.Fatal("a broken file was read")
+	}
+}
+
+// A saved graph that was damaged is not read: one whose links lead nowhere
+// would stop the daemon at every start.
+func TestADamagedGraphIsNotRead(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	g := newGraph(16)
+	for id := range int64(300) {
+		v := randomUnit(r, 16)
+		data := make([]int8, 16)
+		scale := quantize(v, data)
+		g.addQuantized(id, "/f/a", 0, data, scale, 1)
+	}
+	var whole bytes.Buffer
+	if err := g.save(&whole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadGraph(bytes.NewReader(whole.Bytes()), int64(whole.Len())); err != nil {
+		t.Fatalf("a good graph: %v", err)
+	}
+	read := 0
+	for at := 0; at < whole.Len(); at += 7 {
+		broken := bytes.Clone(whole.Bytes())
+		for i := at; i < min(at+4, len(broken)); i++ {
+			broken[i] = 0xff
+		}
+		got, err := loadGraph(bytes.NewReader(broken), int64(len(broken)))
+		if err != nil {
+			continue
+		}
+		// What is still read must be safe to use.
+		read++
+		got.search(randomUnit(r, 16), 5, func(string, int64) bool { return true }, 1)
+		got.addQuantized(1000, "/f/b", 0, make([]int8, 16), 1, 1)
+	}
+	if read == 0 {
+		t.Error("damage to a vector alone should not lose the graph")
+	}
+	if _, err := loadGraph(bytes.NewReader(whole.Bytes()[:whole.Len()/2]), int64(whole.Len()/2)); err == nil {
+		t.Error("half a graph was read")
 	}
 }

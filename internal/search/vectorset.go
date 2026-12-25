@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -354,7 +355,8 @@ func (vs *Vectors) Save(model string) error {
 		tmp.Close()
 		return fmt.Errorf("save the search graph: %w", err)
 	}
-	if err := tmp.Close(); err != nil {
+	// On the disk before it takes the old one's place.
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
@@ -432,7 +434,11 @@ func (vs *Vectors) readGraph(model string, dims int) *graph {
 		return nil
 	}
 	defer f.Close()
-	g, err := loadGraph(f)
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	g, err := loadGraph(f, info.Size())
 	if err != nil || g.dims != dims {
 		return nil
 	}

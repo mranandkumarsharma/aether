@@ -152,6 +152,13 @@ type Pending struct {
 	Hash    string
 }
 
+// LeaveOut names passages not to give again: those that could not be given a
+// vector.
+type LeaveOut struct {
+	Models []string
+	IDs    []int64
+}
+
 // SavedVector is a passage's vector, at half precision.
 type SavedVector struct {
 	ChunkID int64
@@ -163,8 +170,9 @@ type SavedVector struct {
 type VectorStore interface {
 	Store
 	// PendingPassages returns passages of folders with a model that have no
-	// vector of it, at most limit.
-	PendingPassages(ctx context.Context, limit int) ([]Pending, error)
+	// vector of it, but for those of the models and with the numbers left
+	// out, at most limit.
+	PendingPassages(ctx context.Context, leaveOut LeaveOut, limit int) ([]Pending, error)
 	// CachedVectors returns vectors already made by a model, by passage hash.
 	CachedVectors(ctx context.Context, model string, hashes []string) (map[string][]byte, error)
 	// SaveVectors keeps passages' vectors, and caches them, in one transaction.

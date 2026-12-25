@@ -226,15 +226,23 @@ func (s *Search) Keyword(ctx context.Context, match string, q search.Query, limi
 }
 
 // PendingPassages returns passages waiting for a vector of their folder's
-// model, oldest first.
-func (s *Search) PendingPassages(ctx context.Context, limit int) ([]search.Pending, error) {
+// model, oldest first, but for those left out.
+func (s *Search) PendingPassages(ctx context.Context, leaveOut search.LeaveOut, limit int) ([]search.Pending, error) {
+	ids, args := idList(leaveOut.IDs)
+	models := make([]string, len(leaveOut.Models))
+	for i, m := range leaveOut.Models {
+		models[i] = "?"
+		args = append(args, m)
+	}
+	args = append(args, limit)
 	rows, err := s.db.QueryContext(ctx, `SELECT c.id, src.embedder, f.path, f.mtime, c.heading, c.text, c.hash
 		FROM search_chunks c
 		JOIN search_files f ON f.id = c.file_id
 		JOIN search_sources src ON src.id = f.source_id
 		LEFT JOIN search_vectors v ON v.chunk_id = c.id AND v.model = src.embedder
-		WHERE src.embedder != '' AND v.chunk_id IS NULL
-		ORDER BY c.id LIMIT ?`, limit)
+		WHERE src.embedder != '' AND v.chunk_id IS NULL AND c.id NOT IN (`+ids+`)
+		  AND src.embedder NOT IN (`+strings.Join(models, ",")+`)
+		ORDER BY c.id LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read passages to embed: %w", err)
 	}
@@ -268,7 +276,8 @@ func (s *Search) CachedVectors(ctx context.Context, model string, hashes []strin
 }
 
 // SaveVectors keeps passages' vectors and caches them, in one transaction. A
-// passage gone since it was read is passed over.
+// passage gone since it was read, or whose number is now another's, is passed
+// over.
 func (s *Search) SaveVectors(ctx context.Context, model string, vectors []search.SavedVector) error {
 	now := time.Now().UnixNano()
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -278,8 +287,8 @@ func (s *Search) SaveVectors(ctx context.Context, model string, vectors []search
 				return fmt.Errorf("cache vector: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO search_vectors (chunk_id, model, vec)
-				SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM search_chunks WHERE id = ?)
-				ON CONFLICT (chunk_id) DO UPDATE SET model = excluded.model, vec = excluded.vec`, v.ChunkID, model, v.Vec, v.ChunkID); err != nil {
+				SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM search_chunks WHERE id = ? AND hash = ?)
+				ON CONFLICT (chunk_id) DO UPDATE SET model = excluded.model, vec = excluded.vec`, v.ChunkID, model, v.Vec, v.ChunkID, v.Hash); err != nil {
 				return fmt.Errorf("keep vector: %w", err)
 			}
 		}

@@ -25,6 +25,10 @@ const (
 	// recencyBoost is the most a recent file gains, halving each year.
 	recencyBoost  = 0.1
 	maxQueryCache = 256
+	// firstTries is how many passages in a row must fail for a model to be
+	// taken as down, and maxRefused how many it may refuse in one round.
+	firstTries = 3
+	maxRefused = 200
 )
 
 // taskText adds what a model expects before a query or a document. Getting
@@ -104,6 +108,9 @@ func (x *Index) ForgetUnder(folder string) { x.vectors.RemoveUnder(folder) }
 // time, until none wait: cached vectors first, then the model. It returns how
 // many it gave. A batch is kept in one transaction, so a crash loses at most
 // the work of that batch, which waits to be done again.
+//
+// A model that does not answer, or a passage that one cannot take, waits for
+// the next time and holds up nothing else.
 func (x *Index) EmbedPending(ctx context.Context) (int, error) {
 	if x.embed == nil {
 		return 0, nil
@@ -112,35 +119,57 @@ func (x *Index) EmbedPending(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	done := 0
-	failed := map[string]bool{} // models that failed this round wait for the next
+	var out LeaveOut
+	var problems []error
+	refused := map[string]int{} // passages a model could not take
 	for ctx.Err() == nil {
-		pending, err := x.store.PendingPassages(ctx, embedBatch*4)
+		pending, err := x.store.PendingPassages(ctx, out, embedBatch*4)
 		if err != nil {
-			return done, err
+			return done, errors.Join(append(problems, err)...)
 		}
-		byModel := map[string][]Pending{}
-		for _, p := range pending {
-			if !failed[p.Model] {
-				byModel[p.Model] = append(byModel[p.Model], p)
-			}
-		}
-		if len(byModel) == 0 {
-			return done, nil
-		}
-		var problems []error
-		for model, ps := range byModel {
-			n, err := x.embedBatch(ctx, model, ps[:min(len(ps), embedBatch)])
-			done += n
-			if err != nil {
-				failed[model] = true
-				problems = append(problems, fmt.Errorf("%s: %w", model, err))
-			}
-		}
-		if len(problems) > 0 && len(failed) >= len(byModel) {
+		if len(pending) == 0 {
 			return done, errors.Join(problems...)
 		}
+		model := pending[0].Model
+		var batch []Pending
+		for _, p := range pending {
+			if p.Model == model && len(batch) < embedBatch {
+				batch = append(batch, p)
+			}
+		}
+		n, err := x.embedBatch(ctx, model, batch)
+		done += n
+		if err == nil {
+			continue
+		}
+		n, stuck, down := x.embedSingly(ctx, model, batch)
+		done += n
+		if refused[model] == 0 {
+			problems = append(problems, fmt.Errorf("%s: %w", model, err))
+		}
+		refused[model] += len(stuck)
+		if down || refused[model] > maxRefused {
+			out.Models = append(out.Models, model)
+		}
+		out.IDs = append(out.IDs, stuck...)
 	}
 	return done, ctx.Err()
+}
+
+// embedSingly tries a batch that failed one passage at a time, and names those
+// that fail alone. If the first few all do, the model is down.
+func (x *Index) embedSingly(ctx context.Context, model string, ps []Pending) (done int, stuck []int64, down bool) {
+	for _, p := range ps {
+		n, err := x.embedBatch(ctx, model, []Pending{p})
+		done += n
+		if err != nil {
+			stuck = append(stuck, p.ChunkID)
+		}
+		if ctx.Err() != nil || (done == 0 && len(stuck) == firstTries) {
+			return done, stuck, true
+		}
+	}
+	return done, stuck, false
 }
 
 func (x *Index) embedBatch(ctx context.Context, model string, ps []Pending) (int, error) {
@@ -299,15 +328,15 @@ func (x *Index) Find(ctx context.Context, q Query) (Result, error) {
 		}
 	}
 	slices.Sort(use)
+	keep := func(path string, mtime int64) bool {
+		return within(path, q.Within) && (q.Under == "" || strings.HasPrefix(path, q.Under+"/")) &&
+			(q.Since.IsZero() || mtime >= q.Since.UnixNano())
+	}
 	var note string
 	var meaning [][]int64
 	if x.embed != nil && len(use) > 0 && q.Mode != "words" {
 		if err := x.Load(ctx); err != nil {
 			return Result{}, err
-		}
-		keep := func(path string, mtime int64) bool {
-			return within(path, q.Within) && (q.Under == "" || strings.HasPrefix(path, q.Under+"/")) &&
-				(q.Since.IsZero() || mtime >= q.Since.UnixNano())
 		}
 		for _, model := range use {
 			if x.vectors.Len(model) == 0 {
@@ -335,6 +364,9 @@ func (x *Index) Find(ctx context.Context, q Query) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// What a passage's number stands for may have changed since memory was
+	// filled, so what was read is checked again.
+	hits = slices.DeleteFunc(hits, func(h Hit) bool { return !keep(h.Path, h.Modified.UnixNano()) })
 	return Result{Hits: shape(hits, q.Limit), Note: note}, nil
 }
 

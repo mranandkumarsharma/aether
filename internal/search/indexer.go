@@ -26,6 +26,8 @@ const maxFiles = 50000
 
 // Indexer keeps an account's index in step with its folders.
 type Indexer struct {
+	// most is how many files a source indexes; 0 is maxFiles.
+	most  int
 	store Store
 	log   *slog.Logger
 	wake  chan struct{}
@@ -129,7 +131,10 @@ func (ix *Indexer) scan(ctx context.Context, s Source) error {
 		return err
 	}
 	seen := map[string]bool{}
-	files := 0
+	files, most := 0, maxFiles
+	if ix.most > 0 {
+		most = ix.most
+	}
 	walkErr := filepath.WalkDir(s.Folder, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -150,18 +155,22 @@ func (ix *Indexer) scan(ctx context.Context, s Source) error {
 		if err != nil {
 			return nil
 		}
+		// Every file that would be indexed counts, changed or not, so that a
+		// later scan does not go past the limit.
+		if ok, _ := Indexable(path, info.Size()); ok {
+			if files++; files > most {
+				return errTooMany
+			}
+		}
 		seen[path] = true
 		stamp := Stamp{Size: info.Size(), MTime: info.ModTime().UnixNano()}
 		if old, ok := known[path]; ok && old == stamp {
 			return nil
 		}
-		if files++; files > maxFiles {
-			return errTooMany
-		}
 		return ix.indexFile(ctx, s.ID, path, stamp)
 	})
 	if errors.Is(walkErr, errTooMany) {
-		problem = fmt.Sprintf("only the first %d files are indexed", maxFiles)
+		problem = fmt.Sprintf("only the first %d files are indexed", most)
 	} else if walkErr != nil {
 		return walkErr
 	}

@@ -67,7 +67,7 @@ other steps, so a definition is a tree.
 | Control | `together` | Runs its lanes at the same time inside the run. `body` holds 2 to 8 `lane` steps, and each lane's `body` holds its steps. Each lane has its own cursor in the run's state (`State.Lanes`: stack, open record, retries), and one Advance moves every lane that can move, so both lanes' first steps start in the same transaction. A lane sees what came before the step, not what the lanes beside it make; steps after see all of it. A lane holds no approval, ask, wait_url, stop or other together step, and break/continue do not reach out of it. When a lane fails with no handler inside it, the others start nothing more, and the step fails, once each lane's step under way is done, with the first lane's reason; `on_error` on the step can catch it. Run again restarts the whole step. |
 | Blocking | `wait_url` | Watch an https page with `agent`'s web permission (its allowed sites, public addresses, text only; a member's grants checked at every look). The run first waits for one approval that states the address, `every` (1m–24h, default 5m), how long (`duration`, up to 168h, default 24h) and `value` if any; then the runner looks in the background, without asking again, until the page changes (or shows `value`). The output is the page's text; no change in time fails the step. The owner agreed on 2026-12-22 to this one approval for a bounded watch, against "every web read is approved". |
 | Blocking | `wait_file` | Sleep until a file is at `path` (a full path, or `~/`), looking every 3 s, for at most `duration` (1m to 168h; 1h if empty); the output is the path. No file in time fails the step. For a member, the folder must be one they may watch. |
-| Any action | `undo` block | On an agent, tool or workflow step: if the run later fails with no handler, the undo blocks of the steps that finished run, the latest first, then the run ends failed with its first reason (an undo step failing too is added to it). Inside a loop, a step's undo runs once per pass. |
+| Any action | `undo` block | On an agent, tool or workflow step: if the run later fails with no handler, the undo blocks of the steps that finished run, the latest first, then the run ends failed with its first reason (an undo step failing too is added to it). Inside a loop, a step's undo runs once per pass. The step's own `on_error` does not catch its undo, a lane that fails after a step with undo fails the run like any other step, and a run that has been undone cannot be run again from its failed step. |
 | Control | `break` / `continue` | Only inside a `for_each` or `while` body (refused elsewhere when saved): leave the innermost loop and go on after it, or end this pass and go on with the next. |
 | Control | `set_variable` | Keep a value as `{{vars.NAME}}`. Text, number, boolean, or JSON. |
 | Control | `if_else` | Run the `then` or the `else` steps. |
@@ -200,7 +200,11 @@ so a retry never repeats a side effect and never asks a person the same
 question again. While it waits the step shows as `SLEEPING`, with why the try
 failed; the same record takes each new execution, and the count is kept in the
 run's state, so a restart carries on where it was. Cancelling the run stops it.
-When the tries run out, the step fails as it would without `retry`.
+When the tries run out, the step fails as it would without `retry`. A new try of a
+step given text from outside still holds it, so what changes something asks first.
+
+A run stopped by its time or token limit stops the execution it has going too.
+`set_variable` refuses `NaN` and infinity, which JSON cannot hold: the step fails.
 
 Runs begun before this engine existed have no state. The runner works it out
 from their step records and carries on.
@@ -293,12 +297,15 @@ of the month and a day of the week that are both given mean either, as in cron;
 if one is `*`, the other decides. There is no `@daily` or seconds field, so
 nothing fires more than once a minute. Times are by the clock of the zone, so
 `0 9 * * *` stays 09:00 through a change to summer time; a time the change skips
-is skipped that day, and one it repeats fires once. An expression with no time in
+is skipped that day, and one it repeats fires once; a zone whose clocks change at
+midnight, so that a day has no 00:00, is no different. An expression with no time in
 the next five years, such as 30 February, is refused. The parser is in
 `internal/workflow/cron.go`, with no new dependency.
 
 -   It does nothing until `enabled` is true. Saving a schedule that is off
-    starts nothing.
+    starts nothing. Switched off and on again, it counts from that moment.
+-   A trigger taken out of its workflow is forgotten: its schedule, and a
+    webhook's secret, do not come back with a new one of the same id.
 -   It runs only while the daemon runs. Times missed while Aether was off give
     one run when it can, however many were missed; with `missed: "skip"`, none:
     it waits for its next time.
@@ -365,12 +372,21 @@ mail's number, sender, subject and time; a `mail_read` step gives its text.
     (`tools.Runtime.RecentMail`), given to the runner as `Runner.Mail`.
 -   The numbers belong to one inbox (an address and its UIDVALIDITY), kept
     with the mail seen: in another inbox it starts afresh.
--   Seen mail is kept like a folder's names; each mail is claimed before its
-    run is made, so a crash may lose a run but never start one twice.
+-   Seen mail is kept like a folder's names, the latest 500, so that mail that
+    comes back into view (moved to the inbox again, or older mail once newer is
+    deleted) is not taken for new; each mail is claimed before its run is made,
+    so a crash may lose a run but never start one twice.
+-   A look goes on in the background, for up to a minute, so a slow server holds
+    up no run. After one that fails, it waits for its next time like any other:
+    a server asked every few seconds with a password it refuses locks the account.
 -   Switched on, or with changed filters, it first records what is there
     (`WATCHING`). At most 5 runs start at a look, the oldest mail first.
 -   A run it starts holds text from outside: its agent steps' calls that are
     not quiet ask first.
+
+An **after** trigger follows each way a run can end: done, failed, stopped by a
+limit, or its question left unanswered. Its run's input is the last answer, or, if
+there was none, a line that says so.
 
 Triggers from other services are not built. A listener that accepts events
 from outside would widen what can start work on this Mac, and Aether listens
@@ -429,7 +445,7 @@ The daemon checks an imported workflow fully when you save it.
 with `~` and their ID) and runs keep the version they began with.
 `GET /v1/workflows/{id}/versions` lists them all, newest first, from any one's ID. The
 builder's "Versions" shows what each changed from the one before: steps added,
-removed, or changed (by field), and changes to params, limits, and timers. "Load
+removed, or changed (by field), and changes to params, limits, and triggers. "Load
 into the editor" puts an earlier version in the editor without saving it; saving
 then makes a new version, so history is never rewritten. The comparison is done by
 the page and is advice.
@@ -445,7 +461,10 @@ works; any other text is a string. The builder's "Try this step" asks for a samp
 of each value the step uses, and links to the run it starts.
 
 The page's builder shows steps as cards with their blocks indented inside them.
-Its checks are advice; the daemon's check has the last word.
+Its checks are advice; the daemon's check has the last word. It keeps what it was
+given: a setting a step was saved without stays left out, and is not filled in with
+what a new step starts with. A step's new name is put wherever its answer was used,
+and the steps of a copied block use each other's answers, not the first block's.
 
 ## 8. Tables
 

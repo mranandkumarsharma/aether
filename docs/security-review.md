@@ -1,10 +1,12 @@
-# Security review, 2026-12-11
+# Security reviews
+
+## First review, 2026-12-11
 
 Two AI reviewers with no prior context attacked the code with proof-of-concept
 tests. **This is not an independent human audit.** All findings below were
 fixed, with regression tests, except where stated.
 
-## Fixed
+### Fixed
 
 | Severity | Finding | Fix |
 | -------- | ------- | --- |
@@ -26,13 +28,13 @@ Also found and fixed while reviewing: `edit_file` errors revealed the contents
 of write-only folders (it now needs read access), git could fetch from a
 partial clone's remote, and MCP errors could echo secrets.
 
-## Added after the review
+### Added after the first review
 
 `aether ui -admin` lets a browser session create agents, workflows, and MCP
 servers, which can run programs. It is off by default and was **not** part of
 the review above.
 
-Also added since, and **not reviewed by a person** (2026-12-22):
+Also added since (2026-12-22), and **not reviewed by a person**:
 
 -   **Across accounts:**
     -   `/v1/accounts/{account}/...` lets admins reach another account's
@@ -74,6 +76,33 @@ Also added since, and **not reviewed by a person** (2026-12-22):
     and `textutil` in the sandbox, with no network and only the document's
     folder readable.
 
+## Second review, 2026-12-26
+
+An AI read all of the code: the daemon, the command line, the page, the Python
+SDK and the scripts, including what was added after the first review. **This is
+not an independent human audit either.** Each bug below has a regression test.
+Many more that are not about security were fixed on the way; the commits of that
+day name them.
+
+| Severity | Finding | Fix |
+| -------- | ------- | --- |
+| High | A sandboxed program could ask one outside the sandbox to act for it: open an app, change another app's settings, use a socket file, type into a terminal. `run_python` runs the model's own code without asking, so this went round approval | The sandbox refuses all of these |
+| High | Sign-in guesses sent at the same moment were not counted, so many got through at once | A try is counted before the password is checked |
+| High | A browser session without admin rights could set the owner's first password, and sign in with it as an admin | A first password for an admin's account needs an admin session |
+| Medium | Someone signing in after another person in the same browser tab could see that person's file searches, unsaved workflow and, if left on screen, two-step recovery codes | Signing out, or in as someone else, loads the page anew |
+| Medium | Text from outside lost its mark when a workflow step was tried again, or when a watched page's text was given to an agent, so a call after it did not ask | The mark stays; calendar events, which others can send, now count as text from outside too |
+| Medium | A reminder or event approved for "tomorrow" was made for another day once midnight had passed | An approval names the day, and the call stops if the day has changed |
+| Medium | A group chat could be paired with Telegram, so anyone in it could approve | Only a private chat is paired; a group uses the code up |
+| Medium | A web request answered with a server error (5xx) was recorded as not done, so it could be sent twice | It is `UNKNOWN`, and a person is asked |
+| Medium | An evaluation really changed things when a rule let its agent do so without asking | It refuses such agents |
+| Medium | "Needs you" read only the newest 50 runs, so an older one waiting for an answer was not shown | It asks for every run that waits |
+| Medium | Text the daemon could be given stopped it, or kept it busy for ever: a number variable of `NaN`, a timer in a zone whose clocks change at midnight, a tool with a mistake in it | Each fails its own step or call; the timer finds its next time |
+| Low | The web tools took a private address written inside an IPv6 one (NAT64, 6to4) for a public one | The address inside is checked |
+| Low | A person answering a question of another account's run was sent the whole run | They get its ID and state |
+| Low | A search passage whose number was used again could show text from another folder | Vectors go with their passages |
+| Low | A long path in an approval on the phone could hide its end, or hidden characters | Both ends are shown, and such characters as escapes |
+| Low | Entries dated by a wrong clock could make the audit log look tampered with after old ones were removed | Only the oldest entries, in order, are removed |
+
 ## Not fixed: limits to know
 
 -   Commands, Python tools, and MCP servers run in a macOS sandbox
@@ -103,4 +132,7 @@ Also added since, and **not reviewed by a person** (2026-12-22):
     recorded as `UNKNOWN`.
 -   An approval is only as good as the reading of it. Long changes need
     scrolling.
--   No dependency audit, fuzzing, or review by a person has been done.
+-   A request to a site through a VPN or proxy that gives made-up addresses
+    (198.18.0.0/15) is allowed, since such programs give one to every site.
+-   No dependency audit or review by a person has been done. Only the parsers of
+    mail and of mail servers' replies have been fuzzed.

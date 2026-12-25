@@ -24,8 +24,12 @@ BUILTIN_TOOLS = (
     "find_files",
     "read_file",
     "search_files",
+    "search_index",
     "write_file",
     "edit_file",
+    "make_folder",
+    "move_file",
+    "trash_file",
     "git_log",
     "git_show",
     "recall",
@@ -34,11 +38,25 @@ BUILTIN_TOOLS = (
     "web_fetch",
     "http_request",
     "run_command",
+    "run_python",
     "load_skill",
-    "make_folder",
-    "move_file",
-    "trash_file",
     "current_time",
+    "notify",
+    "mail_list",
+    "mail_read",
+    "mail_draft",
+    "mail_send",
+    "reminders_add",
+    "reminders_list",
+    "calendar_add",
+    "calendar_list",
+    "calendar_update",
+    "calendar_delete",
+    "calendar_free",
+    "notes_add",
+    "clipboard_copy",
+    "open_link",
+    "speak",
 )
 _SDK_PATH = str(pathlib.Path(__file__).resolve().parent.parent)
 _POLL_SECONDS = 0.2
@@ -55,16 +73,22 @@ def _clean(text):
     return "".join(c if c in "\n\t" or c.isprintable() else f"\\u{{{ord(c):04X}}}" for c in text)
 
 
+def _forget_typed():
+    """Anything typed before a question was shown does not answer it."""
+    try:
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        return False
+    return True
+
+
 def ask_in_terminal(approval):
     """Shows a change and asks. Returns None if no clear answer was given."""
     if not sys.stdin or not sys.stdin.isatty():
         return None
     print(f"\n--- {_clean(approval['tool_name'])} wants approval ---", file=sys.stderr)
     print(_clean(approval["summary"]), file=sys.stderr)
-    try:
-        # Anything typed before the question was shown does not answer it.
-        termios.tcflush(sys.stdin, termios.TCIFLUSH)
-    except (termios.error, OSError, ValueError):
+    if not _forget_typed():
         return None
     print("---\nApprove this change? [y/n] ", end="", file=sys.stderr, flush=True)
     try:

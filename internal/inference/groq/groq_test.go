@@ -149,3 +149,27 @@ func TestOnlyStandardServersAreAskedForUsage(t *testing.T) {
 		}
 	}
 }
+
+// A server on this Mac has no key. What it says of a failure is shown as it
+// said it, and as said by it, not by Groq.
+func TestAFailureOfAServerWithNoKeyIsReadable(t *testing.T) {
+	answer, status := `{"error":{"message":"model \"qwen\" not found"}}`, http.StatusNotFound
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(answer))
+	}))
+	defer server.Close()
+	p := NewCompatible("local", server.URL, func(context.Context) (string, error) { return "", nil })
+	ask := func() error {
+		_, err := p.Generate(context.Background(), inference.GenerateRequest{Model: "qwen",
+			Messages: []inference.Message{{Role: inference.RoleUser, Text: "hi"}}})
+		return err
+	}
+	if err := ask(); err == nil || err.Error() != `local: HTTP 404: model "qwen" not found` {
+		t.Errorf("err = %v", err)
+	}
+	answer, status = `{}`, http.StatusOK
+	if err := ask(); err == nil || err.Error() != "local: unreadable response" {
+		t.Errorf("err = %v", err)
+	}
+}

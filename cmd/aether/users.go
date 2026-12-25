@@ -51,7 +51,7 @@ func runUser(ctx context.Context, args []string) error {
 		if err := flags.Parse(rest); err != nil || flags.NArg() != 1 {
 			return errors.New("usage: aether user add [-admin] [-password-stdin] NAME")
 		}
-		password, err := newPassword(*fromStdin)
+		password, err := newPassword(ctx, *fromStdin)
 		if err != nil {
 			return err
 		}
@@ -71,7 +71,7 @@ func runUser(ctx context.Context, args []string) error {
 		if err := flags.Parse(rest); err != nil || flags.NArg() != 1 {
 			return errors.New("usage: aether user passwd [-password-stdin] NAME")
 		}
-		password, err := newPassword(*fromStdin)
+		password, err := newPassword(ctx, *fromStdin)
 		if err != nil {
 			return err
 		}
@@ -99,7 +99,7 @@ func runUser(ctx context.Context, args []string) error {
 
 // newPassword reads a new password: twice from the terminal without showing
 // it, or once from standard input.
-func newPassword(fromStdin bool) (string, error) {
+func newPassword(ctx context.Context, fromStdin bool) (string, error) {
 	if fromStdin {
 		line, err := bufio.NewReader(io.LimitReader(os.Stdin, 4096)).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -107,11 +107,11 @@ func newPassword(fromStdin bool) (string, error) {
 		}
 		return strings.TrimRight(line, "\r\n"), nil
 	}
-	first, err := readHidden("Password: ")
+	first, err := readHidden(ctx, "Password: ")
 	if err != nil {
 		return "", err
 	}
-	again, err := readHidden("Again: ")
+	again, err := readHidden(ctx, "Again: ")
 	if err != nil {
 		return "", err
 	}
@@ -121,8 +121,9 @@ func newPassword(fromStdin bool) (string, error) {
 	return first, nil
 }
 
-// readHidden reads a line from the terminal with echo off.
-func readHidden(prompt string) (string, error) {
+// readHidden reads a line from the terminal with echo off, until ctx ends: an
+// interrupt must not leave a terminal that shows nothing.
+func readHidden(ctx context.Context, prompt string) (string, error) {
 	fd := int(os.Stdin.Fd())
 	old, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
 	if err != nil {
@@ -136,10 +137,24 @@ func readHidden(prompt string) (string, error) {
 	}
 	defer unix.IoctlSetTermios(fd, unix.TIOCSETA, old)
 	fmt.Fprint(os.Stderr, prompt)
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	fmt.Fprintln(os.Stderr)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
+	type typed struct {
+		line string
+		err  error
 	}
-	return strings.TrimRight(line, "\r\n"), nil
+	read := make(chan typed, 1)
+	go func() {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		read <- typed{line, err}
+	}()
+	var got typed
+	select {
+	case got = <-read:
+	case <-ctx.Done():
+		got.err = errors.New("interrupted")
+	}
+	fmt.Fprintln(os.Stderr)
+	if got.err != nil && !errors.Is(got.err, io.EOF) {
+		return "", got.err
+	}
+	return strings.TrimRight(got.line, "\r\n"), nil
 }

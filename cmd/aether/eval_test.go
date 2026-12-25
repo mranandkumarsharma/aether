@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"aether/internal/api"
+	"aether/internal/rules"
 )
 
 func TestParseSuiteRejectsMistakes(t *testing.T) {
@@ -56,5 +59,24 @@ func TestSummarise(t *testing.T) {
 	if len(got) != 2 || got[0].Passed != 1 || got[0].Total != 2 || got[0].InputTokens != 10 ||
 		got[0].Median != 20*time.Millisecond || got[0].Slowest != 30*time.Millisecond || got[1].Passed != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A rule lets calls run without asking, and an evaluation must change nothing.
+func TestAnEvaluationRefusesAgentsWithRulesToChangeThings(t *testing.T) {
+	agents := []api.Agent{{Name: "a", Tools: []string{"write_file", "web_fetch"}}, {Name: "b", Tools: []string{"notes_add"}}}
+	for name, c := range map[string]struct {
+		rule rules.Rule
+		ok   bool
+	}{
+		"its own":           {rules.Rule{ID: "r", Tool: "write_file", Agent: "a"}, false},
+		"any agent's":       {rules.Rule{ID: "r", Tool: "notes_add"}, false},
+		"another agent's":   {rules.Rule{ID: "r", Tool: "write_file", Agent: "c"}, true},
+		"a tool none has":   {rules.Rule{ID: "r", Tool: "edit_file"}, true},
+		"reading web pages": {rules.Rule{ID: "r", Tool: "web_fetch"}, true},
+	} {
+		if err := noRules(agents, []rules.Rule{c.rule}); (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

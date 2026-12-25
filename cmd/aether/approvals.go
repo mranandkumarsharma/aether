@@ -126,7 +126,9 @@ func resolve(ctx context.Context, invocationID, outcome string) error {
 // readLine asks a question at the terminal and returns the line typed, as
 // typed but for spaces at the ends; empty if none came.
 func readLine(ctx context.Context, input *bufio.Reader, question string) string {
+	// As in ask: what was typed before the question does not answer it.
 	_, _ = input.Discard(input.Buffered())
+	_ = unix.IoctlSetPointerInt(int(os.Stdin.Fd()), unix.TIOCFLUSH, 1)
 	fmt.Fprint(os.Stderr, question)
 	answer := make(chan string, 1)
 	go func() {

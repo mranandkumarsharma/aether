@@ -60,7 +60,9 @@ case pass. Every case needs at least one expectation.
 ## Safety and cost
 
 - Nothing is ever approved. A run that asks for approval is cancelled; set
-  `"approval": true` when asking is the correct behaviour.
+  `"approval": true` when asking is the correct behaviour. An agent that a
+  rule (`aether rule`) lets change something without asking is refused, until
+  the rule is removed.
 - Runs that exceed their time limit are cancelled.
 - Each attempt is a real model call: cases × agents × repeats.
 - Read-only tools an agent already holds are used as usual.

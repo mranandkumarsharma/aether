@@ -5,7 +5,7 @@ import sys
 import time
 import urllib.parse
 
-from .agent import _clean, ask_in_terminal
+from .agent import _clean, _forget_typed, ask_in_terminal
 from .client import Client
 from .errors import ApprovalRequired, ExecutionFailed, ExecutionTimeout, RecoveryRequired
 
@@ -27,6 +27,8 @@ def answer_in_terminal(step):
     options = step.get("options") or []
     if options:
         print("Choose one of: " + ", ".join(_clean(o) for o in options), file=sys.stderr)
+    if not _forget_typed():
+        return None
     print("> ", end="", file=sys.stderr, flush=True)
     try:
         answer = sys.stdin.readline().strip()

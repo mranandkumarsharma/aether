@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,5 +67,23 @@ func TestTheServiceNamesADaemonThatSurvivesAnUpgrade(t *testing.T) {
 	}
 	if _, err := daemonBeside(filepath.Join(root, "nowhere", "aether")); err == nil {
 		t.Error("found a daemon that is not there")
+	}
+}
+
+// The service gets the settings of this shell that are no secret; a key set
+// here would be written to a file.
+func TestTheServiceKeepsThisShellsSettings(t *testing.T) {
+	for _, k := range serviceSettings {
+		t.Setenv(k, "")
+	}
+	t.Setenv("AETHER_IMAP_ADDR", "imap.example.com:993")
+	t.Setenv("AETHER_LOCAL_URL", "") // none, on purpose
+	t.Setenv("AETHER_LOCAL_REASONING", "low")
+	t.Setenv("GROQ_API_KEY", "gsk_secret")
+	t.Setenv("AETHER_MAIL_PASSWORD", "secret")
+	got := serviceEnv()
+	want := map[string]string{"AETHER_IMAP_ADDR": "imap.example.com:993", "AETHER_LOCAL_URL": "", "AETHER_LOCAL_REASONING": "low"}
+	if !maps.Equal(got, want) {
+		t.Errorf("env = %v", got)
 	}
 }

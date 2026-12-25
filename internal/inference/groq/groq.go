@@ -5,7 +5,6 @@ package groq
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -121,7 +120,7 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 	var none inference.GenerateResponse
 	key, err := p.key(ctx)
 	if err != nil {
-		return none, fmt.Errorf("groq: %w", err)
+		return none, fmt.Errorf("%s: %w", p.API.Provider, err)
 	}
 	wire := toRequest(req)
 	wire.ReasoningEffort = p.ReasoningEffort
@@ -133,7 +132,7 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 	}
 	body, err := json.Marshal(wire)
 	if err != nil {
-		return none, fmt.Errorf("groq: encode request: %w", err)
+		return none, fmt.Errorf("%s: encode request: %w", p.API.Provider, err)
 	}
 	header := http.Header{}
 	// A server on this Mac takes no key; none is sent then.
@@ -147,13 +146,9 @@ func (p *Provider) Generate(ctx context.Context, req inference.GenerateRequest) 
 	if err != nil {
 		return none, err
 	}
-	return decode(data)
-}
-
-func decode(data []byte) (inference.GenerateResponse, error) {
 	var res response
 	if err := json.Unmarshal(data, &res); err != nil || len(res.Choices) == 0 {
-		return inference.GenerateResponse{}, errors.New("groq: unreadable response")
+		return none, fmt.Errorf("%s: unreadable response", p.API.Provider)
 	}
 	return convert(res), nil
 }
@@ -214,7 +209,7 @@ func (p *Provider) Embed(ctx context.Context, model string, texts []string, _ bo
 	}
 	vectors := make([][]float32, len(texts))
 	for _, d := range out.Data {
-		if d.Index < 0 || d.Index >= len(texts) || len(d.Embedding) == 0 {
+		if d.Index < 0 || d.Index >= len(texts) || len(d.Embedding) == 0 || vectors[d.Index] != nil {
 			return nil, fmt.Errorf("the embedding answer could not be read")
 		}
 		vectors[d.Index] = d.Embedding

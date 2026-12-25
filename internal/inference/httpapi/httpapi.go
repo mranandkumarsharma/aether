@@ -110,7 +110,14 @@ func (c *Client) do(ctx context.Context, path string, header http.Header, key st
 		}
 		return nil
 	}
-	redact := func(s string) string { return strings.ReplaceAll(s, key, "[redacted]") }
+	redact := func(s string) string {
+		// Replacing nothing, for a server with no key, would put the word
+		// between every two letters.
+		if key == "" {
+			return s
+		}
+		return strings.ReplaceAll(s, key, "[redacted]")
+	}
 	for attempt := 1; ; attempt++ {
 		status, resHeader, data, err := c.send(ctx, path, header, body, read)
 		if err != nil {

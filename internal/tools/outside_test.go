@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"aether/internal/agent"
@@ -61,5 +63,28 @@ func TestANotificationToThePhoneIsNotQuiet(t *testing.T) {
 	}
 	if outside, quiet := r.Guard(a, "read_file", `{"path":"notes/a.txt"}`); outside || !quiet {
 		t.Errorf("read_file: outside %v, quiet %v", outside, quiet)
+	}
+}
+
+// The Python SDK refuses a name it does not know, so it must know them all.
+func TestThePythonSDKKnowsEveryBuiltInTool(t *testing.T) {
+	source, err := os.ReadFile("../../sdk/python/aether/agent.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, _ := strings.Cut(string(source), "BUILTIN_TOOLS = (")
+	list, _, _ = strings.Cut(list, ")")
+	var known, have []string
+	for _, line := range strings.Fields(list) {
+		known = append(known, strings.Trim(line, `",`))
+	}
+	r, _, _ := setup(t)
+	for _, tl := range r.tools {
+		have = append(have, tl.Name)
+	}
+	slices.Sort(known)
+	slices.Sort(have)
+	if !slices.Equal(known, have) {
+		t.Errorf("the SDK knows %v\nAether has %v", known, have)
 	}
 }

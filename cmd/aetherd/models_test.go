@@ -79,3 +79,19 @@ func TestModelsOnThisMacAreOfferedWhenTheirServerRuns(t *testing.T) {
 		t.Errorf("AETHER_LOCAL_URL ignored: %q", url)
 	}
 }
+
+// A page closed while the models are looked up does not hide the local ones
+// from the next page.
+func TestAPageThatLeavesDoesNotHideTheLocalModels(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"qwen3.5:9b"}]}`))
+	}))
+	defer server.Close()
+	list := localLister(server.URL + "/v1")
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	list(gone)
+	if got := list(context.Background()); len(got) != 1 {
+		t.Errorf("models = %+v", got)
+	}
+}

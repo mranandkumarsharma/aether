@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -38,7 +39,7 @@ func saveCase(ctx context.Context, executionID, file string) error {
 		return err
 	}
 	var rec replay.Case
-	if err := c.do(ctx, http.MethodGet, "/v1/executions/"+executionID+"/case", nil, &rec); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/v1/executions/"+url.PathEscape(executionID)+"/case", nil, &rec); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(rec, "", "  ")
@@ -77,6 +78,9 @@ func checkCases(ctx context.Context, paths []string) error {
 			continue
 		}
 		files = append(files, p)
+	}
+	if len(files) == 0 {
+		return errors.New("no test cases there")
 	}
 	cl, err := newClient()
 	if err != nil {

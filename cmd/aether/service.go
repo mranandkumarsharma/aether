@@ -18,8 +18,10 @@ import (
 const serviceLabel = "com.aether.daemon"
 
 // serviceSettings are the settings the daemon is started with, copied from
-// this shell when the service is installed.
-var serviceSettings = []string{"AETHER_HOME", "AETHER_ADDR", "AETHER_PUBLIC_URL", "AETHER_TLS_CERT", "AETHER_TLS_KEY", "PATH"}
+// this shell when the service is installed. None is a secret: they are written
+// to a file, and keys belong in the Keychain.
+var serviceSettings = []string{"AETHER_HOME", "AETHER_ADDR", "AETHER_PUBLIC_URL", "AETHER_TLS_CERT", "AETHER_TLS_KEY",
+	"AETHER_IMAP_ADDR", "AETHER_LOCAL_URL", "AETHER_LOCAL_REASONING", "PATH"}
 
 // runService installs Aether as a background service that starts at login
 // and starts again if it stops, removes it, or says how it is.
@@ -45,12 +47,7 @@ func runService(args []string) error {
 		if err != nil {
 			return err
 		}
-		env := map[string]string{}
-		for _, k := range serviceSettings {
-			if v := os.Getenv(k); v != "" {
-				env[k] = v
-			}
-		}
+		env := serviceEnv()
 		if *public != "" {
 			env["AETHER_PUBLIC_URL"] = *public
 		}
@@ -97,6 +94,18 @@ func runService(args []string) error {
 		return nil
 	}
 	return errors.New("usage: aether service install [-public-url URL] [-print] | uninstall | status")
+}
+
+// serviceEnv gives the settings this shell has.
+func serviceEnv() map[string]string {
+	env := map[string]string{}
+	for _, k := range serviceSettings {
+		// Empty is no setting, but for this one, which then means none.
+		if v, ok := os.LookupEnv(k); v != "" || ok && k == "AETHER_LOCAL_URL" {
+			env[k] = v
+		}
+	}
+	return env
 }
 
 // daemonProgram is aetherd, beside this program.

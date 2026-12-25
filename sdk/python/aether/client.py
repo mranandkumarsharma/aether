@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import socket
+import urllib.parse
 
 from .errors import AetherError
 
@@ -90,7 +91,7 @@ class Client:
         """Yields events until the execution completes or stops advancing."""
         headers = {"Accept": "text/event-stream", "Last-Event-ID": str(after)}
         # The daemon sends a comment at least every 15 seconds.
-        with self._open("GET", f"/v1/executions/{execution_id}/events", None, headers, 60) as response:
+        with self._open("GET", f"/v1/executions/{urllib.parse.quote(execution_id, safe='')}/events", None, headers, 60) as response:
             name = ""
             try:
                 for raw in response:

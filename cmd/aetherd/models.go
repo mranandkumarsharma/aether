@@ -90,7 +90,8 @@ func localLister(baseURL string) func(context.Context) []api.Model {
 			return cached
 		}
 		at, cached = time.Now(), nil
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(baseURL, "/")+"/models", nil)
+		// The answer is kept for others: whoever asked may leave meanwhile.
+		req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodGet, strings.TrimSuffix(baseURL, "/")+"/models", nil)
 		if err != nil {
 			return nil
 		}

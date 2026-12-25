@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"aether/internal/api"
+	"aether/internal/rules"
 )
 
 // An evaluation runs fixed tasks against agents and measures how often, how
 // fast and how cheaply they succeed. It never approves anything: a run that
-// asks for approval is cancelled, so an evaluation cannot change files.
+// asks for approval is cancelled, and agents with a rule that lets a change run
+// without asking are refused, so an evaluation cannot change files.
 
 const (
 	maxSuiteBytes      = 1 << 20
@@ -230,6 +232,14 @@ func runEval(ctx context.Context, args []string) error {
 		agents = append(agents, list.Agents[i])
 	}
 
+	var made api.RuleList
+	if err := c.do(ctx, http.MethodGet, "/v1/rules", nil, &made); err != nil {
+		return err
+	}
+	if err := noRules(agents, made.Rules); err != nil {
+		return err
+	}
+
 	var results []evalResult
 	for _, a := range agents {
 		for _, test := range suite.Cases {
@@ -268,6 +278,22 @@ func runEval(ctx context.Context, args []string) error {
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d attempts failed", failed, len(results))
+	}
+	return nil
+}
+
+// noRules refuses agents that a rule lets change something without asking.
+func noRules(agents []api.Agent, made []rules.Rule) error {
+	for _, r := range made {
+		if r.Tool == "web_fetch" {
+			continue // It only reads.
+		}
+		for _, a := range agents {
+			if (r.Agent == "" || r.Agent == a.Name) && slices.Contains(a.Tools, r.Tool) {
+				return fmt.Errorf("a rule lets %s call %s without asking, so an evaluation would really do it; remove it first: aether rule remove %s",
+					a.Name, r.Tool, r.ID)
+			}
+		}
 	}
 	return nil
 }

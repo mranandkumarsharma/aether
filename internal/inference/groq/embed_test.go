@@ -52,3 +52,12 @@ func TestReasoningEffortIsSentOnlyWhenSet(t *testing.T) {
 		t.Errorf("not sent: %s", body)
 	}
 }
+
+func TestAnEmbeddingAnswerThatLeavesATextOutIsRefused(t *testing.T) {
+	p := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2]},{"index":0,"embedding":[3,4]}]}`)
+	})
+	if got, err := p.Embed(context.Background(), "m", []string{"a", "b"}, false); err == nil {
+		t.Errorf("vectors = %v", got)
+	}
+}

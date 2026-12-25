@@ -95,7 +95,9 @@ export function freeStepId(root, type) {
 
 // The step as the builder edits it, from the step as the daemon stores it.
 export function fromDefinition(s) {
-  const step = { ...newStep(s.type, s.id) };
+  // A new step starts filled in; one that was saved without a setting keeps
+  // it empty, which is the daemon's own default.
+  const step = { ...newStep(s.type, s.id), name: "", duration: "", every: "", value_type: "", format: "", max_items: "" };
   for (const field of ["agent", "workflow", "input", "message", "name", "value", "items", "as", "duration", "until", "path", "separator", "every", "approver"]) {
     if (s[field] != null) step[field] = s[field];
   }
@@ -220,24 +222,28 @@ export function holds(step, list) {
 export function copyStep(root, step) {
   const copy = JSON.parse(JSON.stringify(step, (k, v) => (TRANSIENT.has(k) ? undefined : v)));
   const taken = new Set([...allSteps(root)].map((s) => s.id));
+  const names = new Map();
   const rename = (s) => {
     s.uid = nextUid();
     const base = s.id.replace(/\d+$/, "") || s.type;
     let n = 1;
     while (taken.has(base + n)) n++;
+    names.set(s.id, base + n);
     s.id = base + n;
     taken.add(s.id);
     for (const block of BLOCKS) (s[block] ||= []).forEach(rename);
     for (const c of s.cases || []) c.steps.forEach(rename);
   };
   rename(copy);
+  // Steps inside the copy use each other's answers, not those of the first.
+  renameReferences([copy], names);
   return copy;
 }
 
 // What undo keeps: everything a person edits, nothing the page uses for itself.
 const TRANSIENT = new Set(["trying", "trial", "sample"]);
 export const snapshot = (draft) => JSON.stringify(
-  { name: draft.name, params: draft.params, minutes: draft.minutes, tokens: draft.tokens, steps: draft.steps, triggers: draft.triggers },
+  { name: draft.name, params: draft.params, minutes: draft.minutes, tokens: draft.tokens, oneAtATime: draft.oneAtATime, steps: draft.steps, triggers: draft.triggers },
   (k, v) => (TRANSIENT.has(k) ? undefined : v));
 export const restoreSnapshot = (draft, text) => Object.assign(draft, JSON.parse(text));
 
@@ -317,12 +323,14 @@ export function references(scope) {
   ];
 }
 
-// When a step is renamed, later steps that used its answer keep using it.
-export function renameReferences(root, from, to) {
-  const old = "{{steps." + from + ".output}}", next = "{{steps." + to + ".output}}";
-  const swap = (text) => (typeof text === "string" ? text.split(old).join(next) : text);
+// When steps are renamed, those that used their answers keep using them. names
+// gives the new name of each old one.
+export function renameReferences(root, names) {
+  const swap = (text) => (typeof text === "string"
+    ? text.replace(/\{\{\s*steps\.([A-Za-z0-9_-]+)\.output\s*\}\}/g, (all, id) => (names.has(id) ? "{{steps." + names.get(id) + ".output}}" : all)) : text);
   for (const s of allSteps(root)) {
-    for (const field of ["input", "message", "value", "items", "until", "with"]) s[field] = swap(s[field]);
+    for (const field of ["input", "message", "value", "items", "until", "with", "arguments", "path"]) s[field] = swap(s[field]);
+    for (const b of s.branches) b.input = swap(b.input);
     for (const row of s.rows) {
       row.left = swap(row.left);
       row.right = swap(row.right);

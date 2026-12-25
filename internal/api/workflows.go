@@ -484,8 +484,11 @@ func (h *workflowAPI) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	var runs []workflow.Run
 	var err error
-	// ?workflow=NAME lists the runs of every version of one workflow.
-	if name := r.URL.Query().Get("workflow"); name != "" {
+	if r.URL.Query().Get("waiting") == "true" {
+		// Every run that waits for a person, however many came after it.
+		runs, err = h.store.WaitingRuns(r.Context())
+	} else if name := r.URL.Query().Get("workflow"); name != "" {
+		// ?workflow=NAME lists the runs of every version of one workflow.
 		runs, err = h.store.ListRunsOf(r.Context(), name, limit)
 	} else if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 		// q finds runs whose input, workflow name, or any step's text has it.

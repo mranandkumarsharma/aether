@@ -19,6 +19,7 @@ type runStore interface {
 	GetExecution(ctx context.Context, id string) (execution.Execution, error)
 	ListExecutions(ctx context.Context, states ...execution.State) ([]execution.Execution, error)
 	ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error)
+	ExecutionsOfAgent(ctx context.Context, agentID string, limit int) ([]execution.Execution, error)
 	ListEvents(ctx context.Context, executionID string, after int64, limit int) ([]execution.Event, error)
 	ListInvocations(ctx context.Context, executionID string) ([]execution.ToolInvocation, error)
 	ListApprovals(ctx context.Context, executionID string) ([]execution.Approval, error)
@@ -85,12 +86,22 @@ func (h *runAPI) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	all, err := h.store.ListRecentExecutions(r.Context(), limit)
-	// ?scope=direct lists only the runs started on their own, neither a
-	// chat's turn nor a workflow's step; q keeps those whose task or answer
-	// has the words.
-	if direct {
-		all, err = h.store.SearchDirectExecutions(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), limit)
+	var all []execution.Execution
+	var err error
+	switch q := r.URL.Query(); {
+	case q.Get("waiting") == "true":
+		// Every run that waits for a person, however many came after it.
+		all, err = h.store.ListExecutions(r.Context(), execution.StateWaitingForApproval, execution.StateRecoveryRequired)
+	case direct:
+		// ?scope=direct lists only the runs started on their own, neither a
+		// chat's turn nor a workflow's step; q keeps those whose task or answer
+		// has the words.
+		all, err = h.store.SearchDirectExecutions(r.Context(), strings.TrimSpace(q.Get("q")), limit)
+	case q.Get("agent") != "":
+		// The runs of every version of one agent.
+		all, err = h.store.ExecutionsOfAgent(r.Context(), q.Get("agent"), limit)
+	default:
+		all, err = h.store.ListRecentExecutions(r.Context(), limit)
 	}
 	if err != nil {
 		h.error(w, err)

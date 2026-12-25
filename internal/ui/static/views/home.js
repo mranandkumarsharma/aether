@@ -3,7 +3,7 @@
 
 import { el } from "../core/dom.js";
 import { api, enc, userName } from "../core/api.js";
-import { detail, draw } from "../core/page.js";
+import { act, detail, draw } from "../core/page.js";
 import { ago, modelName, pill, runState } from "../parts/words.js";
 import { agentNames, agents, realRuns } from "../parts/agents.js";
 import { icon } from "../parts/icons.js";
@@ -54,17 +54,12 @@ function askBox(all) {
     const pick = el("select", { "aria-label": "Agent to ask", title: "Agent to ask" });
     pick.addEventListener("change", () => { homeAgent = pick.value; });
     const go = el("button", { type: "button", class: "primary send", "aria-label": "Start the chat", title: "Start the chat (Enter)" }, icon("up", 16));
-    go.addEventListener("click", async () => {
+    act(go, async () => {
       const text = input.value.trim();
       if (!text) return input.focus();
-      go.disabled = true;
-      try {
-        const made = await api("POST", "/v1/chats", { agent_id: pick.value, message: text });
-        input.value = "";
-        location.hash = "chat/" + made.chat.id;
-      } finally {
-        go.disabled = false;
-      }
+      const made = await api("POST", "/v1/chats", { agent_id: pick.value, message: text });
+      input.value = "";
+      location.hash = "chat/" + made.chat.id;
     });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

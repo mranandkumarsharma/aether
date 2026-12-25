@@ -97,6 +97,7 @@ let busy = false, again = false;
 export async function refresh() {
   if (busy) { again = true; return; }
   busy = true;
+  const signedIn = isSignedIn();
   beginCycle();
   try {
     await render();
@@ -111,7 +112,8 @@ export async function refresh() {
   }
   endCycle();
   busy = false;
-  if (again) { again = false; refresh(); }
+  // A session that ended while this was drawn leaves the sign-in screen to draw.
+  if (again || (signedIn && !isSignedIn())) { again = false; refresh(); }
 }
 
 // start shows what show() draws, and keeps it current.

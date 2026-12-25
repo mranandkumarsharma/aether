@@ -70,9 +70,10 @@ function viewingBar() {
 
 document.getElementById("signout").addEventListener("click", async () => {
   await signOut();
-  forget(detail);
+  // The page is loaded anew: what was typed, found and opened in it is not for
+  // whoever signs in next.
   location.hash = "home";
-  refresh();
+  location.reload();
 });
 
 installPalette();

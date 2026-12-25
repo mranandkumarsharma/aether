@@ -118,7 +118,7 @@ export function openPicker(anchor, kinds, onPick) {
         el("span", { class: "text" }, el("span", { class: "name" }, o.name), el("span", { class: "desc" }, o.description))));
       }
     }
-    if (!shown.length) rows.push(el("p", { class: "muted", style: "padding:8px 12px" }, "No kind of step matches."));
+    if (!shown.length) rows.push(el("p", { class: "muted nothing" }, "No kind of step matches."));
     list.replaceChildren(...rows);
     const current = list.querySelector(".option.active");
     if (current) current.scrollIntoView({ block: "nearest" });

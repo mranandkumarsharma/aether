@@ -6,6 +6,7 @@ import { act, detail, draw, folding, forget } from "../core/page.js";
 import { ago, modelName, pill, toolWords } from "../parts/words.js";
 import { modelPicker, models, noKeyNote } from "../parts/models.js";
 import { agents, avatar, picked } from "../parts/agents.js";
+import { argvText, commandText, readCommand } from "../parts/commands.js";
 import { icon } from "../parts/icons.js";
 import { fact, idWithCopy, pageTitle, share, sideCard, strip } from "../parts/activity.js";
 
@@ -79,8 +80,8 @@ function agentForm(existing, grants, choices) {
   const reads = old.allowed_paths || [], writes = old.write_paths || [];
   const folder = filled(area(2), existing ? (reads.length ? reads : writes).join("\n") || FOLDER : member && grantedFolder ? grantedFolder : FOLDER);
   const hosts = filled(area(2), (old.allowed_hosts || (member ? g.hosts || [] : ["example.com"])).join("\n"));
-  const commands = filled(area(2), old.commands ? old.commands.map((c) => c.name + " = " + c.argv.join(" ")).join("\n")
-    : member ? (g.commands || []).map((c) => c.name + " = " + c.argv.join(" ")).join("\n") : "count-words = /bin/sh count.sh");
+  const commands = filled(area(2), old.commands ? old.commands.map(commandText).join("\n")
+    : member ? (g.commands || []).map(commandText).join("\n") : "count-words = /bin/sh count.sh");
   const commandDir = filled(textBox(""), old.command_dir || COMMANDS);
   const skills = filled(textBox(""), old.skills_dir || SKILLS);
   const instructions = filled(area(3), existing ? old.instructions : "Use your tools to answer. Search the files before saying you do not know.");
@@ -125,10 +126,7 @@ function agentForm(existing, grants, choices) {
         allowed_paths: reading ? [...new Set([...folders, ...(changing ? changes : [])])] : [],
         write_paths: changing ? changes : [],
         allowed_hosts: on("web") || on("post") ? (existing && old.allowed_hosts ? lines(hosts.value) : withWww(lines(hosts.value))) : [],
-        commands: !on("command") ? [] : lines(commands.value).map((line) => {
-          const at = line.indexOf("=");
-          return { name: line.slice(0, at).trim(), argv: line.slice(at + 1).trim().split(/\s+/) };
-        }),
+        commands: on("command") ? lines(commands.value).map(readCommand) : [],
         command_dir: on("command") ? commandDir.value.trim() : "",
         skills_dir: on("skills") ? skills.value.trim() : "",
         mcp_tools: lines(mcp.value),
@@ -164,7 +162,7 @@ function agentForm(existing, grants, choices) {
 // What an agent's version changed from the one before it.
 const AGENT_FIELDS = [["model", "model"], ["instructions", "instructions"], ["tools", "tools"], ["allowed_paths", "folders it reads"],
   ["write_paths", "folders it changes"], ["allowed_hosts", "web sites"], ["commands", "commands"], ["command_dir", "command folder"],
-  ["skills_dir", "skills"], ["python_tools", "Python tools"], ["mcp_servers", "MCP servers"]];
+  ["skills_dir", "skills"], ["python_tools", "Python tools"], ["mcp", "MCP tools"]];
 function agentChanges(before, after) {
   if (!before) return ["The first version."];
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -221,7 +219,7 @@ export async function showAgents(id) {
   const versions = (await api("GET", "/v1/agents/" + enc(id) + "/versions")).agents;
   // Runs of every version, each marked with the version it ran.
   const versionOf = new Map(versions.map((v) => [v.id, v.version]));
-  const mine = (await api("GET", "/v1/executions?summary=true")).executions.filter((x) => versionOf.has(x.agent_id)).slice(0, 10);
+  const mine = (await api("GET", "/v1/executions?summary=true&limit=10&agent=" + enc(id))).executions;
   const s = statsOf(id);
   draw(detail, [agent, memories, mine.map((x) => [x.id, x.state]), s, versions.map((v) => v.id)], () => {
     const grant = (title, values) => values && values.length ? [el("h3", {}, title), el("pre", {}, values.join("\n"))] : [];
@@ -245,7 +243,7 @@ export async function showAgents(id) {
             grant("May read", agent.allowed_paths),
             grant("May change, with approval", agent.write_paths),
             grant("Web sites", agent.allowed_hosts),
-            grant("Commands", (agent.commands || []).map((c) => c.name + ": " + c.argv.join(" "))),
+            grant("Commands", (agent.commands || []).map((c) => c.name + ": " + argvText(c.argv))),
             grant("Skills folder", agent.skills_dir ? [agent.skills_dir] : [])),
           el("section", { class: "card flush" }, el("div", { class: "cardhead" }, el("h2", {}, "Recent runs"), s && strip(s.recent)),
             mine.length ? el("div", { class: "rows" }, mine.map((x) => el("a", { class: "row", href: "#runs/" + x.id, title: x.id },

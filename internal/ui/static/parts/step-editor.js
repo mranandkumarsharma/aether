@@ -367,7 +367,7 @@ function fieldsFor(ctx, step) {
     case "set_variable": {
       const kind = el("select", { "aria-label": "Kind of value" },
         ["text", "number", "boolean", "json"].map((k) => el("option", { value: k }, k)));
-      kind.value = step.value_type;
+      kind.value = step.value_type || "text";
       kind.addEventListener("change", () => { step.value_type = kind.value; });
       const name = bound(textBox("status"), step, "name");
       name.setAttribute("aria-label", "Variable name");
@@ -399,7 +399,7 @@ function fieldsFor(ctx, step) {
     case "for_each": {
       const format = el("select", { "aria-label": "How the list is written" },
         el("option", { value: "lines" }, "One item on each line"), el("option", { value: "json" }, "A JSON list"));
-      format.value = step.format;
+      format.value = step.format || "json";
       format.addEventListener("change", () => { step.format = format.value; });
       const names = (step.as || "item");
       const as = bound(textBox("item"), step, "as");

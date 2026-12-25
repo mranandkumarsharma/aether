@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,5 +154,47 @@ func TestListSummaries(t *testing.T) {
 		if got := list.Executions[0].Input; got != strings.Repeat("é", want) {
 			t.Errorf("%s: input has %d bytes, want %d characters", path, len(got), want)
 		}
+	}
+}
+
+// The page's "Needs you" and an agent's own page ask for these, so that later
+// runs of others never push out what waits or what an agent did.
+func TestListsOfWhatWaitsAndOfOneAgent(t *testing.T) {
+	h := newHandler(t)
+	make := func(name, instructions string) string {
+		return decodeAs[Agent](t, call(h, "PUT", "/v1/agents", "secret", `{"name":"`+name+`","model":"fake:echo","instructions":"`+instructions+`"}`), 201).ID
+	}
+	start := func(agent string) string {
+		return decodeAs[Execution](t, call(h, "POST", "/v1/agents/"+agent+"/executions", "secret", `{"input":"x"}`), 202).ID
+	}
+	list := func(path string) []string {
+		ids := []string{}
+		for _, x := range decodeAs[ExecutionList](t, call(h, "GET", path, "secret", ""), 200).Executions {
+			ids = append(ids, x.ID)
+		}
+		return ids
+	}
+	old := make("a", "one")
+	first := start(old)
+	other := start(make("b", "x"))
+	now := make("a", "two")
+	second := start(now)
+	for _, id := range []string{old, now} {
+		if got := list("/v1/executions?agent=" + id); !slices.Equal(got, []string{second, first}) {
+			t.Errorf("runs of a, by %s = %v, want %v", id, got, []string{second, first})
+		}
+	}
+	if got := list("/v1/executions?limit=1&agent=" + now); !slices.Equal(got, []string{second}) {
+		t.Errorf("one run of a = %v", got)
+	}
+	if got := list("/v1/executions?agent=none"); len(got) != 0 {
+		t.Errorf("runs of no agent = %v (other is %s)", got, other)
+	}
+	if got := list("/v1/executions?waiting=true"); len(got) != 0 {
+		t.Errorf("waiting, with only queued runs = %v", got)
+	}
+	runs := decodeAs[WorkflowRunList](t, call(h, "GET", "/v1/workflow-runs?waiting=true", "secret", ""), 200)
+	if len(runs.Runs) != 0 {
+		t.Errorf("waiting workflow runs = %+v", runs)
 	}
 }

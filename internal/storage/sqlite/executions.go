@@ -21,7 +21,24 @@ const (
 
 // ListRecentExecutions returns executions, newest first.
 func (s *Executions) ListRecentExecutions(ctx context.Context, limit int) ([]execution.Execution, error) {
-	rows, err := s.db.QueryContext(ctx, recentExecutions, limit)
+	return s.executions(ctx, recentExecutions, limit)
+}
+
+// agentBase is an agent's name as its owner knows it: a replaced or removed
+// version is kept as name~something.
+const agentBase = `CASE WHEN instr(name, '~') > 0 THEN substr(name, 1, instr(name, '~') - 1) ELSE name END`
+
+// ExecutionsOfAgent returns the executions of every version of an agent,
+// newest first, given the ID of any of them.
+func (s *Executions) ExecutionsOfAgent(ctx context.Context, agentID string, limit int) ([]execution.Execution, error) {
+	return s.executions(ctx, `SELECT `+executionColumns+` FROM executions
+		WHERE agent_id IN (SELECT id FROM agents WHERE `+agentBase+` = (SELECT `+agentBase+` FROM agents WHERE id = ?))
+		ORDER BY created_at DESC, id LIMIT ?`, agentID, limit)
+}
+
+// executions reads the executions a query finds.
+func (s *Executions) executions(ctx context.Context, query string, args ...any) ([]execution.Execution, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list executions: %w", err)
 	}
@@ -154,22 +171,8 @@ func (s *Executions) ListExecutions(ctx context.Context, states ...execution.Sta
 		args[i] = state
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(states)), ",")
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+executionColumns+` FROM executions WHERE state IN (`+placeholders+`) ORDER BY created_at, id`,
-		args...)
-	if err != nil {
-		return nil, fmt.Errorf("list executions: %w", err)
-	}
-	defer rows.Close()
-	var out []execution.Execution
-	for rows.Next() {
-		x, err := scanExecution(rows)
-		if err != nil {
-			return nil, fmt.Errorf("read execution: %w", err)
-		}
-		out = append(out, x)
-	}
-	return out, rows.Err()
+	return s.executions(ctx,
+		`SELECT `+executionColumns+` FROM executions WHERE state IN (`+placeholders+`) ORDER BY created_at, id`, args...)
 }
 
 func (s *Executions) Transition(ctx context.Context, t execution.Transition) (execution.Execution, error) {

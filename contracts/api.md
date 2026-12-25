@@ -171,7 +171,7 @@ Creating such an agent starts the server.
 | `PUT /v1/workflows` (token only) | `{name, steps, triggers?}` | `200` Workflow |
 | `GET /v1/workflows` | | `200` `{workflows}` |
 | `POST /v1/workflows/{id}/runs` | `{input}` | `202` Run |
-| `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `q` (runs whose input, workflow name, or any step's prompt or output has the words), `limit` (at most 5000) | `200` `{runs}`, newest first, 50 unless `limit` |
+| `GET /v1/workflow-runs` | query `summary=true`, `workflow=NAME` (the runs of every version of one workflow), `q` (runs whose input, workflow name, or any step's prompt or output has the words), `limit` (at most 5000), or `waiting=true` (every run whose `state` is `WAITING_FOR_APPROVAL`, oldest first, however many came after it) | `200` `{runs}`, newest first, 50 unless `limit` |
 | `GET /v1/workflow-runs/{id}` | | `200` Run with steps |
 | `POST /v1/workflow-runs/{id}/cancel` | | `200` Run |
 | `GET /v1/workflow-runs/{id}` steps add `started_at`, `finished_at` | | when each step's record was made and first written done or failed (absent for steps from before) |
@@ -330,7 +330,7 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
 | `POST /v1/backups`                   | `{path}`, absolute and not yet a file | `201` `{path}` |
 | `POST /v1/history/delete`            | `{older_than_days, dry_run?}`     | `200` `{executions, workflow_runs}`; kept are a workflow run started by one that is kept, and every turn of a chat with a turn that is kept |
-| `GET /v1/executions`                 | query `summary=true` (optional); `scope=direct` lists only runs started on their own (neither a chat's turn nor a workflow step), up to 200; with it, `q` keeps those whose task, answer, or agent name has the words | `200` `{executions}`, newest 50; each has `source` `{kind: chat\|workflow, id, name}` when it was a chat's turn or a workflow run's step |
+| `GET /v1/executions`                 | query `summary=true` (optional); `scope=direct` lists only runs started on their own (neither a chat's turn nor a workflow step), up to 200; with it, `q` keeps those whose task, answer, or agent name has the words; `agent=ID` lists the runs of every version of an agent; `waiting=true` lists every run that waits for a person (`WAITING_FOR_APPROVAL` or `RECOVERY_REQUIRED`), oldest first, however many came after it; `limit` (at most 5000) | `200` `{executions}`, newest 50 unless `limit`; each has `source` `{kind: chat\|workflow, id, name}` when it was a chat's turn or a workflow run's step |
 | `GET /v1/agents/{id}/memories`       |                                   | `200` `{memories}`  |
 | `DELETE /v1/memories/{id}`           |                                   | `200`               |
 | `GET /v1/agents`                     |                                   | `200` `{agents}`    |

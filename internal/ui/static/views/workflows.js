@@ -275,7 +275,7 @@ function stepPanel(context, step) {
     const next = name.value.trim();
     if (!next || next === step.id) return;
     mutate(() => {
-      renameReferences(draft.steps, step.id, next);
+      renameReferences(draft.steps, new Map([[step.id, next]]));
       step.id = next;
     });
   });
@@ -369,7 +369,7 @@ function editor(agentList, nodeKinds, workflowList, activity, versions, definiti
       limits: { max_minutes: Number(draft.minutes) || 0, max_tokens: Number(draft.tokens) || 0, ...(draft.oneAtATime ? { one_at_a_time: true } : {}) },
       steps: draft.steps.map(toDefinition), triggers });
     // Kept on the draft, since saving redraws the page.
-    const history = [...draft.history, draft.lastSnap];
+    const history = draft.history;
     draft = newDraft(saved.id, saved);
     draft.history = history;
     draft.saved = "Saved, version " + saved.version;

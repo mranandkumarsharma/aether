@@ -42,7 +42,7 @@ export function describeChanges(before, after) {
   if (!lines.length && !same(before.steps, after.steps)) lines.push("Steps were moved or reordered");
   if (!same(before.params, after.params)) lines.push("Changed the params");
   if (!same(before.limits, after.limits)) lines.push("Changed the limits");
-  if (!same(before.triggers, after.triggers)) lines.push("Changed the timers");
+  if (!same(before.triggers, after.triggers)) lines.push("Changed the triggers");
   return lines.length ? lines : ["No change."];
 }
 

@@ -133,8 +133,12 @@ function copyButton(text) {
   const copy = button("", { title: "Copy the answer" });
   copy.append(icon("copy", 13), "Copy");
   copy.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(text);
-    copy.lastChild.textContent = "Copied";
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.lastChild.textContent = "Copied";
+    } catch {
+      copy.lastChild.textContent = "Select it";
+    }
     setTimeout(() => { copy.lastChild.textContent = "Copy"; }, 1500);
   });
   return copy;

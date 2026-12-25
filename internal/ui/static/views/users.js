@@ -6,17 +6,23 @@ import { act, detail, draw, folding, forget } from "../core/page.js";
 import { ago } from "../parts/words.js";
 import { fact, pageTitle } from "../parts/activity.js";
 import { avatar } from "../parts/agents.js";
+import { commandText, readCommand } from "../parts/commands.js";
 
 const secret = (label, autocomplete) => el("input", { type: "password", autocomplete, "aria-label": label });
 
-// The form to change your password is built once, so that typing survives redraws.
+// The form to change your password is built once, so that typing survives
+// redraws, and once more when a first password is set: from then on it asks for
+// the current one.
 let passwordCard;
+let cardHasPassword;
+const passwordNotice = el("p", { class: "notice" });
 function passwordForm(hasPassword) {
-  if (passwordCard) return passwordCard;
+  if (passwordCard && cardHasPassword === hasPassword) return passwordCard;
+  cardHasPassword = hasPassword;
   const current = secret("Current password", "current-password");
   const next = secret("New password", "new-password");
   const again = secret("New password again", "new-password");
-  const notice = el("p", { class: "notice" });
+  const notice = passwordNotice;
   const save = act(button("Change password", { class: "primary" }), async () => {
     notice.className = "notice";
     notice.textContent = "";
@@ -147,17 +153,14 @@ function accessForm(u) {
   const read = box("Folders they may read", (g.read || []).join("\n"), "~/Documents/shared");
   const write = box("Folders they may change, with approval", (g.write || []).join("\n"), "~/Documents/shared/out");
   const hosts = box("Web sites", (g.hosts || []).join("\n"), "example.com");
-  const commands = box("Commands, as name = program arguments", (g.commands || []).map((c) => c.name + " = " + c.argv.join(" ")).join("\n"),
+  const commands = box("Commands, as name = program arguments", (g.commands || []).map(commandText).join("\n"),
     "count-words = /usr/bin/wc -w");
   const notify = el("input", { type: "checkbox", checked: !!g.notify, "aria-label": "Notifications for " + u.name });
   const save = act(button("Save access", { class: "primary" }), () => api("PUT", "/v1/users/" + enc(u.name) + "/grants", {
     read: lines_(read.querySelector("textarea").value),
     write: lines_(write.querySelector("textarea").value),
     hosts: lines_(hosts.querySelector("textarea").value),
-    commands: lines_(commands.querySelector("textarea").value).map((line) => {
-      const at = line.indexOf("=");
-      return { name: line.slice(0, at).trim(), argv: line.slice(at + 1).trim().split(/\s+/) };
-    }),
+    commands: lines_(commands.querySelector("textarea").value).map(readCommand),
     notify: notify.checked,
   }));
   return folding("access-" + u.name, { class: "more access" }, "Access: " + reach(g),

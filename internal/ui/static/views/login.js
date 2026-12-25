@@ -25,11 +25,13 @@ function loginForm() {
     }
     go.disabled = true;
     try {
-      await signInWithPassword(name.value.trim(), password.value, codeRow.hidden ? "" : code.value.trim());
+      const other = await signInWithPassword(name.value.trim(), password.value, codeRow.hidden ? "" : code.value.trim());
       password.value = code.value = "";
       form = null;
       location.hash = "home";
-      refresh();
+      // What the last person typed, found and opened goes with the page.
+      if (other) location.reload();
+      else refresh();
     } catch (error) {
       if (error.code === "code_required") {
         codeRow.hidden = false;

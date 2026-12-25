@@ -172,6 +172,30 @@ def section_3(t):
     # The edit is a new version; the agent's page lists both.
     expect(page.locator("table.data tr", has_text="current")).to_contain_text("v2")
     expect(page.locator("table.data tbody tr")).to_have_count(2)
+    # An argument with spaces is one argument still after an edit.
+    argv = ["/bin/sh", "-c", "echo \"hi there\" 'and' C:\\new", "", "-v"]
+    runner = t.call("PUT", "/v1/agents", {"name": "runner", "model": "fake:echo", "instructions": "x", "tools": ["run_command"],
+                                          "commands": [{"name": "greet", "argv": argv}], "command_dir": t.work})
+    t.run("runner", "an early task")
+    expect(page.locator(".pagehead .pill")).to_have_text("Done")
+    t.agents("echoer")
+    echoer = next(a["id"] for a in t.api("/v1/agents")["agents"] if a["name"] == "echoer")
+    for _ in range(51):
+        t.call("POST", "/v1/agents/" + echoer + "/executions", {"input": "later"})
+    page.goto(base + "#agents/" + runner["id"])
+    expect(page.locator(".rows .row", has_text="an early task")).to_be_visible()
+    # "More options" stays open, as it was left above.
+    page.goto(base + "#agents/edit-" + runner["id"])
+    page.locator(".field:has-text('Instructions') textarea").fill("Be brief.")
+    page.get_by_role("button", name="Save changes").click()
+    expect(page.locator("table.data tr", has_text="current")).to_contain_text("Changed instructions")
+    now = next(a for a in t.api("/v1/agents")["agents"] if a["name"] == "runner")
+    assert now["commands"] == [{"name": "greet", "argv": argv}], now["commands"]
+    # A line that is not a command says so, and nothing is saved.
+    page.goto(base + "#agents/edit-" + now["id"])
+    page.locator(".field:has-text('Commands, as name') textarea").fill("greet /bin/echo")
+    page.get_by_role("button", name="Save changes").click()
+    expect(page.locator(".notice.error")).to_contain_text("name = program")
 
 
 @section("a run, formatted answer, events; HTML stays text")
@@ -386,7 +410,7 @@ def section_10(t):
 
 @section("Needs you gathers what waits, and approves it in place")
 def needs_you(t):
-    t.agents("writer")
+    t.agents("writer", "echoer")
     page, base, work = t.page, t.base, t.work
     t.run("writer", json.dumps({"path": "work/inbox.txt", "content": "approved from Needs you"}))
     expect(page.get_by_text("Allow this? Write a file")).to_be_visible()
@@ -399,9 +423,16 @@ def needs_you(t):
         {"id": "ask1", "type": "ask", "message": "Ship it?", "options": ["yes", "no"], "name": "answer"},
         {"id": "task1", "type": "agent", "agent": "writer", "input": "{\"path\": \"work/{{vars.answer}}.txt\", \"content\": \"x\"}"}]})
     flow = t.api("/v1/workflows")["workflows"][0]
-    t.call("POST", "/v1/workflows/" + flow["id"] + "/runs", {"input": "go"})
+    asker = t.call("POST", "/v1/workflows/" + flow["id"] + "/runs", {"input": "go"})
     expect(count).to_have_text("2")
     expect(page).to_have_title("(2) Aether")
+    # What waits is listed however many runs came after it.
+    noise = t.call("PUT", "/v1/workflows", {"name": "noise", "steps": [{"id": "task1", "type": "agent", "agent": "echoer", "input": "x"}]})
+    for _ in range(51):
+        t.call("POST", "/v1/workflows/" + noise["id"] + "/runs", {"input": "go"})
+    assert asker["id"] not in [r["id"] for r in t.api("/v1/workflow-runs")["runs"]]
+    page.reload()
+    expect(count).to_have_text("2")
     item = page.locator(".inboxitem")
     expect(item).to_have_count(2)
     asked = item.filter(has_text="Workflow asker")
@@ -411,10 +442,10 @@ def needs_you(t):
     # Its next step, a change, now waits for approval in the same place.
     expect(asked.get_by_text("Allow this? Write a file")).to_be_visible()
     # The run itself is going, but every list says that it is held for you.
-    held = t.api("/v1/workflow-runs")["runs"][0]
+    held = t.api("/v1/workflow-runs?workflow=asker")["runs"][0]
     assert (held["state"], held["needs"]) == ("RUNNING", "WAITING_FOR_APPROVAL"), held
     page.goto(base + "#workflows")
-    expect(page.locator(".lastrun .pill")).to_have_text("Needs approval")
+    expect(page.locator(".wfrow", has_text="asker").locator(".lastrun .pill")).to_have_text("Needs approval")
     page.goto(base + "#workflows/" + held["id"])
     expect(page.locator(".pagehead .pill")).to_have_text("Needs approval")
     page.goto(base + "#inbox")
@@ -571,6 +602,56 @@ def templates(t):
             assert saved[0]["triggers"][0].get("missed") == "skip", saved
         page.get_by_role("button", name="Delete", exact=True).click()
         expect(page).to_have_url(base + "#workflows")
+
+@section("the builder keeps a workflow as it was, but for what you change")
+def builder_keeps(t):
+    t.agents("echoer", "assistant")
+    page, base = t.page, t.base
+    uses = "{{ steps.first.output }}"
+    steps = [
+        {"id": "first", "type": "agent", "agent": "echoer", "input": "[\"a\", \"b\"]"},
+        # Written as JSON and with no most items, by leaving both out.
+        {"id": "each1", "type": "for_each", "items": "{{input}}", "body": [
+            {"id": "one", "type": "agent", "agent": "echoer", "input": "{{vars.item}}"},
+            {"id": "two", "type": "agent", "agent": "echoer", "input": "again {{steps.one.output}}"}]},
+        # Its kind is kept in no variable.
+        {"id": "sort", "type": "classify", "agent": "echoer", "input": "{{input}}", "options": ["bug", "other"],
+         "on_error": [{"id": "let", "type": "set_variable", "name": "kind", "value": "none"}]},
+        {"id": "read", "type": "tool", "agent": "assistant", "tool": "read_file", "arguments": {"path": uses}},
+        {"id": "file", "type": "wait_file", "path": "/tmp/" + uses},
+        {"id": "both", "type": "parallel", "branches": [{"workflow": "other", "input": uses}, {"workflow": "other", "input": "x"}]},
+    ]
+    t.call("PUT", "/v1/workflows", {"name": "other", "steps": [{"id": "task1", "type": "agent", "agent": "echoer", "input": "x"}]})
+    made = t.call("PUT", "/v1/workflows", {"name": "kept", "steps": steps})
+    saved = lambda: next(w for w in t.api("/v1/workflows")["workflows"] if w["name"] == "kept")
+    page.goto(base + "#workflows/" + made["id"] + "/edit")
+    page.get_by_label("Minutes limit").fill("5")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 2")).to_be_visible()
+    assert saved()["steps"] == made["steps"], saved()["steps"]
+    # Undo still goes back to before the last change, and redo returns.
+    page.get_by_role("button", name="Undo").click()
+    expect(page.get_by_label("Minutes limit")).to_have_value("")
+    page.get_by_role("button", name="Redo").click()
+    expect(page.get_by_label("Minutes limit")).to_have_value("5")
+    # A step's new name is used wherever its answer was, however it was written.
+    page.locator(".node", has_text="first").first.click()
+    page.get_by_label("Step name").fill("start")
+    page.keyboard.press("Tab")
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 3")).to_be_visible()
+    now = {s["id"]: s for s in saved()["steps"]}
+    assert "first" not in json.dumps(list(now.values())), now
+    assert now["read"]["arguments"] == {"path": "{{steps.start.output}}"}, now["read"]
+    assert now["both"]["branches"][0]["input"] == "{{steps.start.output}}", now["both"]
+    # In a copy of a block, a step uses the copy's own steps.
+    page.locator('.node.for_each').click()
+    page.get_by_role("button", name="Duplicate step").click()
+    page.get_by_role("button", name="Save workflow").click()
+    expect(page.get_by_text("Saved, version 4")).to_be_visible()
+    copy = next(s for s in saved()["steps"] if s["type"] == "for_each" and s["id"] != "each1")
+    assert copy["body"][1]["input"] == "again {{steps." + copy["body"][0]["id"] + ".output}}", copy
+
 
 @section("branch, loop, and approval built on the canvas and run")
 def section_13(t):
@@ -1467,6 +1548,53 @@ def section_23(t):
     page.get_by_label("Role").select_option("admin")
     page.get_by_role("button", name="Add account").click()
     expect(page.locator(".userrow", has_text="ana")).to_be_visible()
+    # A first password needs no current one; the next change asks for it.
+    page.goto(base + "#account")
+    first, second = "the owner has a password", "the owner has another one"
+    for label in ("New password", "New password again"):
+        page.get_by_label(label, exact=True).fill(first)
+    page.get_by_role("button", name="Change password").click()
+    expect(page.get_by_text("Other browsers signed in as you are signed out.")).to_be_visible()
+    page.get_by_label("Current password").fill(first)
+    for label in ("New password", "New password again"):
+        page.get_by_label(label, exact=True).fill(second)
+    page.get_by_role("button", name="Change password").click()
+    expect(page.get_by_label("Current password")).to_have_value("")
+
+    def leave_work(name):
+        page.goto(base + "#workflows/new")
+        page.get_by_label("Workflow name").fill(name)
+
+    def end_session():
+        t.call("POST", "/v1/logout")
+        page.goto(base + "#agents")
+        expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+
+    def sign_in_as(name, password):
+        page.get_by_label("Name").fill(name)
+        page.get_by_label("Password").fill(password)
+        page.get_by_role("button", name="Sign in").click()
+        expect(page.locator("#who")).to_have_text(name)
+        expect(page.get_by_role("heading", name="Sign in to Aether")).to_have_count(0)
+
+    def work_left():
+        page.goto(base + "#workflows/new")
+        return page.get_by_label("Workflow name").input_value()
+
+    # What one person was doing is not shown to the next in the same tab, by
+    # signing out or by a session that ended; the same person finds it again.
+    leave_work("owners-secret")
+    end_session()
+    sign_in_as("ana", "ana has a long password")
+    assert work_left() == ""
+    leave_work("anas-draft")
+    end_session()
+    sign_in_as("ana", "ana has a long password")
+    assert work_left() == "anas-draft"
+    page.get_by_role("button", name="Sign out").click()
+    expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
+    sign_in_as("owner", second)
+    assert work_left() == ""
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_role("heading", name="Sign in to Aether")).to_be_visible()
     page.get_by_label("Name").fill("ana")
@@ -1860,7 +1988,9 @@ def check(p, url, work, name, fn):
         # fail, and the browser logs it as an error.
         expected = lambda m: "Failed to load resource" in m.text and (m.location.get("url", "").endswith(("/v1/login", "/v1/me/two-step/enable"))
                                                                      or ("409" in m.text and "/v1/chats/" in m.location.get("url", "")))
-        page.on("console", lambda m: m.type == "error" and not expected(m) and problems.append(f"console in '{name}': {m.text} {m.location.get('url')}"))
+        # The accounts section ends a session under the page.
+        ended = lambda m: name.startswith("accounts:") and "401" in m.text
+        page.on("console", lambda m: m.type == "error" and not expected(m) and not ended(m) and problems.append(f"console in '{name}': {m.text} {m.location.get('url')}"))
         page.on("dialog", lambda d: d.accept())
         page.route(re.compile(r".*/v1/(agents|executions|models|chats|replay).*"), show_test_models)
         page.goto(url)

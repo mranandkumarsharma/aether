@@ -43,10 +43,18 @@ export async function signIn() {
   if (res.ok) keepSession(await res.json());
 }
 
+// Who this page has worked for, so that it never shows one person's work to
+// another who signs in after them.
+let worksFor = isSignedIn() ? userName() : "";
+
+// keepSession says whether the session is someone else's than the last one.
 function keepSession({ session, admin, user }) {
+  const other = !!worksFor && worksFor !== (user || "owner");
+  worksFor = user || "owner";
   sessionStorage.setItem(KEY, session);
   sessionStorage.setItem(KEY + "-admin", admin ? "1" : "");
   sessionStorage.setItem(KEY + "-user", user || "");
+  return other;
 }
 
 function forgetSession() {
@@ -64,7 +72,8 @@ export const there = (path) => (viewing() && viewing() !== userName() && THERE.t
 
 // signInWithPassword signs in with an account's name and password, and a
 // code for an account with two-step sign-in. When one is needed and was not
-// given, the error's code is "code_required".
+// given, the error's code is "code_required". It says whether the page has
+// worked for someone else, whose work must be cleared from it.
 export async function signInWithPassword(name, password, code = "") {
   const res = await fetch("/v1/login", {
     method: "POST",
@@ -77,7 +86,7 @@ export async function signInWithPassword(name, password, code = "") {
     error.code = data.error ? data.error.code : "";
     throw error;
   }
-  keepSession(data);
+  return keepSession(data);
 }
 
 // signOut ends this browser's session.
@@ -93,9 +102,9 @@ export async function signOut() {
 // renewSession keeps the new session given after a password change.
 export const renewSession = (data) => keepSession(data);
 
-export const isSignedIn = () => !!sessionStorage.getItem(KEY);
+export function isSignedIn() { return !!sessionStorage.getItem(KEY); }
 export const isAdmin = () => !!sessionStorage.getItem(KEY + "-admin");
-export const userName = () => sessionStorage.getItem(KEY + "-user") || "owner";
+export function userName() { return sessionStorage.getItem(KEY + "-user") || "owner"; }
 // A member works with their own agents and workflows, within what an admin allows.
 export const isMember = () => isSignedIn() && !isAdmin() && userName() !== "owner";
 // canBuild says whether this browser may make and change agents and workflows.

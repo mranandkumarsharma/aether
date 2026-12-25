@@ -272,7 +272,8 @@ script as arguments, never as part of it, with control characters removed.
 `DELETE`) to a site on the agent's allowed hosts. It follows `web_fetch`'s
 rules, and adds these: every request is approved, with the body shown; headers
 cannot be set, so there are no credentials to leak; redirects are not followed;
-and a request that may have been received but was not answered is `UNKNOWN`.
+and a request that may have been received but was not answered, or was answered
+with a 5xx status, is `UNKNOWN`.
 
 ## 5. Triggers
 

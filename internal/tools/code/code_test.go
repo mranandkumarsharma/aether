@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"aether/internal/agent"
 	"aether/internal/execution"
@@ -78,5 +79,18 @@ print(tryit(lambda: socket.create_connection(("127.0.0.1", 9), timeout=2)))
 	}
 	if _, err := os.Stat(filepath.Join(allowed, "new.txt")); err == nil {
 		t.Error("the program wrote a file")
+	}
+}
+
+// A program may leave a child behind that holds its output open and is out of
+// its process group. Its answer is still given at once.
+func TestCodeDoesNotWaitForWhatItLeavesRunning(t *testing.T) {
+	start := time.Now()
+	out, err := call(t, agent.Agent{}, "import subprocess\nsubprocess.Popen(['/bin/sleep', '8'], start_new_session=True)\nprint('done')", "")
+	if err != nil || out != "done\n" {
+		t.Errorf("out = %q, %v", out, err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("waited %s for the child", took)
 	}
 }

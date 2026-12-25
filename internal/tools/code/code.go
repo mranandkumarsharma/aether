@@ -112,6 +112,8 @@ func run(ctx context.Context, protected string, readable []string, program, inpu
 	stdout.max, stderr.max = maxOutput, 4<<10
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A child it leaves running may hold its output open.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return "", errors.New("could not start Python")
 	}
@@ -125,7 +127,7 @@ func run(ctx context.Context, protected string, readable []string, program, inpu
 		return "", fmt.Errorf("the program ran longer than %s and was stopped", timeout)
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return "", fmt.Errorf("the program failed: %s", strings.TrimSpace(stderr.String()))
 	}
 	if stdout.cut {

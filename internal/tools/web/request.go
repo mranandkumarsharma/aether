@@ -11,6 +11,7 @@ import (
 	"net/http/httptrace"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -103,9 +104,9 @@ func (c *Client) send(ctx context.Context, a agent.Agent, args toolkit.Args, cal
 	}
 	// Knowing whether the request was written tells whether the site may have
 	// acted on it.
-	written := false
+	var written atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) { written = info.Err == nil },
+		WroteRequest: func(info httptrace.WroteRequestInfo) { written.Store(info.Err == nil) },
 	})
 	req, err := http.NewRequestWithContext(ctx, r.method, r.url, body)
 	if err != nil {
@@ -120,7 +121,7 @@ func (c *Client) send(ctx context.Context, a agent.Agent, args toolkit.Args, cal
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {
-		if written {
+		if written.Load() {
 			return "", fmt.Errorf("%w: the request was sent, but no answer came back", execution.ErrOutcomeUnknown)
 		}
 		return "", errors.New("the request could not be sent")
@@ -141,6 +142,9 @@ func (c *Client) send(ctx context.Context, a agent.Agent, args toolkit.Args, cal
 	switch {
 	case res.StatusCode >= 300 && res.StatusCode < 400:
 		return "", fmt.Errorf("%w: the site answered %d, a redirect, which is not followed", execution.ErrOutcomeUnknown, res.StatusCode)
+	case res.StatusCode >= 500:
+		// The site broke, or one behind it did not answer in time.
+		return "", fmt.Errorf("%w: the site failed with status %d after the request was sent: %s", execution.ErrOutcomeUnknown, res.StatusCode, toolkit.Truncate(text, maxErrorText))
 	case res.StatusCode >= 400:
 		// The site said no, so it did not act.
 		return "", fmt.Errorf("the site returned status %d: %s", res.StatusCode, toolkit.Truncate(text, maxErrorText))

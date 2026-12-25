@@ -45,6 +45,9 @@ func (s *site) handler() http.Handler {
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			io.WriteString(w, "name is taken")
+		case "/gateway":
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, "upstream timed out")
 		case "/dropped":
 			// The request arrived, and then the connection died.
 			conn, _, _ := w.(http.Hijacker).Hijack()
@@ -152,6 +155,11 @@ func TestHTTPRequest(t *testing.T) {
 	if _, err = call(`{"method":"POST","url":"https://api.example.com/rejected"}`); err == nil ||
 		errors.Is(err, execution.ErrOutcomeUnknown) || !strings.Contains(err.Error(), "422: name is taken") {
 		t.Errorf("rejected: %v", err)
+	}
+	// The site broke while handling it, and may have acted before it did.
+	if _, err = call(`{"method":"POST","url":"https://api.example.com/gateway"}`); !errors.Is(err, execution.ErrOutcomeUnknown) ||
+		!strings.Contains(err.Error(), "502") {
+		t.Errorf("gateway: %v", err)
 	}
 	// The request arrived and the answer did not: it is not retried or guessed.
 	if _, err = call(`{"method":"POST","url":"https://api.example.com/dropped"}`); !errors.Is(err, execution.ErrOutcomeUnknown) {

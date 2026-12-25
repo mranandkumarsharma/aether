@@ -728,8 +728,8 @@ and `skills_dir=`.
 -   **http_request** sends with POST, PUT, PATCH, or DELETE to the same hosts,
     under the same rules. You see the body before each request. It sets no
     headers, so it sends no credentials, and it never follows a redirect. If a
-    request may have arrived but nothing came back, it is marked unknown, not
-    repeated.
+    request may have arrived but nothing came back, or the site answers with a
+    failure of its own (a 5xx status), it is marked unknown, not repeated.
 -   **run_command** runs your command exactly as written, with no shell; the
     model only picks which. It runs in a macOS sandbox (`sandbox-exec`): it
     may change files only in its own folder, the temporary folders, and build

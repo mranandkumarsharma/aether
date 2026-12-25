@@ -400,6 +400,15 @@ func newTools(c Case) *recordedTools {
 	for _, turn := range c.Turns {
 		t.calls = append(t.calls, turn.Calls...)
 	}
+	// A tool that runs by itself asks while a run holds text from outside. One
+	// a person then refused must ask here too, to be refused again; its other
+	// calls are approved, as they were made.
+	for _, c := range t.calls {
+		if tool, ok := t.tools[c.Name]; ok && c.State == string(execution.InvocationDenied) {
+			tool.NeedsApproval = true
+			t.tools[c.Name] = tool
+		}
+	}
 	return t
 }
 

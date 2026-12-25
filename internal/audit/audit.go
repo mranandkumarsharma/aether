@@ -55,7 +55,7 @@ const (
 // Actions lists every kind of entry, for filters.
 var Actions = []string{SignedIn, SignInFailed, SignInLimited, SignedOut, PasswordChanged,
 	AccountAdded, AccountChanged, AccountRemoved, GrantsChanged, Approved, Denied,
-	ToolRan, ToolFailed, ToolRefused, Answered, WorkflowChanged, WorkflowRemoved, SearchModelChanged}
+	ToolRan, ToolFailed, ToolRefused, Answered, RuleMade, RuleRemoved, WorkflowChanged, WorkflowRemoved, SearchModelChanged}
 
 // Event is one entry.
 type Event struct {
@@ -241,10 +241,13 @@ func (l *Log) Verify(ctx context.Context) (Check, error) {
 	return c, rows.Err()
 }
 
-// prune removes entries older than the keeping time.
+// prune removes entries older than the keeping time, from the oldest up to the
+// first one still kept. An old time after that, from a clock that was wrong,
+// stays: taking it out of the middle would break the chain.
 func (l *Log) prune(ctx context.Context) error {
 	cutoff := l.now().Add(-l.keep).UnixNano()
-	if _, err := l.db.ExecContext(ctx, `DELETE FROM events WHERE at < ?`, cutoff); err != nil {
+	if _, err := l.db.ExecContext(ctx, `DELETE FROM events WHERE at < ?1
+		AND id < COALESCE((SELECT MIN(id) FROM events WHERE at >= ?1), 9223372036854775807)`, cutoff); err != nil {
 		return fmt.Errorf("prune audit log: %w", err)
 	}
 	return nil

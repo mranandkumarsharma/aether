@@ -224,3 +224,19 @@ func TestOnlyAFinishedRunIsACase(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A tool that runs by itself asks while a run holds text from outside. A call
+// a person refused then must be refused in the replay too, not run.
+func TestACallRefusedOnlyBecauseOfOutsideTextReplays(t *testing.T) {
+	l := newLive(t)
+	c := l.capture(t, l.run(t, "fake:call-write_file", `{"path":"work/out.txt","content":"hi"}`, false, "write_file"))
+	// As recorded for a tool that needs no approval of its own.
+	c.Tools[0].NeedsApproval, c.Tools[0].ReadOnly = false, true
+	out, err := replay.Run(context.Background(), c, replay.Options{Open: openSQLite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Same {
+		t.Errorf("differences: %v", out.Differences)
+	}
+}

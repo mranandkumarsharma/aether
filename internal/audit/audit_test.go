@@ -2,7 +2,10 @@ package audit
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +97,43 @@ func TestOldEntriesArePrunedAndTheRestStillVerify(t *testing.T) {
 	}
 	if c, _ := l.Verify(ctx); !c.Intact || c.Checked != 1 {
 		t.Errorf("after pruning: %+v", c)
+	}
+}
+
+// The page filters by these, so one left out can never be looked for.
+func TestEveryKindOfEntryCanBeFiltered(t *testing.T) {
+	source, err := os.ReadFile("audit.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _, _ := strings.Cut(string(source), "// Actions lists")
+	kinds := regexp.MustCompile(`(?m)^\t[A-Z]\w+ += "(\w+)"$`).FindAllStringSubmatch(block, -1)
+	if len(kinds) < 15 {
+		t.Fatalf("found %d kinds", len(kinds))
+	}
+	for _, k := range kinds {
+		if !slices.Contains(Actions, k[1]) {
+			t.Errorf("%s is not in Actions", k[1])
+		}
+	}
+}
+
+// An entry made while the clock was wrong is not pruned from the middle: that
+// would look like tampering.
+func TestAWrongClockDoesNotBreakTheChain(t *testing.T) {
+	ctx := context.Background()
+	l := open(t)
+	now := time.Now()
+	for _, at := range []time.Time{now, now.Add(-400 * 24 * time.Hour), now} {
+		l.now = func() time.Time { return at }
+		if err := l.Record(ctx, Event{Account: "ana", Action: SignedIn}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := l.Verify(ctx); err != nil || !c.Intact || c.Checked != 3 {
+		t.Errorf("verify = %+v, %v", c, err)
 	}
 }

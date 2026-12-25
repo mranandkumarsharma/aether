@@ -142,3 +142,38 @@ func TestTriggerNextFollowsItsKind(t *testing.T) {
 		t.Fatalf("cron = %s", got)
 	}
 }
+
+// Some places change their clocks at midnight, so one day has no 00:00. The
+// search for the next time must get past that day.
+func TestCronGetsPastADayWithNoMidnight(t *testing.T) {
+	for _, c := range []struct {
+		zone       string
+		year, m, d int
+	}{{"America/Havana", 2027, 3, 14}, {"Atlantic/Azores", 2027, 3, 28}, {"Asia/Beirut", 2027, 3, 28}} {
+		loc := zone(t, c.zone)
+		s, err := ParseCron("30 9 * * *")
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(c.year, time.Month(c.m), c.d-2, 12, 0, 0, 0, loc)
+		found := make(chan []time.Time, 1)
+		go func() {
+			var out []time.Time
+			for range 3 {
+				at, _ = s.Next(at, loc)
+				out = append(out, at)
+			}
+			found <- out
+		}()
+		select {
+		case got := <-found:
+			for i, g := range got {
+				if want := time.Date(c.year, time.Month(c.m), c.d-1+i, 9, 30, 0, 0, loc); !g.Equal(want) {
+					t.Errorf("%s: %s, want %s", c.zone, g, want)
+				}
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the search never ends", c.zone)
+		}
+	}
+}

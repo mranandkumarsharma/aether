@@ -834,8 +834,8 @@ func (s *Workflows) SetFolderSeen(ctx context.Context, key string, names []strin
 // RunsSince returns every workflow run created at or after a time, oldest
 // first, with only what counting them needs.
 func (s *Workflows) RunsSince(ctx context.Context, since time.Time) ([]workflow.RunSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT workflow_id, state, created_at, updated_at FROM workflow_runs
-		WHERE created_at >= ? ORDER BY created_at LIMIT ?`, since.UnixNano(), maxSummaries)
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (SELECT workflow_id, state, created_at, updated_at FROM workflow_runs
+		WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?) ORDER BY created_at`, since.UnixNano(), maxSummaries)
 	if err != nil {
 		return nil, fmt.Errorf("count workflow runs: %w", err)
 	}

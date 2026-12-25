@@ -329,7 +329,7 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | `POST /v1/agents`                    | `{name, model, instructions?, tools?, allowed_paths?, write_paths?, python_tools?}` | `201` Agent |
 | `PUT /v1/agents`                     | same                              | `200` unchanged, or `201` new version |
 | `POST /v1/backups`                   | `{path}`, absolute and not yet a file | `201` `{path}` |
-| `POST /v1/history/delete`            | `{older_than_days, dry_run?}`     | `200` `{executions, workflow_runs}` |
+| `POST /v1/history/delete`            | `{older_than_days, dry_run?}`     | `200` `{executions, workflow_runs}`; kept are a workflow run started by one that is kept, and every turn of a chat with a turn that is kept |
 | `GET /v1/executions`                 | query `summary=true` (optional); `scope=direct` lists only runs started on their own (neither a chat's turn nor a workflow step), up to 200; with it, `q` keeps those whose task, answer, or agent name has the words | `200` `{executions}`, newest 50; each has `source` `{kind: chat\|workflow, id, name}` when it was a chat's turn or a workflow run's step |
 | `GET /v1/agents/{id}/memories`       |                                   | `200` `{memories}`  |
 | `DELETE /v1/memories/{id}`           |                                   | `200`               |
@@ -431,7 +431,8 @@ get `403`). The daemon has a bot when it found a token at start
 | `POST /v1/telegram/pair` | | `200` `{code, until, bot?, message}`; `409` without a bot |
 | `DELETE /v1/telegram` | | `200` `{status: "unpaired"}`; `409` without a bot |
 
-`pair` makes a code of 8 letters and digits, good for 10 minutes and once; the
+`pair` makes a code of 8 letters and digits, good for 10 minutes and once (a
+group that sends it is refused, and uses it up); the
 chat that sends it to the bot (`/start CODE`) becomes the only one listened
 to, in place of any before. What waits for the owner (an agent's call to
 approve, a workflow's approval step or question) is sent once as a short line:

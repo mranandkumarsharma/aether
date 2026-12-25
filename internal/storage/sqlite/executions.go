@@ -40,11 +40,11 @@ func (s *Executions) ListRecentExecutions(ctx context.Context, limit int) ([]exe
 // maxSummaries bounds how many runs a count of activity reads.
 const maxSummaries = 20000
 
-// ExecutionsSince returns every run created at or after a time, oldest first,
-// with only what counting them needs.
+// ExecutionsSince returns the runs created at or after a time, oldest first,
+// with only what counting them needs. Of too many, the latest are returned.
 func (s *Executions) ExecutionsSince(ctx context.Context, since time.Time) ([]execution.RunSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT agent_id, state, created_at, updated_at FROM executions
-		WHERE created_at >= ? ORDER BY created_at LIMIT ?`, since.UnixNano(), maxSummaries)
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (SELECT agent_id, state, created_at, updated_at FROM executions
+		WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?) ORDER BY created_at`, since.UnixNano(), maxSummaries)
 	if err != nil {
 		return nil, fmt.Errorf("count executions: %w", err)
 	}
@@ -66,7 +66,7 @@ func (s *Executions) ExecutionsSince(ctx context.Context, since time.Time) ([]ex
 func (s *Executions) TokensSince(ctx context.Context, since time.Time) ([]execution.TokenUse, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT created_at,
 		COALESCE(json_extract(payload, '$.usage.input_tokens'), 0), COALESCE(json_extract(payload, '$.usage.output_tokens'), 0)
-		FROM execution_events WHERE type = ? AND created_at >= ? LIMIT ?`,
+		FROM execution_events WHERE type = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
 		string(execution.EventModelResponded), since.UnixNano(), maxSummaries*4)
 	if err != nil {
 		return nil, fmt.Errorf("count tokens: %w", err)

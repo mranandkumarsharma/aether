@@ -149,8 +149,9 @@ func (s *Agents) IsCurrentAgent(ctx context.Context, id string) (bool, error) {
 	return s.current(ctx, "agents", id, agent.ErrNotFound)
 }
 
-// RemoveAgent retires the current version of an agent and forgets its memory.
-// Its history is kept, and the name can be used again.
+// RemoveAgent retires the current version of an agent and forgets its memory
+// and the rules made for it. Its history is kept, and the name can be used
+// again, by an agent that must be trusted anew.
 func (s *Agents) RemoveAgent(ctx context.Context, id string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var name string
@@ -164,6 +165,9 @@ func (s *Agents) RemoveAgent(ctx context.Context, id string) error {
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE agent_name = ?`, name); err != nil {
 			return fmt.Errorf("delete memories: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM approval_rules WHERE agent = ?`, name); err != nil {
+			return fmt.Errorf("delete rules: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE agents SET name = name || '~' || id WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("remove agent: %w", err)

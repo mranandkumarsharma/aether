@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"aether/internal/agent"
@@ -68,7 +69,7 @@ func (e *Engine) runTool(ctx, callCtx context.Context, x Execution, a agent.Agen
 	state := i.State
 	move := func(ctx context.Context, to InvocationState, output, message string) error {
 		if len(message) > maxErrorBytes {
-			message = message[:maxErrorBytes]
+			message = strings.ToValidUTF8(message[:maxErrorBytes], "")
 		}
 		err := e.store.UpdateInvocation(ctx, InvocationUpdate{
 			ExecutionID: i.ExecutionID, InvocationID: i.ID,

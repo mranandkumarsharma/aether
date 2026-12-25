@@ -135,8 +135,14 @@ func (s Schedule) day(t time.Time) bool {
 // repeats comes once. It reports false if there is none in the next five years.
 func (s Schedule) Next(after time.Time, loc *time.Location) (time.Time, bool) {
 	after = after.In(loc)
-	day := time.Date(after.Year(), after.Month(), after.Day(), 0, 0, 0, 0, loc)
-	for end := day.AddDate(searchYears, 0, 0); day.Before(end); day = time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc) {
+	// Days are counted at noon: where the clocks change at midnight, a day has
+	// no 00:00, and stepping from midnight to midnight never gets past it.
+	noon := func(n int) time.Time {
+		return time.Date(after.Year(), after.Month(), after.Day()+n, 12, 0, 0, 0, loc)
+	}
+	end := noon(0).AddDate(searchYears, 0, 0)
+	for n := 0; noon(n).Before(end); n++ {
+		day := noon(n)
 		if !s.day(day) {
 			continue
 		}

@@ -20,8 +20,18 @@ func (s *Telegram) TelegramChat(ctx context.Context) (chat, offset int64, err er
 }
 
 func (s *Telegram) SetTelegramChat(ctx context.Context, chat int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE telegram_chat SET chat = ? WHERE id = 1`, chat)
-	return err
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE telegram_chat SET chat = ?1 WHERE id = 1 AND chat != ?1`, chat)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		// Row numbers are not used again, so an old button answers nothing.
+		_, err = tx.ExecContext(ctx, `DELETE FROM telegram_sent`)
+		return err
+	})
 }
 
 func (s *Telegram) SetTelegramOffset(ctx context.Context, offset int64) error {

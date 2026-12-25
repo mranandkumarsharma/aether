@@ -43,8 +43,9 @@ var errOnlyCounting = errors.New("only counting")
 
 // DeleteHistory removes runs that finished before the given time, with their
 // events, tool calls, and approvals. Unfinished runs are never touched, nor is
-// a run belonging to a workflow run that is being kept. With dryRun, it only
-// reports how many it would remove.
+// a run belonging to a workflow run that is being kept, a workflow run started
+// by one that is being kept, or a turn of a chat with a later turn that is
+// being kept. With dryRun, it only reports how many it would remove.
 func (s *Maintenance) DeleteHistory(ctx context.Context, before time.Time, dryRun bool) (executions, workflowRuns int, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		remove := func(query string, args ...any) (int, error) {
@@ -56,7 +57,9 @@ func (s *Maintenance) DeleteHistory(ctx context.Context, before time.Time, dryRu
 			return int(n), err
 		}
 
-		const oldRuns = `SELECT id FROM workflow_runs WHERE state IN (?, ?, ?) AND updated_at < ?`
+		const oldRuns = `SELECT r.id FROM workflow_runs r WHERE r.state IN (?1, ?2, ?3) AND r.updated_at < ?4
+			AND NOT EXISTS (SELECT 1 FROM workflow_runs p WHERE p.id = r.parent_run_id
+				AND NOT (p.state IN (?1, ?2, ?3) AND p.updated_at < ?4))`
 		finished := []any{workflow.RunCompleted, workflow.RunFailed, workflow.RunCancelled, before.UnixNano()}
 		if _, err := remove(`DELETE FROM workflow_steps WHERE run_id IN (`+oldRuns+`)`, finished...); err != nil {
 			return err
@@ -66,8 +69,11 @@ func (s *Maintenance) DeleteHistory(ctx context.Context, before time.Time, dryRu
 		}
 
 		// Chosen after the workflow runs, so only the remaining ones protect.
-		const old = `SELECT id FROM executions WHERE state IN (?, ?, ?) AND updated_at < ?
-			AND id NOT IN (SELECT execution_id FROM workflow_steps)`
+		const old = `SELECT e.id FROM executions e WHERE e.state IN (?1, ?2, ?3) AND e.updated_at < ?4
+			AND e.id NOT IN (SELECT execution_id FROM workflow_steps)
+			AND NOT EXISTS (SELECT 1 FROM executions o JOIN sessions s ON s.id = o.session_id
+				WHERE o.session_id = e.session_id AND s.chat = 1
+				AND NOT (o.state IN (?1, ?2, ?3) AND o.updated_at < ?4))`
 		done := []any{execution.StateCompleted, execution.StateFailed, execution.StateCancelled, before.UnixNano()}
 		// Rows that refer to others go first.
 		for _, table := range []string{"approvals", "tool_invocations", "execution_events"} {

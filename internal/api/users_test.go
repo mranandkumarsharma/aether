@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,23 +221,38 @@ func TestGuessingPasswordsIsSlowedDown(t *testing.T) {
 	l := newLoginLimits()
 	now := time.Now()
 	l.now = func() time.Time { return now }
+	try := func() time.Duration { _, wait := l.take("k"); return wait }
 	for range freeTries {
-		l.failed("k")
+		if w := try(); w != 0 {
+			t.Fatalf("a free try had to wait %s", w)
+		}
 	}
-	first := l.wait("k")
-	l.failed("k")
-	if second := l.wait("k"); first != firstWait || second != 2*firstWait {
+	first := try()
+	now = now.Add(first)
+	if w := try(); w != 0 {
+		t.Fatalf("still waiting after the wait: %s", w)
+	}
+	if second := try(); first != firstWait || second != 2*firstWait {
 		t.Errorf("waits %s then %s", first, second)
 	}
 	for range 20 {
-		l.failed("k")
+		now = now.Add(try())
+		try()
 	}
-	if w := l.wait("k"); w != longestWait {
+	if w := try(); w != longestWait {
 		t.Errorf("longest wait %s", w)
 	}
 	now = now.Add(longestWait + time.Second)
-	if w := l.wait("k"); w != 0 {
+	if w := try(); w != 0 {
 		t.Errorf("still waiting after the lock: %s", w)
+	}
+	// A try that was no wrong guess is taken back whole.
+	before := l.fails["k"]
+	now = now.Add(time.Second)
+	one, _ := l.take("k")
+	l.undo(one)
+	if l.fails["k"] != before {
+		t.Errorf("taken back: %+v, before %+v", l.fails["k"], before)
 	}
 	l.succeeded("k")
 	if len(l.fails) != 0 {
@@ -441,4 +457,98 @@ func TestTwoStepSignIn(t *testing.T) {
 		t.Errorf("disable: %d %s", rec.Code, rec.Body)
 	}
 	decodeAs[UISession](t, login(""), http.StatusCreated)
+}
+
+// Guesses sent all at once are counted as they come, not once they are checked.
+func TestGuessesAtOnceAreSlowedDownToo(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	p.Add(context.Background(), "ana", "ana's long password", accounts.RoleMember)
+	slow := &slowPeople{people: p}
+	s.Accounts = slow
+	ownData(t, s)
+	h := s.Handler()
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"a wrong password"}`)
+		})
+	}
+	wg.Wait()
+	if n := slow.checked.Load(); n > freeTries {
+		t.Errorf("%d passwords were checked at once, at most %d may be", n, freeTries)
+	}
+}
+
+// slowPeople take a while to check a password, as real hashing does.
+type slowPeople struct {
+	*people
+	checked atomic.Int32
+}
+
+func (p *slowPeople) VerifyWithCode(ctx context.Context, name, password, code string) (accounts.User, error) {
+	p.checked.Add(1)
+	time.Sleep(50 * time.Millisecond)
+	return p.people.VerifyWithCode(ctx, name, password, code)
+}
+
+// The right password with no code yet is not a wrong guess.
+func TestAskingForTheCodeIsNotAGuess(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	p.Add(context.Background(), "ana", "ana's long password", accounts.RoleMember)
+	p.BeginTwoStep(context.Background(), "ana")
+	if _, err := p.EnableTwoStep(context.Background(), "ana", "123456"); err != nil {
+		t.Fatal(err)
+	}
+	s.Accounts = p
+	ownData(t, s)
+	h := s.Handler()
+	for range freeTries + 2 {
+		if rec := fromPage(h, "POST", "/v1/login", "", `{"name":"ana","password":"ana's long password"}`); !strings.Contains(rec.Body.String(), "code_required") {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	}
+}
+
+// A change that is refused changes nothing, and never leaves someone who lost
+// a role signed in with it.
+func TestARefusedChangeChangesNothing(t *testing.T) {
+	s := newServer(t)
+	p := newPeople()
+	p.Add(context.Background(), "bea", "bea's long password", accounts.RoleAdmin)
+	s.Accounts = p
+	ownData(t, s)
+	h := s.Handler()
+	for _, body := range []string{
+		`{"role":"member","password":"short"}`,
+		`{"role":"member","two_step":true}`,
+		`{"disabled":true,"role":"boss"}`,
+	} {
+		if rec := call(h, "PATCH", "/v1/users/bea", "secret", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", body, rec.Code)
+		}
+		if u, _ := p.Get(context.Background(), "bea"); u.Role != accounts.RoleAdmin || u.Disabled {
+			t.Errorf("%s was refused, but changed the account: %+v", body, u)
+		}
+	}
+}
+
+// A session that may only run and approve cannot make itself more by setting
+// the owner's first password and signing in with it.
+func TestOnlyAnAdminSessionSetsTheOwnersFirstPassword(t *testing.T) {
+	s := newServer(t)
+	s.Accounts = newPeople()
+	h := s.Handler()
+	open := func(admin string) string {
+		code := decodeAs[UICode](t, call(h, "POST", "/v1/ui/codes", "secret", `{"admin":`+admin+`}`), http.StatusCreated)
+		return decodeAs[UISession](t, fromPage(h, "POST", "/v1/ui/sessions", "", `{"code":"`+code.Code+`"}`), http.StatusCreated).Session
+	}
+	const body = `{"new":"a long new password"}`
+	if rec := fromPage(h, "POST", "/v1/me/password", open("false"), body); rec.Code != http.StatusForbidden {
+		t.Errorf("an ordinary session set the owner's password: %d %s", rec.Code, rec.Body)
+	}
+	if rec := fromPage(h, "POST", "/v1/me/password", open("true"), body); rec.Code != http.StatusOK {
+		t.Errorf("an admin session could not: %d %s", rec.Code, rec.Body)
+	}
 }

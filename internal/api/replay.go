@@ -27,6 +27,9 @@ func (h *replayAPI) routes() []route {
 	}
 }
 
+// replayTime is the most a replay may take: with a model, it answers afresh.
+const replayTime = 2 * time.Minute
+
 // ReplayRequest replays a case: with its recorded answers, or, with model,
 // trying another model with the recorded tool results.
 type ReplayRequest struct {
@@ -65,8 +68,10 @@ func (h *replayAPI) replay(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, http.StatusBadRequest, "invalid_request", "a case has at most 100 model answers")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), replayTime)
 	defer cancel()
+	// Longer than the server gives other answers.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(replayTime + streamWrite))
 	out, err := replay.Run(ctx, req.Case, replay.Options{Open: h.open, Model: req.Model, Providers: h.providers, Limits: h.limits})
 	if err != nil {
 		h.fail(w, http.StatusBadRequest, "invalid_request", err.Error())

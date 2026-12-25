@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"aether/internal/audit"
@@ -138,9 +139,7 @@ func (h *searchAPI) change(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
-	if h.server.SearchIndex != nil {
-		h.server.SearchIndex.ForgetUnder(src.Folder)
-	}
+	h.forget(r.Context(), src.Folder)
 	h.noteEmbedder(r, src)
 	h.wake()
 	h.respond(w, http.StatusOK, src)
@@ -178,13 +177,44 @@ func (h *searchAPI) noteEmbedder(r *http.Request, src search.Source) {
 		Action: audit.SearchModelChanged, Detail: src.Folder + " is searched by meaning with " + src.Embedder})
 }
 
+// forget drops a folder's vectors from memory, but for those of folders inside
+// it that are searched on their own.
+func (h *searchAPI) forget(ctx context.Context, folder string) {
+	if h.server.SearchIndex == nil {
+		return
+	}
+	sources, err := h.store.ListSources(ctx)
+	if err != nil {
+		h.log.Error("read the folders searched", "error", err)
+	}
+	var others []string
+	for _, s := range sources {
+		if s.Folder != folder {
+			others = append(others, s.Folder)
+		}
+	}
+	h.server.SearchIndex.ForgetUnder(folder, others...)
+}
+
 func (h *searchAPI) remove(w http.ResponseWriter, r *http.Request) {
+	sources, err := h.store.ListSources(r.Context())
+	if err != nil {
+		h.error(w, err)
+		return
+	}
 	switch err := h.store.RemoveSource(r.Context(), r.PathValue("id")); {
 	case errors.Is(err, search.ErrNotFound):
 		h.fail(w, http.StatusNotFound, "not_found", err.Error())
 	case err != nil:
 		h.error(w, err)
 	default:
+		for _, s := range sources {
+			if s.ID == r.PathValue("id") {
+				h.forget(r.Context(), s.Folder)
+			}
+		}
+		// A folder around it may take its files over.
+		h.wake()
 		h.respond(w, http.StatusOK, map[string]string{"status": "removed"})
 	}
 }
@@ -238,7 +268,7 @@ func (h *searchAPI) find(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Folder != "" {
-		q.Under = expandHome(req.Folder)
+		q.Under = filepath.Clean(expandHome(req.Folder))
 	}
 	if req.Since != "" {
 		at, err := time.Parse("2006-01-02", req.Since)

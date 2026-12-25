@@ -94,8 +94,12 @@ func (ix *Indexer) ScanAll(ctx context.Context) error {
 		return err
 	}
 	var failures []error
+	folders := map[string]bool{}
 	for _, s := range sources {
-		if err := ix.scan(ctx, s); err != nil {
+		folders[s.Folder] = true
+	}
+	for _, s := range sources {
+		if err := ix.scan(ctx, s, folders); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -112,8 +116,9 @@ func (ix *Indexer) ScanAll(ctx context.Context) error {
 
 // scan brings one source's files up to date: changed and new files are read
 // again, gone ones forgotten. Only size and modified time are compared, so an
-// unchanged folder costs a walk.
-func (ix *Indexer) scan(ctx context.Context, s Source) error {
+// unchanged folder costs a walk. A folder inside it that is searched on its
+// own is left to its own scan: a file belongs to one source.
+func (ix *Indexer) scan(ctx context.Context, s Source, sources map[string]bool) error {
 	problem := ""
 	if ix.Allowed != nil {
 		if err := ix.Allowed(s.Folder); err != nil {
@@ -143,7 +148,7 @@ func (ix *Indexer) scan(ctx context.Context, s Source) error {
 			return nil // an unreadable folder is passed over
 		}
 		if d.IsDir() {
-			if path != s.Folder && (SkipFolder(d.Name()) || ix.protected(path)) {
+			if path != s.Folder && (SkipFolder(d.Name()) || ix.protected(path) || sources[path]) {
 				return filepath.SkipDir
 			}
 			return nil

@@ -322,9 +322,9 @@ func (g *graph) removeFile(path string) {
 	delete(g.byPath, path)
 }
 
-func (g *graph) removeUnder(folder string) {
+func (g *graph) removeUnder(folder string, kept []string) {
 	for path, nodes := range g.byPath {
-		if len(path) > len(folder) && path[:len(folder)+1] == folder+"/" {
+		if under(path, folder, kept) {
 			for _, n := range nodes {
 				g.markDead(n)
 			}

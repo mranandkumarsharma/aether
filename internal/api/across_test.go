@@ -85,8 +85,10 @@ func TestWhoAnswersWhatARunAsks(t *testing.T) {
 	if code := decide(ana, tidyRun.ID); code != http.StatusForbidden {
 		t.Errorf("a member answered what names no one: %d", code)
 	}
-	if code := decide(ana, payRun.ID); code != http.StatusOK {
-		t.Errorf("ana could not answer: %d", code)
+	// Her answer brings back that it was taken, and still nothing of the run.
+	rec := fromPage(h, "POST", "/v1/asked/owner/workflow-runs/"+payRun.ID+"/decision", ana, `{"step":"ok","decision":"approve"}`)
+	if got := decodeAs[WorkflowRun](t, rec, http.StatusOK); got.ID != payRun.ID || got.State == "" || got.Input != "" || len(got.Steps) != 0 {
+		t.Errorf("answering showed ana the run: %+v", got)
 	}
 	if code := decide(bea, tidyRun.ID); code != http.StatusOK {
 		t.Errorf("bea could not answer: %d", code)

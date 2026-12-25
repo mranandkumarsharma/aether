@@ -42,6 +42,9 @@ func TestSearchingIndexedFolders(t *testing.T) {
 	if rec := call(h, "POST", "/v1/search", "secret", `{"query":"!!"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("no words: %d", rec.Code)
 	}
+	if found := decodeAs[SearchResult](t, call(h, "POST", "/v1/search", "secret", `{"query":"kitchen","folder":"`+notes+`/"}`), http.StatusOK); len(found.Hits) != 1 {
+		t.Errorf("in the folder, written with a slash at the end: %+v", found.Hits)
+	}
 	call(h, "DELETE", "/v1/search/sources/"+src.ID, "secret", "")
 	if found := decodeAs[SearchResult](t, call(h, "POST", "/v1/search", "secret", `{"query":"kitchen"}`), http.StatusOK); len(found.Hits) != 0 {
 		t.Errorf("after removing: %+v", found.Hits)

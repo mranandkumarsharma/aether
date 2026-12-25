@@ -172,3 +172,49 @@ func TestANumberUsedAgainShowsNothingFromOtherFolders(t *testing.T) {
 		}
 	}
 }
+
+// A folder inside another that is also searched keeps its own files, model and
+// vectors, whichever was added first, and gives them back once it is removed.
+func TestAFolderInsideAnotherIsItsOwn(t *testing.T) {
+	ctx := context.Background()
+	embedded := 0
+	s := newSearching(t, func(ctx context.Context, model string, texts []string, query bool) ([][]float32, error) {
+		if !query {
+			embedded += len(texts)
+		}
+		return fake.Provider{}.Embed(ctx, strings.TrimPrefix(model, "fake:"), texts, query)
+	})
+	write(t, filepath.Join(s.base, "all", "a.md"), "the garden plan")
+	write(t, filepath.Join(s.base, "all", "inside", "b.md"), "the kitchen quote")
+	scan := func() {
+		t.Helper()
+		if err := s.ix.ScanAll(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := s.add(t, "all", "")
+	scan()
+	inside := s.add(t, "all/inside", "fake:embed")
+	for range 3 {
+		scan()
+		if a, b := s.source(t, all.ID), s.source(t, inside.ID); a.Files != 1 || b.Files != 1 || b.Embedded != 1 {
+			t.Fatalf("all has %d files, inside %d with %d vectors", a.Files, b.Files, b.Embedded)
+		}
+	}
+	if embedded != 1 {
+		t.Errorf("one passage went to the model %d times", embedded)
+	}
+	// Forgetting the outer folder's vectors leaves the inner one's.
+	s.index.ForgetUnder(all.Folder, inside.Folder)
+	res, err := s.index.Find(ctx, search.Query{Text: "kitchen", Mode: "meaning", Within: []string{inside.Folder}})
+	if err != nil || len(res.Hits) != 1 {
+		t.Errorf("by meaning after the outer folder was forgotten: %+v %v", res, err)
+	}
+	if err := s.store.RemoveSource(ctx, inside.ID); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	if a := s.source(t, all.ID); a.Files != 2 {
+		t.Errorf("once the inner folder is gone, all has %d files, want 2", a.Files)
+	}
+}

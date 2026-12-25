@@ -101,8 +101,9 @@ func (x *Index) Save() error { return x.vectors.SaveAll() }
 // its passages.
 func (x *Index) Forget(path string) { x.vectors.RemoveFile(path) }
 
-// ForgetUnder drops the vectors of a folder from memory.
-func (x *Index) ForgetUnder(folder string) { x.vectors.RemoveUnder(folder) }
+// ForgetUnder drops the vectors of a folder from memory, but for those of the
+// folders inside it given as kept.
+func (x *Index) ForgetUnder(folder string, kept ...string) { x.vectors.RemoveUnder(folder, kept...) }
 
 // EmbedPending gives vectors to passages waiting for them, a batch at a
 // time, until none wait: cached vectors first, then the model. It returns how
@@ -258,6 +259,20 @@ func (x *Index) queryVector(ctx context.Context, model, text string) ([]float32,
 type Result struct {
 	Hits []Hit  `json:"hits"`
 	Note string `json:"note,omitempty"`
+}
+
+// under says whether path is in folder and in none of the folders kept that
+// lie inside it.
+func under(path, folder string, kept []string) bool {
+	if !within(path, []string{folder}) {
+		return false
+	}
+	for _, k := range kept {
+		if within(k, []string{folder}) && within(path, []string{k}) {
+			return false
+		}
+	}
+	return true
 }
 
 // within says whether path is under one of the folders.

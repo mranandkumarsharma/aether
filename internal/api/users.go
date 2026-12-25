@@ -149,7 +149,8 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 	}
 	tried := strings.ToLower(req.Name)
 	keys := []string{"name:" + tried, "from:" + h.client(r)}
-	if wait := h.limits.wait(keys...); wait > 0 {
+	attempt, wait := h.limits.take(keys...)
+	if wait > 0 {
 		h.note(r, audit.Event{Account: tried, Action: audit.SignInLimited, Detail: "refused without checking: too many wrong passwords"})
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again in "+wait.Round(time.Second).String())
@@ -157,23 +158,23 @@ func (h *userAPI) login(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := h.accounts.VerifyWithCode(r.Context(), req.Name, req.Password, req.Code)
 	if errors.Is(err, accounts.ErrBadLogin) {
-		h.limits.failed(keys...)
 		h.note(r, audit.Event{Account: tried, Action: audit.SignInFailed, Detail: "wrong name or password"})
 		h.fail(w, http.StatusUnauthorized, "unauthorized", err.Error())
 		return
 	}
 	// The password was right; the page asks for the code.
 	if errors.Is(err, accounts.ErrCodeNeeded) {
+		h.limits.undo(attempt)
 		h.fail(w, http.StatusUnauthorized, "code_required", err.Error())
 		return
 	}
 	if errors.Is(err, accounts.ErrBadCode) {
-		h.limits.failed(keys...)
 		h.note(r, audit.Event{Account: tried, Action: audit.SignInFailed, Detail: "wrong two-step code"})
 		h.fail(w, http.StatusUnauthorized, "bad_code", "wrong code, or one used already")
 		return
 	}
 	if err != nil {
+		h.limits.undo(attempt)
 		h.error(w, err)
 		return
 	}
@@ -263,16 +264,16 @@ func (h *userAPI) disableTwoStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := callerOf(r)
-	keys := []string{"name:" + who.User, "from:" + h.client(r)}
-	if wait := h.limits.wait(keys...); wait > 0 {
+	attempt, wait := h.limits.take("name:"+who.User, "from:"+h.client(r))
+	if wait > 0 {
 		h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again later")
 		return
 	}
 	if _, err := h.accounts.Verify(r.Context(), who.User, req.Password); err != nil {
-		h.limits.failed(keys...)
 		h.fail(w, http.StatusForbidden, "forbidden", "the password is wrong")
 		return
 	}
+	h.limits.undo(attempt)
 	if err := h.accounts.DisableTwoStep(r.Context(), who.User); err != nil {
 		h.error(w, err)
 		return
@@ -292,18 +293,24 @@ func (h *userAPI) changePassword(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
+	// Signing in with the password gives all an admin may do, so a session
+	// that may only run and approve cannot set the first one.
+	if !u.HasPassword && u.Admin() && !who.Admin {
+		h.fail(w, http.StatusForbidden, "forbidden", "open the page with aether ui -admin to set the first password")
+		return
+	}
 	if u.HasPassword {
-		keys := []string{"name:" + u.Name, "from:" + h.client(r)}
-		if wait := h.limits.wait(keys...); wait > 0 {
+		attempt, wait := h.limits.take("name:"+u.Name, "from:"+h.client(r))
+		if wait > 0 {
 			h.fail(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords; try again later")
 			return
 		}
 		if _, err := h.accounts.Verify(r.Context(), u.Name, req.Current); err != nil {
-			h.limits.failed(keys...)
 			h.note(r, audit.Event{Account: u.Name, Actor: u.Name, Action: audit.SignInFailed, Detail: "wrong current password when changing it"})
 			h.fail(w, http.StatusForbidden, "forbidden", "the current password is wrong")
 			return
 		}
+		h.limits.undo(attempt)
 	}
 	if err := h.accounts.SetPassword(r.Context(), u.Name, req.New); err != nil {
 		h.error(w, err)
@@ -353,6 +360,15 @@ func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
 		h.error(w, err)
 		return
 	}
+	// All of it is checked before any of it is done.
+	if req.TwoStep != nil && *req.TwoStep {
+		h.fail(w, http.StatusBadRequest, "invalid_request", "only its owner can turn two-step sign-in on, with their app")
+		return
+	}
+	if err := accounts.CheckChange(name, accounts.Change{Role: req.Role, Disabled: req.Disabled, Password: req.Password}); err != nil {
+		h.error(w, err)
+		return
+	}
 	var err error
 	if req.Role != nil {
 		err = h.accounts.SetRole(ctx, name, *req.Role)
@@ -364,19 +380,16 @@ func (h *userAPI) change(w http.ResponseWriter, r *http.Request) {
 		err = h.accounts.SetPassword(ctx, name, *req.Password)
 	}
 	if err == nil && req.TwoStep != nil {
-		if *req.TwoStep {
-			h.fail(w, http.StatusBadRequest, "invalid_request", "only its owner can turn two-step sign-in on, with their app")
-			return
-		}
 		err = h.accounts.DisableTwoStep(ctx, name)
 	}
+	// What a session may do was settled when it began: end them all, even if
+	// only part of the change was made.
+	h.sessions.EndFor(name)
+	h.announce(name)
 	if err != nil {
 		h.error(w, err)
 		return
 	}
-	// What a session may do was settled when it began: end them all.
-	h.sessions.EndFor(name)
-	h.announce(name)
 	var what []string
 	if req.Role != nil {
 		what = append(what, "role "+string(*req.Role))
@@ -468,9 +481,19 @@ func newLoginLimits() *loginLimits {
 	return &loginLimits{fails: map[string]loginFailures{}, now: time.Now}
 }
 
-func (l *loginLimits) wait(keys ...string) time.Duration {
+// attempt is one try, counted as wrong until it is known not to be.
+type attempt struct {
+	at     time.Time
+	before map[string]loginFailures
+}
+
+// take counts a try against each key, or says how long to wait first. It is
+// counted before the password is checked, which takes a while, so that many
+// tries sent at once do not all get through.
+func (l *loginLimits) take(keys ...string) (attempt, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := l.now()
 	var longest time.Duration
 	for _, k := range keys {
 		f := l.fails[k]
@@ -479,17 +502,13 @@ func (l *loginLimits) wait(keys ...string) time.Duration {
 		}
 		lock := firstWait << min(f.count-freeTries, 10)
 		lock = min(lock, longestWait)
-		if left := f.last.Add(lock).Sub(l.now()); left > longest {
+		if left := f.last.Add(lock).Sub(now); left > longest {
 			longest = left
 		}
 	}
-	return longest
-}
-
-func (l *loginLimits) failed(keys ...string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
+	if longest > 0 {
+		return attempt{}, longest
+	}
 	if len(l.fails) >= maxTracked {
 		for k, f := range l.fails {
 			if now.Sub(f.last) > longestWait {
@@ -497,13 +516,36 @@ func (l *loginLimits) failed(keys ...string) {
 			}
 		}
 	}
+	try := attempt{at: now, before: map[string]loginFailures{}}
 	for _, k := range keys {
 		f := l.fails[k]
 		// A quiet quarter of an hour starts the count again.
 		if now.Sub(f.last) > longestWait {
 			f.count = 0
 		}
+		try.before[k] = f
 		l.fails[k] = loginFailures{count: f.count + 1, last: now}
+	}
+	return try, 0
+}
+
+// undo takes back a try that was not a wrong guess.
+func (l *loginLimits) undo(try attempt) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for k, before := range try.before {
+		f, ok := l.fails[k]
+		if !ok {
+			continue
+		}
+		if f.count--; f.count <= 0 {
+			delete(l.fails, k)
+			continue
+		}
+		if f.last.Equal(try.at) {
+			f.last = before.last
+		}
+		l.fails[k] = f
 	}
 }
 

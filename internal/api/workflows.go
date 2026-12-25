@@ -598,6 +598,22 @@ func (h *workflowAPI) writeRun(w http.ResponseWriter, r *http.Request, id string
 	h.respond(w, http.StatusOK, out)
 }
 
+// writeAnswered answers whoever answered a step: with the run, for its own
+// account or an admin, and for someone a step only named, with no more than
+// that it was taken.
+func (h *workflowAPI) writeAnswered(w http.ResponseWriter, r *http.Request, id string) {
+	if who := callerOf(r); who.User == h.accountName() || who.Admin {
+		h.writeRun(w, r, id)
+		return
+	}
+	run, _, err := h.store.GetRun(r.Context(), id)
+	if err != nil {
+		h.error(w, err)
+		return
+	}
+	h.respond(w, http.StatusOK, WorkflowRun{ID: run.ID, State: string(run.State), CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt})
+}
+
 func (h *workflowAPI) getRun(w http.ResponseWriter, r *http.Request) {
 	h.writeRun(w, r, r.PathValue("id"))
 }
@@ -645,7 +661,7 @@ func (h *workflowAPI) answerRun(w http.ResponseWriter, r *http.Request) {
 	}
 	h.answered(r, id, req.Step, audit.Answered, req.Answer)
 	h.runner.Wake()
-	h.writeRun(w, r, id)
+	h.writeAnswered(w, r, id)
 }
 
 func (h *workflowAPI) decideRun(w http.ResponseWriter, r *http.Request) {
@@ -671,7 +687,7 @@ func (h *workflowAPI) decideRun(w http.ResponseWriter, r *http.Request) {
 	}
 	h.answered(r, id, req.Step, action, "")
 	h.runner.Wake()
-	h.writeRun(w, r, id)
+	h.writeAnswered(w, r, id)
 }
 
 func (h *workflowAPI) remove(w http.ResponseWriter, r *http.Request) {

@@ -43,10 +43,10 @@ token and `aether ui` codes act as the owner.
 | `POST /v1/me/two-step` | any session with a password | | `200` `{secret, uri}`: a new TOTP secret (base32) and its `otpauth://` address; nothing changes yet |
 | `POST /v1/me/two-step/enable` | any session | `{code}`, from the app | `200` `{recovery_codes}`, ten, shown once; `400` `bad_code` |
 | `POST /v1/me/two-step/disable` | any session | `{password}` | `204`; `403` for a wrong password |
-| `POST /v1/me/password` | any session | `{current, new}`; `current` may be empty when there is no password yet | `200` a new `{session, admin, user}`; every other session of the account ends |
+| `POST /v1/me/password` | any session | `{current, new}`; `current` may be empty when there is no password yet, but then an admin's account needs an admin session (`403`) | `200` a new `{session, admin, user}`; every other session of the account ends |
 | `GET /v1/users` | admin | | `200` `{users}` |
 | `POST /v1/users` | admin | `{name, password, role}` | `201` the account |
-| `PATCH /v1/users/{name}` | admin | `{role?, disabled?, password?, two_step?}` (`two_step` only `false`: turns it off for someone who lost their phone) | `200` the account; its sessions end |
+| `PATCH /v1/users/{name}` | admin | `{role?, disabled?, password?, two_step?}` (`two_step` only `false`: turns it off for someone who lost their phone); all of it is checked before any of it is changed | `200` the account; its sessions end |
 | `DELETE /v1/users/{name}` | admin | | `204`; its sessions end |
 
 -   A name is 2 to 32 lower-case letters, digits, `-` or `_`, starting with a
@@ -95,7 +95,9 @@ Two routes reach another account's data, for a signed-in session.
     the caller (`approver`), and, for an admin, steps that name no one. It shows
     only the question. The caller answers with
     `POST /v1/asked/{account}/workflow-runs/{id}/decision` or `/answer`, the same
-    bodies as for the caller's own runs; nothing else is served there.
+    bodies as for the caller's own runs; nothing else is served there. The
+    answer is the run for an admin, and only its `id` and `state` for anyone
+    else.
 
 Who may answer a step, on any route: a step with an `approver` is answered by
 that account or by the run's own account; a step without one is answered by the
@@ -318,7 +320,7 @@ trigger's id; it is absent for a run started by hand. A step's state is `RUNNING
 | `GET /v1/search/sources`             |                                   | `200` `{sources: [{id, folder, embedder?, created_at, scanned_at?, files, passages, embedded, skipped, failed, problem?}]}` |
 | `POST /v1/search/sources`            | `{folder, embedder?}`, a full path to a folder; `embedder` such as `local:nomic-embed-text` also searches it by meaning | `201` Source, and a scan begins; `409` if it is searched already; `403` for a member outside their granted folders, or choosing a cloud model (`gemini:`); `400` for a model that cannot make vectors |
 | `PATCH /v1/search/sources/{id}`      | `{embedder}`, `""` for words only  | `200` Source; its old vectors are dropped (the cache keeps them); recorded in the audit log as `search_model_changed` |
-| `DELETE /v1/search/sources/{id}`     |                                   | `200`; its files and passages are forgotten |
+| `DELETE /v1/search/sources/{id}`     |                                   | `200`; its files and passages are forgotten. A folder inside another that is also searched keeps its own files and model; once removed, the outer folder takes them over |
 | `POST /v1/search/scan`               |                                   | `202`; every folder is scanned now |
 | `POST /v1/search`                    | `{query, folder?, since?, limit?, mode?}` (`mode` `words` or `meaning` to search one way only) (`since` a date such as 2026-11-01; `limit` 1 to 10, default 5) | `200` `{hits: [{path, start_line, end_line, start_byte, heading?, text, modified, score, found}], note?}`: by words, and by meaning where a folder has a model, joined by Reciprocal Rank Fusion; `found` is `words`, `meaning` or `both`; `note` says when a model did not answer and words alone were used; at most two passages a file, 8,000 bytes in all; `400` for a query with no words |
 | `GET /v1/executions/{id}/case`       |                                   | `200` a test case: `{version, made, agent, input, tools, turns: [{response, calls}], result}`; `409` if the run has not ended |

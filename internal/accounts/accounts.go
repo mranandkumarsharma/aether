@@ -176,6 +176,48 @@ func checkRole(r Role) error {
 	return nil
 }
 
+// Change is a change to an account; what is nil stays.
+type Change struct {
+	Role     *Role
+	Disabled *bool
+	Password *string
+}
+
+// CheckChange says whether all of a change may be made, so that one part is
+// not made when another is refused.
+func CheckChange(name string, c Change) error {
+	var errs []error
+	if c.Role != nil {
+		errs = append(errs, checkRole(*c.Role), checkOwnerRole(name, *c.Role))
+	}
+	if c.Disabled != nil {
+		errs = append(errs, checkOwnerDisabled(name, *c.Disabled))
+	}
+	if c.Password != nil {
+		errs = append(errs, CheckPassword(*c.Password))
+	}
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkOwnerRole(name string, role Role) error {
+	if name == Owner && role != RoleAdmin {
+		return fmt.Errorf("%w: the owner is always an admin", ErrInvalid)
+	}
+	return nil
+}
+
+func checkOwnerDisabled(name string, disabled bool) error {
+	if name == Owner && disabled {
+		return fmt.Errorf("%w: the owner cannot be disabled", ErrInvalid)
+	}
+	return nil
+}
+
 // List returns every account, the owner first, then by name.
 func (s *Store) List(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT name, role, password != '', disabled, created_at, grants, totp_secret != '' FROM users
@@ -260,16 +302,16 @@ func (s *Store) SetRole(ctx context.Context, name string, role Role) error {
 	if err := checkRole(role); err != nil {
 		return err
 	}
-	if name == Owner && role != RoleAdmin {
-		return fmt.Errorf("%w: the owner is always an admin", ErrInvalid)
+	if err := checkOwnerRole(name, role); err != nil {
+		return err
 	}
 	return s.update(ctx, `UPDATE users SET role = ? WHERE name = ?`, role, name)
 }
 
 // SetDisabled stops an account signing in, or lets it again. The owner cannot be disabled.
 func (s *Store) SetDisabled(ctx context.Context, name string, disabled bool) error {
-	if name == Owner && disabled {
-		return fmt.Errorf("%w: the owner cannot be disabled", ErrInvalid)
+	if err := checkOwnerDisabled(name, disabled); err != nil {
+		return err
 	}
 	return s.update(ctx, `UPDATE users SET disabled = ? WHERE name = ?`, disabled, name)
 }

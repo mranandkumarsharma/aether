@@ -32,7 +32,8 @@ type op struct {
 	data   []int8
 	scale  float32
 	sum    uint64
-	folder bool // remove everything under path
+	folder bool // remove everything under path, but for what is kept
+	kept   []string
 }
 
 // modelIndex is one model's vectors: an exact scan, or a graph.
@@ -142,29 +143,30 @@ func (vs *Vectors) Add(model string, id int64, path string, mtime int64, v []flo
 }
 
 // RemoveFile drops a file's vectors, of every model.
-func (vs *Vectors) RemoveFile(path string) { vs.remove(path, false) }
+func (vs *Vectors) RemoveFile(path string) { vs.remove(path, false, nil) }
 
-// RemoveUnder drops the vectors of every file under a folder.
-func (vs *Vectors) RemoveUnder(folder string) { vs.remove(folder, true) }
+// RemoveUnder drops the vectors of every file under a folder, but for those
+// under the folders kept.
+func (vs *Vectors) RemoveUnder(folder string, kept ...string) { vs.remove(folder, true, kept) }
 
-func (vs *Vectors) remove(path string, folder bool) {
+func (vs *Vectors) remove(path string, folder bool, kept []string) {
 	vs.mu.Lock()
 	defer vs.mu.Unlock()
 	for name, m := range vs.models {
 		switch {
 		case m.graph != nil && folder:
-			m.graph.removeUnder(path)
+			m.graph.removeUnder(path, kept)
 			m.dirty = true
 		case m.graph != nil:
 			m.graph.removeFile(path)
 			m.dirty = true
 		case folder:
-			m.flat.removeWhere(func(p string) bool { return strings.HasPrefix(p, path+"/") })
+			m.flat.removeWhere(func(p string) bool { return under(p, path, kept) })
 		default:
 			m.flat.removeWhere(func(p string) bool { return p == path })
 		}
 		if m.building {
-			m.log = append(m.log, op{path: path, folder: folder})
+			m.log = append(m.log, op{path: path, folder: folder, kept: kept})
 		}
 		vs.reshape(name, m)
 	}
@@ -264,7 +266,7 @@ func (vs *Vectors) build(name string, m *modelIndex, fresh func() *graph, from *
 			case o.add:
 				g.addQuantized(o.id, o.path, o.mtime, o.data, o.scale, o.sum)
 			case o.folder:
-				g.removeUnder(o.path)
+				g.removeUnder(o.path, o.kept)
 			default:
 				g.removeFile(o.path)
 			}

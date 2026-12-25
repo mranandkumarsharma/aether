@@ -152,3 +152,85 @@ func TestHideHomeAndNoNetwork(t *testing.T) {
 		t.Errorf("None reached loopback: %q, %v", out, err)
 	}
 }
+
+// What a sandboxed program asks other programs to do for it is done outside
+// the sandbox, so the ways of asking are closed too.
+func TestNothingIsAskedOfProgramsOutside(t *testing.T) {
+	for name, network := range map[string]Network{"loopback": Loopback, "any": Any, "none": None} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// A short path: a socket's may be at most 104 bytes.
+			root, err := os.MkdirTemp("/private/tmp", "aether-sbx")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(root) })
+			p := Policy{Writable: []string{root + "/work"}, Tmp: root + "/tmp", Home: root + "/home", Protected: root + "/aether", Network: network}
+			outside, err := os.MkdirTemp(real(t, t.TempDir()), "outside")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, dir := range []string{root + "/work/Probe.app/Contents/MacOS", p.Tmp, p.Home, p.Protected} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// An app it opens would run outside. This one shows nothing.
+			os.WriteFile(root+"/work/Probe.app/Contents/Info.plist", []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>probe</string><key>CFBundleIdentifier</key><string>test.aether.probe</string>
+<key>CFBundlePackageType</key><string>APPL</string><key>LSBackgroundOnly</key><true/></dict></plist>`), 0o600)
+			os.WriteFile(root+"/work/Probe.app/Contents/MacOS/probe", []byte("#!/bin/sh\ntouch '"+outside+"/escaped'\n"), 0o700)
+			if out, err := run(t, p, "/usr/bin/open -g -j Probe.app"); err == nil {
+				t.Errorf("a program outside was started: %q", out)
+			}
+
+			// Settings steer programs that run outside, and another program writes them.
+			domain := "test.aether.sandbox-" + strconv.Itoa(os.Getpid()) + name
+			run(t, p, "/usr/bin/defaults write "+domain+" key value")
+			if exec.Command("/usr/bin/defaults", "read", domain, "key").Run() == nil {
+				t.Error("a setting outside was written")
+				exec.Command("/usr/bin/defaults", "delete", domain).Run()
+				if home, err := os.UserHomeDir(); err == nil {
+					os.Remove(home + "/Library/Preferences/" + domain + ".plist")
+				}
+			}
+
+			// A program listening on a socket file, such as an SSH agent.
+			l, err := net.Listen("unix", p.Tmp+"/s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if out, err := run(t, p, "/usr/bin/nc -w 2 -U "+p.Tmp+"/s </dev/null"); err == nil {
+				t.Errorf("a socket file was reached: %q", out)
+			}
+
+			// Other programs are not its to stop; its own are.
+			other := exec.Command("/bin/sleep", "20")
+			if err := other.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { other.Process.Kill(); other.Wait() }()
+			if out, err := run(t, p, "kill "+strconv.Itoa(other.Process.Pid)); err == nil {
+				t.Errorf("another program was stopped: %q", out)
+			}
+			if out, err := run(t, p, "/bin/sleep 20 & kill $! && echo stopped"); err != nil || !strings.Contains(out, "stopped") {
+				t.Errorf("stopping its own child: %q, %v", out, err)
+			}
+
+			// Text written to a terminal can be typed into it.
+			argv, err := p.Wrap([]string{"/bin/sh", "-c", "echo typed > /dev/tty"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, _ := exec.Command("/usr/bin/script", append([]string{"-q", "/dev/null"}, argv...)...).CombinedOutput()
+			if strings.Contains(string(out), "typed\r") || !strings.Contains(string(out), "not permitted") {
+				t.Errorf("the terminal was written to: %q", out)
+			}
+			if _, err := os.Stat(outside + "/escaped"); err == nil {
+				t.Error("a program outside the sandbox ran")
+			}
+		})
+	}
+}

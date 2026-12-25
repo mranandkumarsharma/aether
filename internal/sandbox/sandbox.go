@@ -12,6 +12,12 @@
 //     address. Names other than localhost do not resolve, so nothing leaves
 //     through name lookups either. With Any it may reach any computer: the
 //     sandbox cannot limit that to some hosts.
+//   - It reaches no program outside the sandbox that would act for it: it
+//     opens and scripts no app, starts no job, changes no settings, and
+//     reaches no socket file (an SSH agent, Docker), clipboard, or terminal.
+//
+// It can still see what other programs of the user were started with,
+// variables included: macOS has no rule against that.
 //
 // Paths are passed as parameters, never written into the profile, so no
 // folder name can change its meaning. In a profile the last matching rule
@@ -128,8 +134,8 @@ func (p Policy) profile() string {
   (subpath (string-append (param "HOME") "/Library/Caches"))
   (subpath (string-append (param "HOME") "/.cache"))
   (subpath (string-append (param "HOME") "/.npm"))
-  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")
-  (regex #"^/dev/fd/[0-9]+$") (regex #"^/dev/ttys[0-9]+$"))
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
+  (regex #"^/dev/fd/[0-9]+$"))
 `)
 	switch p.Network {
 	case Loopback:
@@ -138,9 +144,32 @@ func (p Policy) profile() string {
 (allow network-outbound (remote ip "localhost:*"))
 (allow network-bind network-inbound (local ip "localhost:*"))
 `)
+	case Any:
+		// Name lookups go through a socket file of the system's.
+		b.WriteString(`
+(deny network-outbound (remote unix-socket))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+`)
 	case None:
-		b.WriteString("\n(deny network*)\n")
+		// It only computes, so it needs no system service but the one that
+		// knows the user's name.
+		b.WriteString(`
+(deny network*)
+(deny mach-lookup)
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+`)
 	}
+	// What it asks another program to do is done outside the sandbox, so the
+	// ways of asking are closed: opening apps, scripting them, starting jobs,
+	// and changing their settings. Nor may it reach the clipboard, a terminal,
+	// where text can be typed, or programs that are not its own.
+	b.WriteString(`
+(deny lsopen appleevent-send job-creation user-preference-write)
+(deny mach-lookup (global-name "com.apple.pasteboard.1"))
+(deny file-read* file-write* file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))
+(deny signal mach-priv-task-port)
+(allow signal mach-priv-task-port (target same-sandbox))
+`)
 	if p.HideHome {
 		b.WriteString("\n(deny file-read* (subpath (param \"HOME\")))\n(allow file-read*\n")
 		for i := range p.Readable {

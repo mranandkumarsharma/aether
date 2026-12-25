@@ -84,9 +84,17 @@ Also added since, and **not reviewed by a person** (2026-12-22):
     agent's change folders, an MCP server in folders named on its command line.
     Commands reach only this Mac; a Python tool reaches other computers only if
     its agent may use web sites, and then any of them (the sandbox cannot narrow
-    it to those sites); MCP servers may reach any. Everything else a sandboxed
-    program does runs as you, and reads of other files are allowed.
-    `sandbox-exec` is deprecated by Apple, though still shipped; if it goes,
+    it to those sites); MCP servers may reach any. None can have a program
+    outside the sandbox act for it: opening or scripting apps, starting jobs,
+    changing settings, socket files (an SSH agent, Docker), the clipboard,
+    terminals, and stopping other programs are all refused. Everything else a
+    sandboxed program does runs as you, and reads of other files are allowed.
+-   A sandboxed program can read the variables other programs of yours were
+    started with, as any program of yours can: macOS has no sandbox rule against
+    it. So keep API keys in the Keychain rather than in `GROQ_API_KEY` or
+    `GEMINI_API_KEY`. The secrets of an MCP server are given to it as variables,
+    and are visible in this way while it runs.
+-   `sandbox-exec` is deprecated by Apple, though still shipped; if it goes,
     these programs are refused rather than run unsandboxed.
 -   Only paths visible at registration are protected. Code that a tool imports
     from elsewhere (an editable package, a `go.mod` replace), or a file created

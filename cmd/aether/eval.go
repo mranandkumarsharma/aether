@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"aether/internal/api"
-	"aether/internal/rules"
 )
 
 // An evaluation runs fixed tasks against agents and measures how often, how
@@ -236,7 +235,7 @@ func runEval(ctx context.Context, args []string) error {
 	if err := c.do(ctx, http.MethodGet, "/v1/rules", nil, &made); err != nil {
 		return err
 	}
-	if err := noRules(agents, made.Rules); err != nil {
+	if err := noRules(agents, made); err != nil {
 		return err
 	}
 
@@ -283,8 +282,8 @@ func runEval(ctx context.Context, args []string) error {
 }
 
 // noRules refuses agents that a rule lets change something without asking.
-func noRules(agents []api.Agent, made []rules.Rule) error {
-	for _, r := range made {
+func noRules(agents []api.Agent, made api.RuleList) error {
+	for _, r := range made.Rules {
 		if r.Tool == "web_fetch" {
 			continue // It only reads.
 		}

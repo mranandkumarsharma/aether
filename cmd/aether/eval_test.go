@@ -1,12 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"aether/internal/api"
-	"aether/internal/rules"
 )
 
 func TestParseSuiteRejectsMistakes(t *testing.T) {
@@ -66,16 +66,20 @@ func TestSummarise(t *testing.T) {
 func TestAnEvaluationRefusesAgentsWithRulesToChangeThings(t *testing.T) {
 	agents := []api.Agent{{Name: "a", Tools: []string{"write_file", "web_fetch"}}, {Name: "b", Tools: []string{"notes_add"}}}
 	for name, c := range map[string]struct {
-		rule rules.Rule
+		rule string
 		ok   bool
 	}{
-		"its own":           {rules.Rule{ID: "r", Tool: "write_file", Agent: "a"}, false},
-		"any agent's":       {rules.Rule{ID: "r", Tool: "notes_add"}, false},
-		"another agent's":   {rules.Rule{ID: "r", Tool: "write_file", Agent: "c"}, true},
-		"a tool none has":   {rules.Rule{ID: "r", Tool: "edit_file"}, true},
-		"reading web pages": {rules.Rule{ID: "r", Tool: "web_fetch"}, true},
+		"its own":           {`{"id":"r","tool":"write_file","agent":"a"}`, false},
+		"any agent's":       {`{"id":"r","tool":"notes_add"}`, false},
+		"another agent's":   {`{"id":"r","tool":"write_file","agent":"c"}`, true},
+		"a tool none has":   {`{"id":"r","tool":"edit_file"}`, true},
+		"reading web pages": {`{"id":"r","tool":"web_fetch"}`, true},
 	} {
-		if err := noRules(agents, []rules.Rule{c.rule}); (err == nil) != c.ok {
+		var made api.RuleList
+		if err := json.Unmarshal([]byte(`{"rules":[`+c.rule+`]}`), &made); err != nil {
+			t.Fatal(err)
+		}
+		if err := noRules(agents, made); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

@@ -1,8 +1,8 @@
 name: CI
 
-# macOS only. Runs are limited to main and manual starts, because macOS minutes
-# are costly for a private repository. The version is pinned: "macos-latest" is
-# being moved to a newer version, whose machines were often unavailable.
+# macOS only, on pushes to main and manual starts. The version is pinned:
+# "macos-latest" is being moved to a newer version, whose machines were often
+# unavailable. When there is no machine at all, ci-retry.yml starts it again.
 on:
   push:
     branches: [main]

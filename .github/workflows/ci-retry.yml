@@ -1,0 +1,32 @@
+name: CI retry
+
+# Starts CI again when GitHub had no Mac for it, which it marks as failed. This
+# waits on Linux, where there are always machines; nothing of Aether runs here.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write # to start a run again
+  contents: read
+
+concurrency:
+  group: ci-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      # Pinned to a commit, as in ci.yml. This checks out main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start it again if no test ran
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: scripts/ci-retry.sh "$RUN_ID"

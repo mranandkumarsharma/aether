@@ -194,14 +194,15 @@ example `local:qwen3.5:9b`), with no key. Aether looks at Ollama's address,
 -   **Measured on an M4 Max** with Ollama and `qwen3.5:9b` (about 8 GB loaded):
     -   a short reply took 0.3 s instead of 14 s with thinking on;
     -   a task that reads a file with a tool took about 1 s;
-    -   `examples/eval/smoke.json` passed 6 of 6.
+    -   `examples/eval/smoke.json`, two very easy questions asked three times
+        each, passed every time.
 -   **Give a small model plain instructions.** "Read work/note.txt and tell me
     what it says" works, while a leading question can make it answer without
     using its tools.
 -   **Search by meaning:** `ollama pull nomic-embed-text` and
     `-embedder local:nomic-embed-text`. On `examples/eval/search.json` it found
-    the right file first for every question (MRR@10 1.0, against 0.73 by
-    words alone).
+    the right file first for each of 8 questions over 4 short notes (MRR@10 1.0,
+    against 0.73 by words alone).
 -   **Tools and the web:** a local model uses every tool a cloud one does,
     `web_fetch` included (the tools run in Aether, not in the model). There
     is no web search tool yet, for any model: an agent reads pages whose
@@ -868,8 +869,9 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
     a lane cannot ask a person or use what the lanes beside it make.
 -   File search reads text files and documents (PDF, Word, RTF,
     OpenDocument), not images, scanned pages or Pages/Excel files yet. Search by meaning has been
-    tested with a test model only, not yet with a real one through Ollama.
+    measured with a real model on a handful of notes only.
 -   Lists give at most 5,000 items at a time; History asks for more as you go.
 -   There is no installer: build from source; `aether service install` keeps
     the daemon running.
--   `aether eval` has not yet been run against real models.
+-   `aether eval` has been run with one real model, on this Mac, and only on two
+    easy questions; how well agents do harder work has not been measured.

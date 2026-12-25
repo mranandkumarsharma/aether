@@ -160,3 +160,21 @@ func TestAChatTurnAfterOneThatReadFromOutsideAsks(t *testing.T) {
 		t.Fatalf("unknown = %v, %v", held, err)
 	}
 }
+
+// An error is shown to the model too, and an MCP server writes its own: a
+// failed call to a tool from outside counts like one that worked.
+func TestAnErrorFromOutsideIsTextFromOutside(t *testing.T) {
+	ctx := context.Background()
+	f := withFiles(t, inTurn(call("read_file", `{"path":"notes/missing.txt"}`), call("list_files", `{"path":"notes"}`)),
+		func(inner execution.Tools) execution.Tools { return mailLike{inner} },
+		execution.DefaultLimits(), "read_file", "list_files")
+	if err := f.engine.Run(ctx, f.x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if inv := f.invocations(t); inv[0].State != execution.InvocationFailed {
+		t.Fatalf("the first call %s", inv[0].State)
+	}
+	if got := get(t, f.store, f.x.ID).State; got != execution.StateWaitingForApproval {
+		t.Fatalf("state = %s", got)
+	}
+}

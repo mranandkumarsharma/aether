@@ -66,8 +66,11 @@ func (e *Engine) readOutside(ctx context.Context, x Execution, a agent.Agent) (b
 		return false, err
 	}
 	for _, c := range calls {
-		// A call that may have run may have brought text in.
-		if c.State != InvocationSucceeded && c.State != InvocationRunning && c.State != InvocationUnknown {
+		// A call that may have run may have brought text in. So may one that
+		// failed: the model is shown the error, which an MCP server writes.
+		switch c.State {
+		case InvocationSucceeded, InvocationRunning, InvocationUnknown, InvocationFailed:
+		default:
 			continue
 		}
 		if outside, _ := e.tools.Guard(a, c.Name, c.Arguments); outside {

@@ -124,9 +124,12 @@ func Start(ctx context.Context, s Server, secrets map[string]string, known *Dial
 		"PATH=" + filepath.Dir(s.Argv[0]) + ":" + os.Getenv("PATH"),
 		"HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"), "LANG=" + os.Getenv("LANG"),
 	}
+	cmd.Env = append(cmd.Env, launcherEnv(os.Getenv("HOME"))...)
 	for name, value := range secrets {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
+	printed := &tail{}
+	cmd.Stderr = printed
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = time.Second
 	stdin, err := cmd.StdinPipe()
@@ -157,10 +160,37 @@ func Start(ctx context.Context, s Server, secrets map[string]string, known *Dial
 	}()
 
 	if err := c.negotiate(ctx, strings.Join(s.Argv, "\x00"), known); err != nil {
+		// Closed first, so that all it printed has arrived.
 		c.Close()
-		return nil, err
+		return nil, explain(err, printed.said(secrets))
 	}
 	return c, nil
+}
+
+// launcherEnv are settings that let a launcher work inside the sandbox.
+//
+// uvx keeps tools in ~/.local/share/uv/tools and writes there at every start,
+// even for one it runs from its cache. The sandbox refuses that, rightly:
+// the folder holds programs the user runs outside it. So uvx is given a folder
+// of its own among the caches, which a server may write anyway.
+func launcherEnv(home string) []string {
+	if home == "" {
+		return nil
+	}
+	return []string{"UV_TOOL_DIR=" + filepath.Join(home, ".cache", "aether", "uv-tools")}
+}
+
+// explain adds to a failed start what the server printed, and, when it was
+// refused something, what the sandbox lets it do.
+func explain(err error, said string) error {
+	if said == "" {
+		return err
+	}
+	hint := ""
+	if strings.Contains(said, "Operation not permitted") || strings.Contains(said, "EPERM") {
+		hint = " (Aether runs servers in a sandbox: one may write only to the folders on its command line, temporary folders and caches)"
+	}
+	return fmt.Errorf("%w; the server printed: %s%s", err, said, hint)
 }
 
 // Close kills the server and any processes it started. It may be called again.

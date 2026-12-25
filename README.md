@@ -424,8 +424,12 @@ give its path instead to pin a version.
     changes them, calls are refused until the agent is created again.
 -   A server's secrets are read from the Keychain:
     `-secret GITHUB_TOKEN=aether-github`.
--   **A server is not sandboxed and ignores Aether's folder rules.** It can do
-    whatever your account can. Add only servers you trust.
+-   **A server runs in a sandbox, but a loose one.** It may write only to the
+    folders on its command line, temporary folders and caches, and never reads
+    Aether's data or stored credentials. It may read your other files and
+    reach any site, so add only servers you trust.
+-   **If a server does not start,** the error says what it printed. The first
+    start downloads the package, which can take a while: try again.
 -   What a server returns, including local paths, is sent to the model
     provider.
 -   stdio servers only: no remote servers, OAuth, resources, or prompts.

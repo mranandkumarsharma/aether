@@ -37,6 +37,54 @@ func TestCodeComputesFromItsInput(t *testing.T) {
 	}
 }
 
+// A program names files as the agent's other tools do. It still cannot change
+// them, or get out of the folder through a name.
+func TestCodeOpensFilesByTheNamesOtherToolsUse(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.MkdirTemp(home, ".aether-code-test-names-")
+	if err != nil {
+		t.Skip("cannot make a folder in the home folder:", err)
+	}
+	defer os.RemoveAll(base)
+	docs := filepath.Join(base, "docs")
+	if err := os.MkdirAll(filepath.Join(docs, "logs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(docs, "logs", "a.log")
+	os.WriteFile(log, []byte("E42\nok\nE42\n"), 0o600)
+	os.WriteFile(filepath.Join(base, "secret.txt"), []byte("may not"), 0o600)
+	a := agent.Agent{AllowedPaths: []string{docs}}
+
+	out, err := call(t, a, `print(open("docs/logs/a.log").read().count("E42"))`, "")
+	if err != nil || out != "2\n" {
+		t.Errorf("out = %q, %v", out, err)
+	}
+	for _, program := range []string{
+		`open("docs/logs/a.log", "w").write("x")`, `open("docs/new.txt", "w").write("x")`,
+		`print(open("docs/../secret.txt").read())`, `import os; os.remove("docs/logs/a.log")`,
+	} {
+		if out, err := call(t, a, program, ""); err == nil {
+			t.Errorf("%s: allowed, %q", program, out)
+		}
+	}
+	if data, err := os.ReadFile(log); err != nil || string(data) != "E42\nok\nE42\n" {
+		t.Errorf("the file is now %q, %v", data, err)
+	}
+	if entries, _ := os.ReadDir(docs); len(entries) != 1 {
+		t.Errorf("the folder now holds %d entries", len(entries))
+	}
+	tool := Tools(t.TempDir())[0]
+	if got := tool.Context(a); !strings.Contains(got, "docs") || strings.Contains(got, base) {
+		t.Errorf("the model is told %q", got)
+	}
+	if got := tool.Context(agent.Agent{}); got != "" {
+		t.Errorf("without folders the model is told %q", got)
+	}
+}
+
 func TestCodeIsKeptToComputing(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {

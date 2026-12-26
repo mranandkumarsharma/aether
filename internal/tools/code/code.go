@@ -59,6 +59,17 @@ func Tools(protected string) []toolkit.Tool {
 			{Name: "code", Kind: "string", Required: true, Description: "The Python 3 program."},
 			{Name: "input", Kind: "string", Description: "Text given to it on stdin."},
 		},
+		Context: func(a agent.Agent) string {
+			if len(a.AllowedPaths) == 0 {
+				return ""
+			}
+			names := make([]string, len(a.AllowedPaths))
+			for i, folder := range a.AllowedPaths {
+				names[i] = filepath.Base(folder)
+			}
+			return " It opens files by the names the other tools use, such as open(\"" + names[0] +
+				"/notes.txt\"). Available folders: " + strings.Join(names, ", ") + "."
+		},
 		Timeout: timeout + 5*time.Second, MaxOutput: maxOutput,
 		Run: func(ctx context.Context, a agent.Agent, args toolkit.Args, _ execution.Call) (string, error) {
 			program, _ := args["code"].(string)
@@ -86,6 +97,14 @@ func run(ctx context.Context, protected string, readable []string, program, inpu
 	defer os.RemoveAll(work)
 	if err := os.WriteFile(filepath.Join(work, "main.py"), []byte(program), 0o600); err != nil {
 		return "", errors.New("could not write the program")
+	}
+	// The other tools name files from the folder's own name, such as
+	// docs/a.txt, and so may the program. The links give it nothing more: the
+	// sandbox looks at where they lead.
+	for _, folder := range readable {
+		if err := os.Symlink(folder, filepath.Join(work, filepath.Base(folder))); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", errors.New("could not prepare the program's folder")
+		}
 	}
 	// It may read the Python it runs on, wherever that is installed.
 	prefix := filepath.Dir(filepath.Dir(interpreter))

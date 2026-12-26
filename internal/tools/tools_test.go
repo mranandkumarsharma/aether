@@ -178,39 +178,20 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-// A model often searches for several words that stand apart in a line. "No
-// matches" would tell it that they are not there.
-func TestSearchForWordsThatStandApart(t *testing.T) {
+// "No matches" for several words must not read as "it did not happen": the
+// words may stand apart.
+func TestSearchForSeveralWordsSaysWhatWasLookedFor(t *testing.T) {
 	r, a, _ := setup(t)
 	a.Tools = append(a.Tools, "search_files")
-	log := filepath.Join(a.AllowedPaths[0], "app.log")
-	write(t, log, "14 Nov 09:12 ERROR E42 upload\n14 Nov 09:13 INFO saved\n15 Nov 10:00 ERROR E42 upload\n")
-	search := func(query string) string {
-		t.Helper()
-		out, err := invoke(r, a, "search_files", `{"query":"`+query+`","path":"notes/app.log"}`)
-		if err != nil {
-			t.Fatal(err)
+	write(t, filepath.Join(a.AllowedPaths[0], "app.log"), "14 Nov 09:12 ERROR E42 upload\n")
+	for query, want := range map[string]string{
+		"14 nov e42": "[no matches: no line has exactly this text; try fewer words]",
+		"e43":        "[no matches]",
+		"error e42":  "notes/app.log (offset 0): 14 Nov 09:12 ERROR E42 upload",
+	} {
+		if out, err := invoke(r, a, "search_files", `{"query":"`+query+`"}`); err != nil || out != want {
+			t.Errorf("search %q = %q, %v", query, out, err)
 		}
-		return out
-	}
-	const apart = "[no line has exactly this text; these have all of its words]\n"
-	if got := search("e42  14 nov"); got != apart+"notes/app.log (offset 0): 14 Nov 09:12 ERROR E42 upload" {
-		t.Errorf("words apart = %q", got)
-	}
-	// Lines with the whole text win over lines that have its words.
-	if got := search("ERROR E42"); strings.Contains(got, "[") || strings.Count(got, "\n") != 1 {
-		t.Errorf("exact text = %q", got)
-	}
-	if got := search("E42 saved"); got != "[no matches: no line has all of these words. Lines with each: e42 2, saved 1]" {
-		t.Errorf("words never together = %q", got)
-	}
-	if got := search("otter heron"); got != "[no matches]" {
-		t.Errorf("words that are nowhere = %q", got)
-	}
-	write(t, log, strings.Repeat("14 Nov ERROR E42\n", 37))
-	if got := search("nov e42"); !strings.HasPrefix(got, apart) || strings.Count(got, "(offset ") != maxMatches ||
-		!strings.HasSuffix(got, "\n[the first 20 of 37 lines; use a narrower query or path to see others]") {
-		t.Errorf("many lines with the words = %q", got)
 	}
 }
 

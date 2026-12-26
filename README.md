@@ -757,9 +757,8 @@ and `skills_dir=`.
 -   A folder that contains Aether's data directory cannot be allowed.
 -   Only text files can be read, 6 KiB per call.
 -   `find_files` matches names (`report`, or `*.pdf`); it returns up to 100.
--   `search_files` matches plain text, not meaning. If no line has the whole
-    text, it gives the lines that have all of its words. It returns up to 20
-    lines, says how many there are, and skips files over 2 MiB.
+-   `search_files` matches plain text, not meaning. It returns up to 20 lines,
+    says how many there are, and skips files over 2 MiB.
 
 Free plans limit tokens per minute, so only the most recent tool results are
 sent back to the model: 12 KiB of arguments and results with Groq and 32 KiB

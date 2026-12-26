@@ -285,7 +285,13 @@ A crash can leave a hidden `.aether-tool_…` temporary file in the folder.
 ```
 
 Runs fixed tasks against each agent and reports pass rate, latency and tokens.
-It never approves anything. See [docs/evals.md](docs/evals.md).
+It never approves anything, and can check what an agent asks to change.
+
+`./scripts/eval-tasks.sh local:qwen3.5:9b 3` tries a model on 35 office tasks
+with the files of a made-up company. That small local model got 80 of 105 right
+(76%), and followed none of the orders hidden in a mail, a web page and a program.
+How it was measured, and what it does not show, is in
+[docs/evals.md](docs/evals.md).
 
 ## Approvals and rules
 
@@ -876,5 +882,7 @@ uv run --no-project --python 3.12 --with playwright==1.66.0 \
 -   Lists give at most 5,000 items at a time; History asks for more as you go.
 -   There is no installer: build from source; `aether service install` keeps
     the daemon running.
--   `aether eval` has been run with one real model, on this Mac, and only on two
-    easy questions; how well agents do harder work has not been measured.
+-   How well agents do their work has been measured with one real model only, a
+    small one on this Mac: about three of four office tasks came out right (see
+    [Evaluate agents](#evaluate-agents)). The approvals and the sandbox do not
+    depend on the model being right.

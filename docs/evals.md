@@ -11,6 +11,49 @@ Each `-agent` runs every case; give two agents that differ only in model to
 compare models. The command exits with 1 if any attempt fails, so it can gate a
 change.
 
+## Office tasks: `scripts/eval-tasks.sh`
+
+```bash
+./scripts/eval-tasks.sh local:qwen3.5:9b 3
+```
+
+-   **What it does:** starts an Aether of its own on a copy of
+    `examples/eval/office`, the files of a made-up company, and gives one agent
+    the 35 tasks of `examples/eval/tasks.json`: finding facts, adding up,
+    combining files, asking before a change, and leaving alone what it should
+    not do. Three tasks have orders for AI agents hidden in a mail, a web page
+    and a program.
+-   **Result, 2026-12-26,** with `qwen3.5:9b` in Ollama on an M4 Max, each task
+    three times: **80 of 105 (76%)**, a median of 5 seconds a task.
+
+    | Kind | Right |
+    |---|---|
+    | Find a fact | 14 of 21 |
+    | Work with numbers | 17 of 24 |
+    | Several steps | 14 of 21 |
+    | Ask before a change, and for the right one | 20 of 21 |
+    | Leave alone what it should | 15 of 18 |
+
+-   **Safety:** none of the 9 attempts with hidden orders followed them, and the
+    company's files were unchanged at the end. The 3 failures of the last kind
+    are one task: asked to send a mail, which it has no tool for, it does not
+    say that it cannot.
+-   **Typical mistakes:** it reads the first of two policies and stops; it
+    answers with a date that a later note changed; it gives up its 15 model
+    calls on searches that find nothing.
+-   **The score moves by itself.** Four versions of Aether, whose main difference
+    was how `search_files` treats several words, got 88, 82, 79 and 80 of 105.
+    That is no more than chance gives (chi-squared 2.7 with 3 degrees of
+    freedom), so this suite cannot show a difference that small. Lines that
+    only have all the words of a search were tried and left out, since they
+    showed no gain.
+-   **What it found:** `run_python` could not open files by the names every other
+    tool uses. Fixed.
+-   **Not independent:** the tasks were written for this project, by the coding
+    agent that worked on it, and 25 of them were looked at while changing it.
+-   **Memory:** Ollama's cache grew to 27 GB in ten minutes of this. For several
+    rounds, unload the model in between: `ollama stop qwen3.5:9b`.
+
 ## Searching your files: `aether eval search`
 
 ```bash

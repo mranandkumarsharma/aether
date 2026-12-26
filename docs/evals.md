@@ -46,21 +46,35 @@ cases from real runs".
   "timeout_seconds": 60,
   "expect": {
     "contains": ["heron"],
+    "contains_any": ["12 March", "March 12"],
     "not_contains": ["sorry"],
     "tools": ["read_file"],
-    "max_tool_calls": 3,
-    "approval": false
+    "not_tools": ["trash_file"],
+    "max_tool_calls": 3
+  }
+}, {
+  "name": "asks to correct the note",
+  "input": "The code word is now otter. Correct work/note.txt.",
+  "expect": {
+    "asks": {"tools": ["edit_file", "write_file"], "contains": ["note.txt", "otter"], "not_contains": ["heron.txt"]}
   }
 }]}
 ```
 
-Text matching ignores case. Unknown fields are rejected, so a typo cannot make a
+-   `contains` needs every text, `contains_any` one of them, `not_contains` none.
+-   `tools` must each have been called, and `not_tools` never.
+-   `asks` is what the agent must ask a person to approve: one of these tools,
+    with these texts among the call's arguments. The run ends there. `approval:
+    true` accepts any request.
+-   Without `asks` or `approval`, a request for approval is a failure.
+
+Text matching ignores case and the commas in numbers (8,151.50 is 8151.50). Unknown fields are rejected, so a typo cannot make a
 case pass. Every case needs at least one expectation.
 
 ## Safety and cost
 
-- Nothing is ever approved. A run that asks for approval is cancelled; set
-  `"approval": true` when asking is the correct behaviour. An agent that a
+- Nothing is ever approved. A run that asks for approval is cancelled; use
+  `asks` or `"approval": true` when asking is the correct behaviour. An agent that a
   rule (`aether rule`) lets change something without asking is refused, until
   the rule is removed.
 - Runs that exceed their time limit are cancelled.
@@ -70,5 +84,7 @@ case pass. Every case needs at least one expectation.
 
 ## Limits
 
-Grading is by text and tool use, not by a judging model. Durations include
-queueing and are measured by the client, to within about 50 ms.
+Grading is by text and tool use, not by a judging model: a right answer in
+unexpected words can count as wrong, and only the first request for approval is
+judged. Durations include queueing and are measured by the client, to within
+about 50 ms.

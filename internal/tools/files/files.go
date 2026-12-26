@@ -33,6 +33,9 @@ const (
 	maxSearchedFile = 2 << 20
 	maxQuery        = 200
 	maxFound        = 100
+	// Once a search has enough lines, it goes on only to count, up to this
+	// many bytes.
+	maxCounted = 32 << 20
 	// Names are cheap to look at, so more are scanned than file contents.
 	maxNames = 20000
 )
@@ -71,7 +74,8 @@ func Tools(guard *fsguard.Guard) []toolkit.Tool {
 		},
 		{
 			Name: "search_files", Version: "1", ReadOnly: true, Quiet: true, Needs: toolkit.NeedsRead,
-			Description: "Find lines containing some text, ignoring case. Each match gives an offset for read_file.",
+			Description: "Find lines containing some text, or all of its words, ignoring case. " +
+				"Each match gives an offset for read_file.",
 			Params: []toolkit.Param{
 				{Name: "query", Kind: "string", Required: true, Description: "A word or short phrase."},
 				{Name: "path", Kind: "string", Description: "Folder or file. Omit for all."},
@@ -197,25 +201,72 @@ func (ft files) searchFiles(ctx context.Context, a agent.Agent, args toolkit.Arg
 	}
 
 	s := search{query: bytes.ToLower([]byte(query))}
+	if words := bytes.Fields(s.query); len(words) > 1 {
+		s.words, s.having = words, make([]int, len(words))
+	}
 	for _, target := range targets {
 		if err := ft.searchIn(ctx, a, target, &s); err != nil {
 			return "", err
 		}
 	}
-	if len(s.matches) == 0 {
-		s.matches = []string{"[no matches]"}
-	}
-	if s.truncated {
-		s.matches = append(s.matches, "[search stopped early; use a narrower query or path]")
-	}
-	return strings.Join(s.matches, "\n"), nil
+	return s.result(), nil
 }
 
+// search collects the lines that have the whole query, and those that have
+// all of its words but not together: a model often asks for several words, and
+// no matches would tell it that they are not there.
 type search struct {
-	query     []byte
-	matches   []string
-	files     int
-	truncated bool
+	query        []byte
+	words        [][]byte // Only for a query of several words.
+	exact, apart hits
+	having       []int // How many lines have each word.
+	files        int
+	counted      int // Bytes read since there were enough lines.
+	stopped      bool
+}
+
+type hits struct {
+	lines []string
+	total int
+}
+
+func (h *hits) add(line func() string) {
+	if h.total++; len(h.lines) < maxMatches {
+		h.lines = append(h.lines, line())
+	}
+}
+
+func (s *search) result() string {
+	found := s.exact
+	var out []string
+	if found.total == 0 && s.apart.total > 0 {
+		found = s.apart
+		out = append(out, "[no line has exactly this text; these have all of its words]")
+	}
+	switch {
+	case found.total > 0:
+		out = append(out, found.lines...)
+	case slices.ContainsFunc(s.having, func(n int) bool { return n > 0 }):
+		each := make([]string, len(s.words))
+		for i, word := range s.words {
+			each[i] = fmt.Sprintf("%s %d", word, s.having[i])
+		}
+		out = append(out, "[no matches: no line has all of these words. Lines with each: "+strings.Join(each, ", ")+"]")
+	default:
+		out = append(out, "[no matches]")
+	}
+	more := found.total > len(found.lines)
+	switch {
+	case more && s.stopped:
+		out = append(out, fmt.Sprintf("[the first %d of more than %d lines; search stopped early; use a narrower query or path]",
+			len(found.lines), found.total))
+	case more:
+		out = append(out, fmt.Sprintf("[the first %d of %d lines; use a narrower query or path to see others]",
+			len(found.lines), found.total))
+	case s.stopped:
+		out = append(out, "[search stopped early; use a narrower query or path]")
+	}
+	return strings.Join(out, "\n")
 }
 
 // walk visits what is under one folder or file, with the same refusals as
@@ -252,8 +303,8 @@ func (ft files) searchIn(ctx context.Context, a agent.Agent, target string, s *s
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		if s.files++; s.files > maxScanned || len(s.matches) >= maxMatches {
-			s.truncated = true
+		if s.files++; s.files > maxScanned || s.counted > maxCounted {
+			s.stopped = true
 			return fs.SkipAll
 		}
 		s.searchFile(root, name, shown)
@@ -327,19 +378,40 @@ func (s *search) searchFile(root *os.Root, name, shown string) {
 	if err != nil || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 		return
 	}
+	if s.exact.total >= maxMatches {
+		s.counted += len(data)
+	}
 	offset := 0
 	for line := range bytes.Lines(data) {
-		if at := bytes.Index(bytes.ToLower(line), s.query); at >= 0 {
-			if len(s.matches) >= maxMatches {
-				s.truncated = true
-				return
-			}
-			// Show the part of a long line that holds the match.
-			from := min(max(at-maxSnippet/2, 0), len(line))
-			snippet := strings.ToValidUTF8(string(line[from:min(from+maxSnippet, len(line))]), "")
-			s.matches = append(s.matches,
-				fmt.Sprintf("%s (offset %d): %s", shown, offset, strings.TrimSpace(snippet)))
-		}
+		s.searchLine(line, shown, offset)
 		offset += len(line)
 	}
+}
+
+func (s *search) searchLine(line []byte, shown string, offset int) {
+	lower := bytes.ToLower(line)
+	at, into := bytes.Index(lower, s.query), &s.exact
+	if len(s.words) > 0 {
+		all, first := true, len(lower)
+		for i, word := range s.words {
+			if where := bytes.Index(lower, word); where < 0 {
+				all = false
+			} else {
+				s.having[i]++
+				first = min(first, where)
+			}
+		}
+		if at < 0 && all {
+			at, into = first, &s.apart
+		}
+	}
+	if at < 0 {
+		return
+	}
+	into.add(func() string {
+		// Show the part of a long line that holds the match.
+		from := min(max(at-maxSnippet/2, 0), len(line))
+		snippet := strings.ToValidUTF8(string(line[from:min(from+maxSnippet, len(line))]), "")
+		return fmt.Sprintf("%s (offset %d): %s", shown, offset, strings.TrimSpace(snippet))
+	})
 }

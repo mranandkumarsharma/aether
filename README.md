@@ -196,6 +196,9 @@ example `local:qwen3.5:9b`), with no key. Aether looks at Ollama's address,
     -   a task that reads a file with a tool took about 1 s;
     -   `examples/eval/smoke.json`, two very easy questions asked three times
         each, passed every time.
+-   **Memory grows with use.** Ollama 0.40 keeps what it has read, to answer
+    sooner: after ten minutes of steady work by an agent, the 8 GB model held
+    27 GB. `ollama stop qwen3.5:9b` gives it back; so does leaving it idle.
 -   **Give a small model plain instructions.** "Read work/note.txt and tell me
     what it says" works, while a leading question can make it answer without
     using its tools.
@@ -754,8 +757,9 @@ and `skills_dir=`.
 -   A folder that contains Aether's data directory cannot be allowed.
 -   Only text files can be read, 6 KiB per call.
 -   `find_files` matches names (`report`, or `*.pdf`); it returns up to 100.
--   `search_files` matches plain text, not meaning. It returns up to 20 lines and
-    skips files over 2 MiB.
+-   `search_files` matches plain text, not meaning. If no line has the whole
+    text, it gives the lines that have all of its words. It returns up to 20
+    lines, says how many there are, and skips files over 2 MiB.
 
 Free plans limit tokens per minute, so only the most recent tool results are
 sent back to the model: 12 KiB of arguments and results with Groq and 32 KiB

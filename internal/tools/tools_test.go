@@ -172,8 +172,45 @@ func TestSearch(t *testing.T) {
 
 	write(t, filepath.Join(a.AllowedPaths[0], "many.txt"), strings.Repeat("repeat me\n", 100))
 	out, err = invoke(r, a, "search_files", `{"query":"repeat"}`)
-	if err != nil || strings.Count(out, "(offset ") != maxMatches || !strings.Contains(out, "stopped early") {
+	if err != nil || strings.Count(out, "(offset ") != maxMatches ||
+		!strings.HasSuffix(out, "\n[the first 20 of 100 lines; use a narrower query or path to see others]") {
 		t.Fatalf("capped search = %q, %v", out, err)
+	}
+}
+
+// A model often searches for several words that stand apart in a line. "No
+// matches" would tell it that they are not there.
+func TestSearchForWordsThatStandApart(t *testing.T) {
+	r, a, _ := setup(t)
+	a.Tools = append(a.Tools, "search_files")
+	log := filepath.Join(a.AllowedPaths[0], "app.log")
+	write(t, log, "14 Nov 09:12 ERROR E42 upload\n14 Nov 09:13 INFO saved\n15 Nov 10:00 ERROR E42 upload\n")
+	search := func(query string) string {
+		t.Helper()
+		out, err := invoke(r, a, "search_files", `{"query":"`+query+`","path":"notes/app.log"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const apart = "[no line has exactly this text; these have all of its words]\n"
+	if got := search("e42  14 nov"); got != apart+"notes/app.log (offset 0): 14 Nov 09:12 ERROR E42 upload" {
+		t.Errorf("words apart = %q", got)
+	}
+	// Lines with the whole text win over lines that have its words.
+	if got := search("ERROR E42"); strings.Contains(got, "[") || strings.Count(got, "\n") != 1 {
+		t.Errorf("exact text = %q", got)
+	}
+	if got := search("E42 saved"); got != "[no matches: no line has all of these words. Lines with each: e42 2, saved 1]" {
+		t.Errorf("words never together = %q", got)
+	}
+	if got := search("otter heron"); got != "[no matches]" {
+		t.Errorf("words that are nowhere = %q", got)
+	}
+	write(t, log, strings.Repeat("14 Nov ERROR E42\n", 37))
+	if got := search("nov e42"); !strings.HasPrefix(got, apart) || strings.Count(got, "(offset ") != maxMatches ||
+		!strings.HasSuffix(got, "\n[the first 20 of 37 lines; use a narrower query or path to see others]") {
+		t.Errorf("many lines with the words = %q", got)
 	}
 }
 

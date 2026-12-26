@@ -1,0 +1,9 @@
+Fernhill Packaging
+Invoice INV-2045
+
+Date: 11 November 2026
+Client: Harbour Toys
+For: 3,000 gift boxes, printed
+Amount: 5,220.00 EUR
+Terms: payment within 30 days of the invoice date
+Status: paid on 9 December 2026

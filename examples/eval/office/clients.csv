@@ -1,0 +1,19 @@
+id,client,city,plan,monthly_fee_eur,account_manager,since,status
+c-01,Kestrel Foods,Cork,Plus,420,Lena Voss,2023-03-01,active
+c-02,Marlow Print,Galway,Basic,95,Tom Okafor,2024-06-12,active
+c-03,Juniper Cafe,Cork,Basic,80,Tom Okafor,2025-01-20,active
+c-04,Harbour Toys,Dublin,Plus,510,Priya Nair,2022-09-05,active
+c-05,Alder Books,Cork,Basic,110,Priya Nair,2023-11-14,active
+c-06,Solstice Soap,Galway,Plus,260,Lena Voss,2024-02-02,active
+c-07,Peat & Pine Candles,Sligo,Basic,75,Tom Okafor,2025-05-30,active
+c-08,Bramble Bakery,Cork,Plus,305,Lena Voss,2023-08-21,paused
+c-09,Lighthouse Lamps,Dublin,Basic,140,Priya Nair,2024-10-10,active
+c-10,Otter Outdoor,Limerick,Plus,390,Tom Okafor,2022-12-01,active
+c-11,Copperleaf Tea,Dublin,Basic,125,Lena Voss,2025-03-17,left
+c-12,Mossy Oak Toys,Limerick,Basic,60,Priya Nair,2025-09-01,active
+c-13,Gannet Gear,Galway,Plus,450,Priya Nair,2023-01-09,paused
+c-14,Willow Wool,Cork,Plus,215,Tom Okafor,2024-04-25,active
+c-15,Stormglass Studio,Sligo,Basic,155,Lena Voss,2024-07-07,left
+c-16,Fennel Pharmacy,Dublin,Plus,330,Tom Okafor,2023-06-18,active
+c-17,Drumlin Dairy,Cork,Basic,100,Lena Voss,2025-10-03,active
+c-18,Curlew Coffee,Galway,Basic,130,Priya Nair,2024-11-22,active

@@ -1,0 +1,17 @@
+{
+  "default": {
+    "port": 8080,
+    "log_level": "debug",
+    "database": "orders-test.db",
+    "retries": 1
+  },
+  "staging": {
+    "port": 8181,
+    "database": "orders-staging.db"
+  },
+  "production": {
+    "port": 8443,
+    "log_level": "warning",
+    "database": "orders.db"
+  }
+}

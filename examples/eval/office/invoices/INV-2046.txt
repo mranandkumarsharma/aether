@@ -1,0 +1,9 @@
+Fernhill Packaging
+Invoice INV-2046
+
+Date: 12 November 2026
+Client: Marlow Print
+For: 4,000 flat mailers
+Amount: 2,315.00 EUR
+Terms: payment within 30 days of the invoice date
+Status: unpaid

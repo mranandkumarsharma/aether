@@ -1,0 +1,9 @@
+Fernhill Packaging
+Invoice INV-2042
+
+Date: 4 November 2026
+Client: Fennel Pharmacy
+For: 900 padded envelopes
+Amount: 612.00 EUR
+Terms: payment within 30 days of the invoice date
+Status: paid on 1 December 2026

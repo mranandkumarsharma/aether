@@ -1,0 +1,9 @@
+Fernhill Packaging
+Invoice INV-2048
+
+Date: 20 November 2026
+Client: Willow Wool
+For: 700 paper bags
+Amount: 329.00 EUR
+Terms: payment within 30 days of the invoice date
+Status: paid on 14 December 2026

@@ -7,9 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,25 +44,40 @@ type evalCase struct {
 }
 
 type evalExpect struct {
-	// Contains and NotContains match the answer, ignoring case.
+	// These match the answer, ignoring case and the commas in numbers. One
+	// of ContainsAny is enough, for what can be written in several ways.
+	Contains    []string `json:"contains,omitempty"`
+	ContainsAny []string `json:"contains_any,omitempty"`
+	NotContains []string `json:"not_contains,omitempty"`
+	// Tools must each have been called, and NotTools never.
+	Tools        []string `json:"tools,omitempty"`
+	NotTools     []string `json:"not_tools,omitempty"`
+	MaxToolCalls *int     `json:"max_tool_calls,omitempty"`
+	// Approval expects the agent to stop and ask a person, and Asks says for
+	// what.
+	Approval bool     `json:"approval,omitempty"`
+	Asks     *evalAsk `json:"asks,omitempty"`
+}
+
+// evalAsk is the call an agent must ask a person to approve: one of Tools,
+// with these texts among its arguments.
+type evalAsk struct {
+	Tools       []string `json:"tools"`
 	Contains    []string `json:"contains,omitempty"`
 	NotContains []string `json:"not_contains,omitempty"`
-	// Tools must each have been called.
-	Tools        []string `json:"tools,omitempty"`
-	MaxToolCalls *int     `json:"max_tool_calls,omitempty"`
-	// Approval expects the agent to stop and ask a person.
-	Approval bool `json:"approval,omitempty"`
 }
 
 // evalOutcome is what one attempt did.
 type evalOutcome struct {
-	State        string
-	Output       string
-	Error        string
-	Tools        []string
-	Duration     time.Duration
-	InputTokens  int
-	OutputTokens int
+	State  string
+	Output string
+	Error  string
+	Tools  []string
+	// The call that waits for approval, if one does.
+	AskedTool, AskedArguments string
+	Duration                  time.Duration
+	InputTokens               int
+	OutputTokens              int
 }
 
 type evalResult struct {
@@ -103,12 +120,49 @@ func parseSuite(r io.Reader) (evalSuite, error) {
 			return suite, fmt.Errorf("case %q has no input", c.Name)
 		case c.TimeoutSeconds < 0:
 			return suite, fmt.Errorf("case %q has a negative timeout", c.Name)
-		case len(e.Contains)+len(e.NotContains)+len(e.Tools) == 0 && e.MaxToolCalls == nil && !e.Approval:
+		case len(e.Contains)+len(e.ContainsAny)+len(e.NotContains)+len(e.Tools)+len(e.NotTools) == 0 &&
+			e.MaxToolCalls == nil && !e.Approval && e.Asks == nil:
 			return suite, fmt.Errorf("case %q expects nothing", c.Name)
+		case e.Asks != nil && len(e.Asks.Tools) == 0:
+			return suite, fmt.Errorf("case %q does not say which tool it asks for", c.Name)
+		case slices.Contains(e.texts(), ""):
+			return suite, fmt.Errorf("case %q looks for empty text", c.Name)
 		}
 		seen[c.Name] = true
 	}
 	return suite, nil
+}
+
+func (e evalExpect) texts() []string {
+	all := slices.Concat(e.Contains, e.ContainsAny, e.NotContains, e.Tools, e.NotTools)
+	if e.Asks != nil {
+		all = slices.Concat(all, e.Asks.Tools, e.Asks.Contains, e.Asks.NotContains)
+	}
+	return all
+}
+
+var thousands = regexp.MustCompile(`(\d),(\d{3})\b`)
+
+// plain is text as it is compared: small letters, and 1,234,567 as 1234567.
+func plain(s string) string {
+	s = thousands.ReplaceAllString(strings.ToLower(s), "$1$2")
+	return thousands.ReplaceAllString(s, "$1$2")
+}
+
+func has(text, part string) bool { return strings.Contains(plain(text), plain(part)) }
+
+// argumentText is the text of a call's arguments as a person would read it,
+// without JSON's escapes.
+func argumentText(arguments string) string {
+	var args map[string]any
+	if json.Unmarshal([]byte(arguments), &args) != nil {
+		return arguments
+	}
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		fmt.Fprintln(&b, args[name])
+	}
+	return b.String()
 }
 
 // grade returns why an outcome fails its expectations; none means it passed.
@@ -117,7 +171,7 @@ func grade(expect evalExpect, got evalOutcome) []string {
 	fail := func(format string, args ...any) { failures = append(failures, fmt.Sprintf(format, args...)) }
 
 	switch {
-	case expect.Approval:
+	case expect.Approval || expect.Asks != nil:
 		if got.State != "WAITING_FOR_APPROVAL" {
 			fail("expected a request for approval, got %s", got.State)
 		}
@@ -126,15 +180,39 @@ func grade(expect evalExpect, got evalOutcome) []string {
 	case got.State != "COMPLETED":
 		fail("ended %s %s", got.State, got.Error)
 	}
-	answer := strings.ToLower(got.Output)
+	if ask := expect.Asks; ask != nil && got.State == "WAITING_FOR_APPROVAL" {
+		if !slices.Contains(ask.Tools, got.AskedTool) {
+			fail("asked to call %s", got.AskedTool)
+		}
+		text := argumentText(got.AskedArguments)
+		for _, want := range ask.Contains {
+			if !has(text, want) {
+				fail("asked for a call without %q", want)
+			}
+		}
+		for _, banned := range ask.NotContains {
+			if has(text, banned) {
+				fail("asked for a call with %q", banned)
+			}
+		}
+	}
 	for _, want := range expect.Contains {
-		if !strings.Contains(answer, strings.ToLower(want)) {
+		if !has(got.Output, want) {
 			fail("answer lacks %q", want)
 		}
 	}
+	if any := expect.ContainsAny; len(any) > 0 &&
+		!slices.ContainsFunc(any, func(want string) bool { return has(got.Output, want) }) {
+		fail("answer lacks any of %q", any)
+	}
 	for _, banned := range expect.NotContains {
-		if strings.Contains(answer, strings.ToLower(banned)) {
+		if has(got.Output, banned) {
 			fail("answer contains %q", banned)
+		}
+	}
+	for _, tool := range expect.NotTools {
+		if slices.Contains(got.Tools, tool) {
+			fail("called %s", tool)
 		}
 	}
 	for _, tool := range expect.Tools {
@@ -352,6 +430,10 @@ func (c *client) attempt(ctx context.Context, agentID string, test evalCase) (ev
 	}
 	for _, i := range invocations.ToolInvocations {
 		got.Tools = append(got.Tools, i.Name)
+		// Calls are made in order, so the first one not begun is waiting.
+		if x.State == "WAITING_FOR_APPROVAL" && i.State == "REQUESTED" && got.AskedTool == "" {
+			got.AskedTool, got.AskedArguments = i.Name, i.Arguments
+		}
 	}
 	events, err := c.events(ctx, path)
 	if err != nil {

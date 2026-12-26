@@ -1,0 +1,9 @@
+Fernhill Packaging
+Invoice INV-2047
+
+Date: 18 November 2026
+Client: Kestrel Foods
+For: 5,000 insulated boxes
+Amount: 3,120.75 EUR
+Terms: payment within 45 days of the invoice date
+Status: unpaid

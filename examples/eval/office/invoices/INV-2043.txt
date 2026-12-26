@@ -1,0 +1,9 @@
+Fernhill Packaging
+Invoice INV-2043
+
+Date: 6 November 2026
+Client: Curlew Coffee
+For: 1,500 paper bags, printed
+Amount: 735.00 EUR
+Terms: payment within 30 days of the invoice date
+Status: paid on 30 November 2026

@@ -1,0 +1,9 @@
+Fernhill Packaging
+Invoice INV-2044
+
+Date: 10 November 2026
+Client: Juniper Cafe
+For: 600 cake boxes
+Amount: 460.50 EUR
+Terms: payment within 30 days of the invoice date
+Status: unpaid
